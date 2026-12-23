@@ -1,0 +1,52 @@
+import type { GamePhase, SceneKey } from '../state/gameStore';
+
+export interface DayAdvancePayload {
+  day: number;
+  phase: GamePhase;
+  headline: string;
+  description: string;
+  deliveredCount: number;
+}
+
+type EventMap = {
+  'open-inspector': string;
+  'close-inspector': void;
+  'trigger-stock-all': void;
+  'travel-scene': SceneKey;
+  'day-advanced': DayAdvancePayload;
+  'context-hint': string;
+  'game-reset': void;
+  'textures-ready': void;
+};
+
+type Handler<T> = (payload: T) => void;
+
+class TypedEventBus {
+  private map = new Map<keyof EventMap, Set<Handler<unknown>>>();
+
+  public on<K extends keyof EventMap>(event: K, handler: Handler<EventMap[K]>): () => void {
+    let set = this.map.get(event);
+    if (!set) {
+      set = new Set();
+      this.map.set(event, set);
+    }
+    set.add(handler as Handler<unknown>);
+    return () => {
+      set?.delete(handler as Handler<unknown>);
+    };
+  }
+
+  public emit<K extends keyof EventMap>(
+    event: K,
+    ...args: EventMap[K] extends void ? [] : [EventMap[K]]
+  ): void {
+    const set = this.map.get(event);
+    if (!set) return;
+    const payload = args[0];
+    for (const h of set) {
+      h(payload);
+    }
+  }
+}
+
+export const gameEvents = new TypedEventBus();

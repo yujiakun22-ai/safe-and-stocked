@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Safe &amp; Stocked — 末日满仓计划 (P0 原型)</title>
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <div id="app-shell">
+      <!-- Top Cozy Security Dashboard -->
+      <header id="top-hud">
+        <div class="hud-left">
+          <div class="brand-badge">
+            <span class="brand-title">SAFE &amp; STOCKED</span>
+            <span id="phase-pill" class="phase-pill phase-pre">Day -3 · 灾前疯抢</span>
+          </div>
+
+          <div id="safe-days-card" class="stat-pill stat-hero" title="根据安全屋现有食物与饮水动态计算">
+            <span class="stat-label">预计安心躺平</span>
+            <span id="stat-days" class="stat-value">0.0 天</span>
+          </div>
+
+          <div class="stat-pill" title="双门冰柜保鲜供电储备">
+            <span class="stat-icon">⚡</span>
+            <span id="stat-power" class="stat-value">0天</span>
+          </div>
+
+          <div class="stat-pill" title="安全屋净水与饮品储备">
+            <span class="stat-icon">💧</span>
+            <span id="stat-water" class="stat-value">0天</span>
+          </div>
+
+          <div class="stat-pill" title="吃火锅、喝冰可乐、撸橘猫可大幅提升幸福度">
+            <span class="stat-icon">🍲</span>
+            <span id="stat-mood" class="stat-value">80%</span>
+          </div>
+
+          <div class="stat-pill" title="已收集解锁的物资种类">
+            <span class="stat-icon">📖</span>
+            <span id="stat-codex" class="stat-value">0/24</span>
+          </div>
+
+          <div id="cash-pill" class="stat-pill stat-cash" title="灾前采购资金">
+            <span class="stat-icon">¥</span>
+            <span id="stat-cash" class="stat-value">12,000</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <div id="cart-pill" class="cart-pill" title="当前推车/背包携带物资量">
+            <span>🛒</span>
+            <span id="stat-cart">0 / 36</span>
+          </div>
+          <button id="btn-stock-all" class="px-btn px-btn-gold" title="安全屋内按 R 一键自动分拣上架">
+            📦 一键上架 <kbd>R</kbd>
+          </button>
+          <button id="btn-phone" class="px-btn px-btn-warm" title="按 P 打开手机采购或变卖闲置">
+            📱 手机网购 <kbd>P</kbd>
+          </button>
+          <button id="btn-codex" class="px-btn" title="按 Tab 查看全物资图鉴与总库存">
+            📖 图鉴 <kbd>Tab</kbd>
+          </button>
+          <button id="btn-next-day" class="px-btn px-btn-night" title="睡一觉推进到明天（次日快递到门 / 逐步进入末日）">
+            🌙 推进明天
+          </button>
+          <button id="btn-sound" class="px-btn px-btn-icon" title="切换像素音效">🔊</button>
+        </div>
+      </header>
+
+      <!-- Main Stage: Phaser Canvas + Slide-in Big-Pixel Shelf Inspector -->
+      <main id="stage-wrap">
+        <div id="game-container"></div>
+
+        <!-- Right Side High-Detail Close-Up Shelf / Freezer Panel -->
+        <aside id="inspector-panel" class="inspector-panel hidden" aria-label="货架内部层板特写">
+          <div class="inspector-frame">
+            <div class="inspector-tabs" id="inspector-tabs"></div>
+
+            <div class="inspector-header">
+              <div class="inspector-title-group">
+                <h2 id="inspector-title">商用双门大冰柜 #1</h2>
+                <span id="inspector-subtitle" class="inspector-subtitle">❄️ 恒温通电保鲜中</span>
+              </div>
+              <button id="btn-close-inspector" class="px-btn px-btn-icon" title="关闭特写面板 (Esc)">✕</button>
+            </div>
+
+            <div id="inspector-cabinet" class="cabinet-shell cabinet-freezer">
+              <div class="cabinet-light-bar"></div>
+              <div id="inspector-tiers" class="cabinet-tiers"></div>
+            </div>
+
+            <div class="inspector-footer">
+              <div class="fill-meter-row">
+                <span id="inspector-fill-label">满仓进度 0 / 32</span>
+                <span id="inspector-fill-badge" class="fill-badge">空置</span>
+              </div>
+              <div class="fill-meter-track">
+                <div id="inspector-fill-bar" class="fill-meter-bar" style="width: 0%"></div>
+              </div>
+              <div id="inspector-hover-detail" class="hover-detail">
+                悬停层板上的物资可查看详情；在安全屋内按 <kbd>R</kbd> 或靠近按 <kbd>E</kbd> 自动飞入码齐！
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- Bottom Contextual Prompt & Quick Legend -->
+      <footer id="bottom-bar">
+        <div id="context-hint" class="context-hint">
+          <span class="hint-dot"></span>
+          <span id="context-hint-text">WASD 移动 · 点击任意货架/大冰柜查看大像素层板特写 · 走到右侧大门外出逛社区超市</span>
+        </div>
+        <div class="bottom-right-controls">
+          <span id="scene-badge" class="scene-badge">🏠 温馨安全屋</span>
+          <button id="btn-travel" class="px-btn px-btn-sm">🛒 前往超市</button>
+          <button id="btn-reset" class="px-btn px-btn-sm px-btn-subtle" title="重置存档重新开局">↺ 重开</button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Phone Shopping & Asset Liquidation Modal -->
+    <div id="phone-modal" class="modal-backdrop hidden">
+      <div class="pixel-modal phone-modal-box">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-emoji">📱</span>
+            <div>
+              <h2>末日囤货宝 · 极速大宗直配</h2>
+              <p id="phone-status-line" class="modal-sub">灾前倒计时期间下单，次日清晨快递整箱堆满家门口！</p>
+            </div>
+          </div>
+          <button id="btn-close-phone" class="px-btn px-btn-icon">✕</button>
+        </div>
+
+        <div class="phone-tabs">
+          <button class="phone-tab active" data-tab="shop">📦 整箱大宗网购</button>
+          <button class="phone-tab" data-tab="sell">💎 变卖闲置套现</button>
+        </div>
+
+        <div id="phone-content" class="phone-content"></div>
+
+        <div class="modal-footer">
+          <span id="phone-pending-info" class="pending-info">待配送快递箱：0 箱</span>
+          <span id="phone-cash-info" class="cash-info">可用资金：¥12,000</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Full Hoarding Codex & Summary Modal -->
+    <div id="codex-modal" class="modal-backdrop hidden">
+      <div class="pixel-modal codex-modal-box">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-emoji">📖</span>
+            <div>
+              <h2>全物资囤货图鉴 &amp; 满仓总账</h2>
+              <p id="codex-summary-line" class="modal-sub">点亮全部 24 种末日生活物资，打造终极爆仓安全屋！</p>
+            </div>
+          </div>
+          <button id="btn-close-codex" class="px-btn px-btn-icon">✕</button>
+        </div>
+        <div id="codex-grid" class="codex-grid"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notifications Stack -->
+    <div id="toast-stack" class="toast-stack"></div>
+
+    <!-- Dramatic Day / Apocalypse Transition Banner -->
+    <div id="day-banner" class="day-banner hidden">
+      <div class="day-banner-card">
+        <div id="day-banner-tag" class="day-banner-tag">DAY 1</div>
+        <h1 id="day-banner-title">末日降临 · 暴风雨之夜</h1>
+        <p id="day-banner-desc">窗外警报四起，雨夜街道出现游荡丧尸。还好你的三级防盗门稳如泰山，大冰柜和货架早已满满当当！</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
