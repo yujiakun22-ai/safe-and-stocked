@@ -313,3 +313,132 @@ export function getCardboardTexture(): THREE.CanvasTexture {
     }
   });
 }
+
+export function getAntibioticsLabelTexture(): THREE.CanvasTexture {
+  return makeTex('antibiotics_label', 128, 96, (ctx, w, h) => {
+    // Crisp clinical white pharmacy carton
+    ctx.fillStyle = '#f4faf8';
+    ctx.fillRect(0, 0, w, h);
+
+    // Emerald medical top & bottom stripes
+    ctx.fillStyle = '#1fa876';
+    ctx.fillRect(0, 0, w, 18);
+    ctx.fillStyle = '#38d399';
+    ctx.fillRect(0, 18, w, 6);
+    ctx.fillStyle = '#17875e';
+    ctx.fillRect(0, h - 10, w, 10);
+
+    // Bold medical cross badge on left
+    ctx.fillStyle = '#e53935';
+    ctx.fillRect(22, 34, 10, 32);
+    ctx.fillRect(11, 45, 32, 10);
+
+    // Stylized pill capsule graphic + dosage bars on right
+    ctx.fillStyle = '#24b47e';
+    ctx.beginPath();
+    ctx.roundRect(56, 36, 26, 12, 6);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#1fa876';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(70, 36, 24, 12, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#7ba89b';
+    ctx.fillRect(56, 56, 54, 5);
+    ctx.fillRect(56, 66, 38, 4);
+  });
+}
+
+export function getSecurityMonitorTexture(): THREE.CanvasTexture {
+  return makeTex('security_monitor', 256, 160, (ctx, w, h) => {
+    // Deep emerald-cyan CRT security feed background
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.65);
+    grad.addColorStop(0, '#104a42');
+    grad.addColorStop(1, '#051f1e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 4-camera CCTV quad divider grid
+    ctx.strokeStyle = 'rgba(110, 255, 220, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 4);
+    ctx.lineTo(w / 2, h - 4);
+    ctx.moveTo(4, h / 2);
+    ctx.lineTo(w - 4, h / 2);
+    ctx.stroke();
+
+    // Subtle rain street / doorway silhouettes inside the 4 camera panes
+    ctx.fillStyle = 'rgba(92, 245, 200, 0.22)';
+    ctx.fillRect(18, 36, 32, 34);
+    ctx.fillRect(68, 28, 22, 42);
+    ctx.fillRect(148, 30, 44, 40);
+    ctx.fillRect(28, 104, 56, 36);
+    ctx.fillRect(160, 98, 24, 42);
+    ctx.beginPath();
+    ctx.arc(172, 92, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing REC dot + camera corner labels
+    ctx.fillStyle = '#ff4d5a';
+    ctx.beginPath();
+    ctx.arc(18, 16, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#9effe2';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('CAM-01 DOOR', 28, 20);
+    ctx.fillText('CAM-02 STRT', w / 2 + 10, 20);
+    ctx.fillText('CAM-03 GATE', 12, h / 2 + 18);
+    ctx.fillText('CAM-04 HALL', w / 2 + 10, h / 2 + 18);
+
+    // Subtle CRT scanlines
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    for (let y = 0; y < h; y += 4) {
+      ctx.fillRect(0, y, w, 1.5);
+    }
+  });
+}
+
+export function getRadioDialTexture(): THREE.CanvasTexture {
+  return makeTex('radio_dial', 256, 96, (ctx, w, h) => {
+    // Glowing emerald backlit shortwave receiver scale
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, '#0d3d29');
+    grad.addColorStop(0.5, '#196e46');
+    grad.addColorStop(1, '#0c3322');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Glowing horizontal frequency band lines
+    ctx.strokeStyle = 'rgba(135, 255, 185, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(14, 34);
+    ctx.lineTo(w - 14, 34);
+    ctx.moveTo(14, 62);
+    ctx.lineTo(w - 14, 62);
+    ctx.stroke();
+
+    // Frequency graduation ticks
+    for (let x = 18; x <= w - 18; x += 10) {
+      const major = (x - 18) % 30 === 0;
+      ctx.fillStyle = major ? '#c4ffdc' : 'rgba(140, 255, 190, 0.65)';
+      ctx.fillRect(x, major ? 20 : 26, 2, major ? 16 : 9);
+      ctx.fillRect(x, 62, 2, major ? 14 : 8);
+    }
+
+    // Glowing amber tuning needle
+    ctx.fillStyle = '#ff9d3b';
+    ctx.fillRect(w * 0.62, 10, 4, h - 20);
+
+    // Mini band text
+    ctx.fillStyle = '#d4ffe6';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('SW1  5.8   7.2   9.6  12.4 MHz', 18, 52);
+  });
+}

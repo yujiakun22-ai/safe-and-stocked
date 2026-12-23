@@ -1,10 +1,12 @@
-export type ContainerKind = 'freezer' | 'dry' | 'snack' | 'water' | 'hardware';
+export type ContainerKind = 'freezer' | 'dry' | 'snack' | 'water' | 'hardware' | 'med' | 'bath';
 
 export type ItemId =
   | 'iced_cola'
   | 'orange_juice'
+  | 'fresh_strawberry'
   | 'beef_rolls'
   | 'shrimp_paste'
+  | 'hydro_veggies'
   | 'luncheon_meat'
   | 'frozen_dumplings'
   | 'self_hotpot'
@@ -23,8 +25,12 @@ export type ItemId =
   | 'water_jug'
   | 'gas_can'
   | 'battery_pack'
+  | 'alarm_clock'
   | 'medkit'
-  | 'alarm_clock';
+  | 'antibiotics'
+  | 'toilet_paper'
+  | 'shampoo_set'
+  | 'fluffy_towel';
 
 export interface ItemDef {
   id: ItemId;
@@ -44,7 +50,7 @@ export interface ItemDef {
 }
 
 export const ITEMS: ItemDef[] = [
-  // ==================== 商用双门大冰柜 (8种，4层) ====================
+  // ==================== 商用双门大冰柜 (10种，4层) ====================
   {
     id: 'iced_cola',
     name: '冰镇红罐可乐',
@@ -75,6 +81,20 @@ export const ITEMS: ItemDef[] = [
     description: '补充维生素 C 的冰凉果汁，断电前冰柜常备饮品。',
   },
   {
+    id: 'fresh_strawberry',
+    name: '温室红颜草莓',
+    category: 'freezer',
+    shelfRow: 0,
+    price: 95,
+    bulkQty: 4,
+    bulkPrice: 340,
+    foodDays: 0.8,
+    waterDays: 0.4,
+    powerDays: 0,
+    moodBonus: 15,
+    description: '全光谱补光灯下熟透的红颜大草莓，末日也能稳稳实现鲜果自由！',
+  },
+  {
     id: 'beef_rolls',
     name: '雪花肥牛卷',
     category: 'freezer',
@@ -103,6 +123,21 @@ export const ITEMS: ItemDef[] = [
     moodBonus: 12,
     hotpotIngredient: true,
     description: '冰鲜冷链锁住 Q 弹口感，雨夜在家涮火锅奢侈感拉满。',
+  },
+  {
+    id: 'hydro_veggies',
+    name: '水培脆嫩生菜',
+    category: 'freezer',
+    shelfRow: 1,
+    price: 60,
+    bulkQty: 4,
+    bulkPrice: 210,
+    foodDays: 1.2,
+    waterDays: 0.3,
+    powerDays: 0,
+    moodBonus: 10,
+    hotpotIngredient: true,
+    description: '自家水培温室现摘的翠绿脆生菜，冰鲜保脆，涮火锅解腻绝配！',
   },
   {
     id: 'luncheon_meat',
@@ -340,7 +375,7 @@ export const ITEMS: ItemDef[] = [
     description: '专门用来煮火锅、焖大米饭和给橘猫换鲜水。',
   },
 
-  // ==================== 能源与应急五金架 (4种，2层) ====================
+  // ==================== 能源与应急五金架 (3种，2层) ====================
   {
     id: 'gas_can',
     name: '95#备用汽油桶',
@@ -370,20 +405,6 @@ export const ITEMS: ItemDef[] = [
     description: '零噪音备用电力，停电夜里照样亮起暖黄氛围灯。',
   },
   {
-    id: 'medkit',
-    name: '家庭应急急救箱',
-    category: 'hardware',
-    shelfRow: 1,
-    price: 150,
-    bulkQty: 2,
-    bulkPrice: 275,
-    foodDays: 0,
-    waterDays: 0,
-    powerDays: 0,
-    moodBonus: 6,
-    description: '含绷带、消毒液与退烧药，有备无患的安全感保障。',
-  },
-  {
     id: 'alarm_clock',
     name: '引怪发条闹钟',
     category: 'hardware',
@@ -396,6 +417,80 @@ export const ITEMS: ItemDef[] = [
     powerDays: 0,
     moodBonus: 2,
     description: '外出零元购神器！按 Q 扔向远处，叮铃铃把慢速丧尸引开。',
+  },
+
+  // ==================== 红十字医药柜 (2种，2层) ====================
+  {
+    id: 'medkit',
+    name: '家庭应急急救箱',
+    category: 'med',
+    shelfRow: 0,
+    price: 150,
+    bulkQty: 2,
+    bulkPrice: 275,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 6,
+    description: '含绷带、消毒液与退烧药，有备无患的安全感保障。',
+  },
+  {
+    id: 'antibiotics',
+    name: '广谱消炎药盒',
+    category: 'med',
+    shelfRow: 0,
+    price: 180,
+    bulkQty: 3,
+    bulkPrice: 490,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 8,
+    description: '恒温避光保存的广谱消炎胶囊，末日硬通货级别的健康护盾。',
+  },
+
+  // ==================== 洗护纸品满仓墙 (3种，2层) ====================
+  {
+    id: 'toilet_paper',
+    name: '加厚卷纸整提',
+    category: 'bath',
+    shelfRow: 0,
+    price: 48,
+    bulkQty: 6,
+    bulkPrice: 250,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 7,
+    description: '四层加厚原生木浆大卷纸整提，末日卫生间顶天立地纸品墙的核心主力！',
+  },
+  {
+    id: 'shampoo_set',
+    name: '香氛洗护套装',
+    category: 'bath',
+    shelfRow: 1,
+    price: 88,
+    bulkQty: 4,
+    bulkPrice: 310,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 10,
+    description: '白桃乌龙香氛沐浴露与洗发水大瓶装，泡热水澡时把末日焦虑全冲走！',
+  },
+  {
+    id: 'fluffy_towel',
+    name: '纯棉厚实浴巾',
+    category: 'bath',
+    shelfRow: 1,
+    price: 72,
+    bulkQty: 4,
+    bulkPrice: 260,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 8,
+    description: '蓬松柔软的长绒纯棉大浴巾，洗完恒温泡泡浴裹上瞬间满血复活。',
   },
 ];
 
@@ -413,4 +508,6 @@ export const CATEGORY_LABELS: Record<ContainerKind, string> = {
   snack: '零食萌宠',
   water: '整箱净水',
   hardware: '能源五金',
+  med: '医疗急救',
+  bath: '洗护纸品',
 };

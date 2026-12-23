@@ -1,3 +1,4 @@
+import type { RoomId } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
 
 export interface DayAdvancePayload {
@@ -17,6 +18,8 @@ type EventMap = {
   'context-hint': string;
   'game-reset': void;
   'textures-ready': void;
+  'focus-room': RoomId | 'overview';
+  'open-room-event': { source: 'peephole' | 'radio' };
 };
 
 type Handler<T> = (payload: T) => void;

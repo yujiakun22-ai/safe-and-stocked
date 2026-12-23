@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { getCardboardTexture, getHotpotBrothTexture, getWovenRugTexture } from './materials';
+import {
+  getCardboardTexture,
+  getHazardStripeTexture,
+  getHotpotBrothTexture,
+  getRadioDialTexture,
+  getSecurityMonitorTexture,
+  getWovenRugTexture,
+} from './materials';
 
 function mat(color: number, roughness = 0.48, metalness = 0.04, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
@@ -366,5 +373,655 @@ export function createDeliveryParcel(): THREE.Group {
   box.castShadow = true;
   box.receiveShadow = true;
   g.add(box);
+  return g;
+}
+
+/**
+ * 3-tier white steel hydroponic tower with glowing magenta-violet full-spectrum LED bars,
+ * lush vivid leafy lettuce heads, and glossy ruby-red greenhouse strawberries!
+ */
+export function createHydroponicRack(): THREE.Group {
+  const g = new THREE.Group();
+  const whiteSteel = mat(0xf2f6fa, 0.32, 0.36);
+  const trayDark = mat(0x2a3642, 0.45, 0.28);
+  const pipeMat = new THREE.MeshPhysicalMaterial({
+    color: 0x8ce8ff,
+    transparent: true,
+    opacity: 0.72,
+    roughness: 0.12,
+  });
+
+  // Bottom nutrient water reservoir tank
+  const basin = new THREE.Mesh(new RoundedBoxGeometry(2.16, 0.32, 0.9, 3, 0.05), mat(0xdbe9f2, 0.35, 0.18));
+  basin.position.y = 0.16;
+  const waterGlow = new THREE.Mesh(
+    new RoundedBoxGeometry(1.94, 0.06, 0.72, 2, 0.02),
+    new THREE.MeshStandardMaterial({
+      color: 0x72ebff,
+      emissive: 0x35c8eb,
+      emissiveIntensity: 0.9,
+      roughness: 0.14,
+    })
+  );
+  waterGlow.position.y = 0.32;
+  g.add(basin, waterGlow);
+
+  // 4 slim white steel upright posts
+  const rackH = 2.38;
+  for (const px of [-1.02, 1.02]) {
+    for (const pz of [-0.4, 0.4]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, rackH, 10), whiteSteel);
+      post.position.set(px, rackH / 2, pz);
+      g.add(post);
+    }
+  }
+
+  // Top canopy crown frame
+  const topFrame = new THREE.Mesh(new RoundedBoxGeometry(2.16, 0.09, 0.9, 2, 0.03), whiteSteel);
+  topFrame.position.y = rackH;
+  g.add(topFrame);
+
+  // Side vertical aqua circulation pipe
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.05, 10), pipeMat);
+  pipe.position.set(1.08, 1.25, 0);
+  g.add(pipe);
+
+  // Full-spectrum magenta-violet LED grow bars (triggers lush UnrealBloomPass!)
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: 0xffd1ff,
+    emissive: 0xe05cff,
+    emissiveIntensity: 3.0,
+    roughness: 0.14,
+  });
+
+  const leafOuter = mat(0x36c24d, 0.44);
+  const leafBright = mat(0x6fe866, 0.38);
+  const leafCore = mat(0xb4f786, 0.36);
+  const berryMat = mat(0xf0223c, 0.16, 0.05);
+  const cupMat = mat(0xf7fbff, 0.35);
+
+  const tierYs = [0.58, 1.22, 1.86];
+  const ledYs = [1.08, 1.72, 2.31];
+
+  tierYs.forEach((ty, tierIdx) => {
+    const shelf = new THREE.Mesh(new RoundedBoxGeometry(2.08, 0.12, 0.84, 3, 0.03), whiteSteel);
+    shelf.position.y = ty;
+    const hydroBed = new THREE.Mesh(new RoundedBoxGeometry(1.92, 0.06, 0.68, 2, 0.02), trayDark);
+    hydroBed.position.y = ty + 0.07;
+    g.add(shelf, hydroBed);
+
+    // 4 lush plant pods per tier
+    for (let i = 0; i < 4; i++) {
+      const cx = -0.69 + i * 0.46;
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.085, 0.09, 12), cupMat);
+      cup.position.set(cx, ty + 0.11, 0);
+      g.add(cup);
+
+      if (tierIdx < 2) {
+        // Plump ruffled leafy lettuce rosettes
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), leafCore);
+        core.position.set(cx, ty + 0.25, 0);
+        g.add(core);
+        for (let p = 0; p < 5; p++) {
+          const ang = (p / 5) * Math.PI * 2 + tierIdx * 0.6 + i * 0.4;
+          const petal = new THREE.Mesh(
+            new THREE.SphereGeometry(0.1, 10, 8),
+            p % 2 === 0 ? leafOuter : leafBright
+          );
+          petal.scale.set(1.2, 0.72, 0.86);
+          petal.position.set(cx + Math.cos(ang) * 0.11, ty + 0.22 + (p % 2) * 0.04, Math.sin(ang) * 0.11);
+          g.add(petal);
+        }
+      } else {
+        // Top tier: glossy ruby-red greenhouse strawberry bushes!
+        for (let p = 0; p < 4; p++) {
+          const ang = (p / 4) * Math.PI * 2 + i * 0.5;
+          const foliage = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), leafOuter);
+          foliage.scale.set(1.15, 0.75, 1.0);
+          foliage.position.set(cx + Math.cos(ang) * 0.1, ty + 0.22, Math.sin(ang) * 0.1);
+          g.add(foliage);
+        }
+        // Clusters of glossy strawberries hanging over the front rim
+        for (const [bx, by, bz] of [
+          [-0.08, 0.28, 0.14],
+          [0.08, 0.26, 0.16],
+          [0.0, 0.34, 0.04],
+          [-0.1, 0.24, -0.1],
+        ]) {
+          const berry = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), berryMat);
+          berry.scale.set(0.92, 1.18, 0.92);
+          berry.position.set(cx + bx, ty + by, bz);
+          g.add(berry);
+        }
+      }
+    }
+
+    // Overhead magenta-violet LED grow light bar
+    const housing = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.06, 0.18, 2, 0.02), whiteSteel);
+    housing.position.set(0, ledYs[tierIdx], 0);
+    const ledStrip = new THREE.Mesh(new RoundedBoxGeometry(1.82, 0.045, 0.1, 2, 0.015), ledMat);
+    ledStrip.position.set(0, ledYs[tierIdx] - 0.032, 0);
+    g.add(housing, ledStrip);
+  });
+
+  // Soft magenta greenhouse glow pool
+  const growLight = new THREE.PointLight(0xe370ff, 1.65, 5.2, 1.5);
+  growLight.position.set(0, 1.55, 0.65);
+  g.add(growLight);
+
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+/**
+ * Utility room centerpiece: translucent sparkling blue 1000L IBC water tank in galvanized cage
+ * + silent yellow-charcoal diesel generator + cyan glowing LED wall battery meter!
+ */
+export function createUtilityMachinery(): THREE.Group {
+  const g = new THREE.Group();
+
+  // ==================== 1. Left: 1000L IBC Water Tank in Galvanized Cage ====================
+  const ibcGroup = new THREE.Group();
+  ibcGroup.position.set(-0.68, 0, 0.06);
+
+  const palletMat = mat(0x303842, 0.65, 0.35);
+  const pallet = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.14, 1.0, 2, 0.02), palletMat);
+  pallet.position.y = 0.07;
+  ibcGroup.add(pallet);
+
+  // Translucent sparkling blue 1000L inner reservoir + glossy outer polyethylene tank
+  const innerWater = new THREE.Mesh(
+    new RoundedBoxGeometry(0.92, 0.78, 0.82, 3, 0.07),
+    new THREE.MeshStandardMaterial({
+      color: 0x35b8ff,
+      emissive: 0x1a78ba,
+      emissiveIntensity: 0.42,
+      roughness: 0.16,
+    })
+  );
+  innerWater.position.y = 0.56;
+
+  const tankShell = new THREE.Mesh(
+    new RoundedBoxGeometry(1.0, 0.96, 0.88, 4, 0.09),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xa6e8ff,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.1,
+      metalness: 0.06,
+    })
+  );
+  tankShell.position.y = 0.64;
+
+  const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.09, 14), mat(0x23528c, 0.36));
+  topCap.position.y = 1.15;
+  const spigot = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 10), mat(0xd4a63f, 0.25, 0.78));
+  spigot.rotation.x = Math.PI / 2;
+  spigot.position.set(0, 0.26, 0.48);
+  ibcGroup.add(innerWater, tankShell, topCap, spigot);
+
+  // Tubular metal protective cage
+  const cageMat = mat(0xc4d2de, 0.28, 0.78);
+  for (const cx of [-0.52, 0, 0.52]) {
+    for (const cz of [-0.46, 0.46]) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.0, 8), cageMat);
+      bar.position.set(cx, 0.64, cz);
+      ibcGroup.add(bar);
+    }
+  }
+  for (const cy of [0.32, 0.66, 1.02]) {
+    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.032, 0.032), cageMat);
+    frontRail.position.set(0, cy, 0.46);
+    const backRail = frontRail.clone();
+    backRail.position.z = -0.46;
+    const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.94), cageMat);
+    leftRail.position.set(-0.52, cy, 0);
+    const rightRail = leftRail.clone();
+    rightRail.position.x = 0.52;
+    ibcGroup.add(frontRail, backRail, leftRail, rightRail);
+  }
+  g.add(ibcGroup);
+
+  // ==================== 2. Right: Silent Yellow-Charcoal Diesel Generator ====================
+  const genGroup = new THREE.Group();
+  genGroup.position.set(0.68, 0, 0.16);
+
+  const charcoal = mat(0x2a313a, 0.52, 0.4);
+  const yellow = mat(0xf2ba2b, 0.34, 0.24);
+  const chrome = mat(0xd9e3ec, 0.22, 0.85);
+
+  const skid = new THREE.Mesh(new RoundedBoxGeometry(1.16, 0.14, 0.76, 2, 0.03), charcoal);
+  skid.position.y = 0.07;
+  const hood = new THREE.Mesh(new RoundedBoxGeometry(1.08, 0.72, 0.68, 3, 0.06), yellow);
+  hood.position.y = 0.5;
+  const topLid = new THREE.Mesh(new RoundedBoxGeometry(1.06, 0.1, 0.66, 2, 0.03), charcoal);
+  topLid.position.y = 0.88;
+  const hazardTrim = new THREE.Mesh(
+    new RoundedBoxGeometry(1.1, 0.12, 0.7, 2, 0.02),
+    new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.52 })
+  );
+  hazardTrim.position.y = 0.22;
+
+  // Ventilation slats on front panel + exhaust muffler stack on top
+  for (let v = 0; v < 4; v++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.04), charcoal);
+    slat.position.set(-0.22, 0.4 + v * 0.09, 0.34);
+    genGroup.add(slat);
+  }
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.28, 12), chrome);
+  exhaust.position.set(-0.36, 1.04, -0.14);
+  const controlBox = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.36, 0.05, 2, 0.015), charcoal);
+  controlBox.position.set(0.28, 0.54, 0.34);
+  const statusLed = new THREE.Mesh(
+    new THREE.SphereGeometry(0.035, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xbaffd8, emissive: 0x4cff8f, emissiveIntensity: 2.6 })
+  );
+  statusLed.position.set(0.28, 0.63, 0.37);
+
+  genGroup.add(skid, hood, topLid, hazardTrim, exhaust, controlBox, statusLed);
+  g.add(genGroup);
+
+  // ==================== 3. Back-Right: Cyan Glowing LED Wall Battery Meter ====================
+  const batteryTower = new THREE.Group();
+  batteryTower.position.set(0.68, 0, -0.44);
+
+  // Twin steel floor mounting struts so it anchors cleanly even away from walls
+  for (const sx of [-0.3, 0.3]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.82, 0.06), charcoal);
+    strut.position.set(sx, 0.91, -0.06);
+    batteryTower.add(strut);
+  }
+
+  const batteryBody = new THREE.Mesh(new RoundedBoxGeometry(0.84, 0.96, 0.2, 3, 0.04), mat(0x283442, 0.36, 0.55));
+  batteryBody.position.set(0, 1.46, 0.02);
+  const bezel = new THREE.Mesh(new RoundedBoxGeometry(0.64, 0.68, 0.05, 2, 0.02), mat(0x141d26, 0.28, 0.4));
+  bezel.position.set(0, 1.48, 0.11);
+  batteryTower.add(batteryBody, bezel);
+
+  // 5 bright cyan LED charge level bars (triggers UnrealBloomPass!)
+  const cyanLedMat = new THREE.MeshStandardMaterial({
+    color: 0xd6fdff,
+    emissive: 0x4ef0ff,
+    emissiveIntensity: 3.0,
+    roughness: 0.14,
+  });
+  for (let b = 0; b < 5; b++) {
+    const bar = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.075, 0.035, 2, 0.01), cyanLedMat);
+    bar.position.set(0, 1.24 + b * 0.115, 0.14);
+    batteryTower.add(bar);
+  }
+
+  const cyanGlow = new THREE.PointLight(0x4ef0ff, 1.45, 4.8, 1.5);
+  cyanGlow.position.set(0, 1.48, 0.55);
+  batteryTower.add(cyanGlow);
+  g.add(batteryTower);
+
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+/**
+ * Medbay & Workshop crafting workbench: oiled oak table, glowing warm articulated desk lamp,
+ * pegboard & hand tools, plus vintage olive-green shortwave radio with glowing emerald dial screen!
+ */
+export function createWorkshopStation(): THREE.Group {
+  const g = new THREE.Group();
+  const steel = mat(0x36404a, 0.46, 0.58);
+  const oak = mat(0x9a693d, 0.44, 0.06);
+  const brass = mat(0xd9a13b, 0.28, 0.72);
+  const chrome = mat(0xd7e2ec, 0.22, 0.85);
+
+  // Workbench legs + lower shelf + thick butcher-block tabletop
+  for (const lx of [-0.94, 0.94]) {
+    for (const lz of [-0.38, 0.38]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.84, 0.08), steel);
+      leg.position.set(lx, 0.42, lz);
+      g.add(leg);
+    }
+  }
+  const lowerShelf = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.06, 0.76, 2, 0.02), mat(0x4a5562, 0.55, 0.35));
+  lowerShelf.position.y = 0.22;
+  const tabletop = new THREE.Mesh(new RoundedBoxGeometry(2.14, 0.11, 0.92, 3, 0.03), oak);
+  tabletop.position.y = 0.86;
+  g.add(lowerShelf, tabletop);
+
+  // Rear perforated steel pegboard + hanging hand tools
+  const pegboard = new THREE.Mesh(new RoundedBoxGeometry(2.02, 0.88, 0.06, 2, 0.02), mat(0x45505c, 0.55, 0.42));
+  pegboard.position.set(0, 1.35, -0.41);
+  g.add(pegboard);
+
+  // Mounted miniature wrench & screwdriver on pegboard
+  const wrench = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.36, 0.03, 2, 0.01), chrome);
+  wrench.position.set(-0.34, 1.38, -0.36);
+  wrench.rotation.z = 0.2;
+  const handleDriver = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.16, 10), mat(0xd93a2b, 0.38));
+  handleDriver.position.set(-0.08, 1.46, -0.36);
+  const shaftDriver = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 8), chrome);
+  shaftDriver.position.set(-0.08, 1.29, -0.36);
+  g.add(wrench, handleDriver, shaftDriver);
+
+  // Tabletop red toolbox + brass coil
+  const toolbox = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.24, 0.26, 3, 0.03), mat(0xc9352b, 0.34, 0.25));
+  toolbox.position.set(-0.18, 1.03, 0.06);
+  const tbHandle = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.06, 0.04, 2, 0.01), chrome);
+  tbHandle.position.set(-0.18, 1.18, 0.06);
+  const spool = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.035, 8, 14), brass);
+  spool.rotation.x = Math.PI / 2;
+  spool.position.set(0.18, 0.95, 0.22);
+  g.add(toolbox, tbHandle, spool);
+
+  // Left: Warm glowing articulated workshop desk lamp
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.05, 16), steel);
+  lampBase.position.set(-0.78, 0.94, -0.1);
+  const armLow = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.42, 8), brass);
+  armLow.position.set(-0.82, 1.13, -0.14);
+  armLow.rotation.z = 0.25;
+  const armTop = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.36, 8), brass);
+  armTop.position.set(-0.75, 1.4, -0.06);
+  armTop.rotation.z = -0.65;
+  const shade = new THREE.Mesh(
+    new THREE.ConeGeometry(0.18, 0.18, 16, 1, true),
+    mat(0xd99b38, 0.3, 0.45, { side: THREE.DoubleSide })
+  );
+  shade.position.set(-0.62, 1.46, 0.02);
+  shade.rotation.z = -0.3;
+  const lampBulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.072, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xfff8dc, emissive: 0xffb84a, emissiveIntensity: 3.2 })
+  );
+  lampBulb.position.set(-0.6, 1.4, 0.03);
+  const lampLight = new THREE.PointLight(0xffbd63, 1.5, 4.4, 1.5);
+  lampLight.position.set(-0.55, 1.32, 0.18);
+  g.add(lampBase, armLow, armTop, shade, lampBulb, lampLight);
+
+  // Right: Vintage olive-green shortwave radio with glowing emerald dial screen!
+  const radioGroup = new THREE.Group();
+  radioGroup.position.set(0.58, 0.915, 0.04);
+  radioGroup.rotation.y = -0.16;
+
+  const olive = mat(0x526448, 0.48, 0.3);
+  const radioCase = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.38, 0.34, 3, 0.04), olive);
+  radioCase.position.y = 0.19;
+  const speakerGrille = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.26, 0.03, 2, 0.01), mat(0x2d3629, 0.65, 0.35));
+  speakerGrille.position.set(-0.19, 0.19, 0.165);
+
+  // Glowing emerald shortwave frequency dial screen!
+  const dialScreen = new THREE.Mesh(
+    new RoundedBoxGeometry(0.36, 0.15, 0.03, 2, 0.01),
+    new THREE.MeshStandardMaterial({
+      map: getRadioDialTexture(),
+      color: 0xc2ffdb,
+      emissive: 0x4cff8f,
+      emissiveIntensity: 2.6,
+      roughness: 0.16,
+    })
+  );
+  dialScreen.position.set(0.12, 0.25, 0.168);
+
+  // Twin rotary tuning knobs
+  for (const kx of [0.02, 0.2]) {
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.048, 0.05, 14), mat(0x232924, 0.32, 0.45));
+    knob.rotation.x = Math.PI / 2;
+    knob.position.set(kx, 0.1, 0.185);
+    radioGroup.add(knob);
+  }
+
+  // Telescoping chrome whip antenna with glowing emerald beacon tip
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.016, 0.72, 8), chrome);
+  antenna.position.set(0.26, 0.68, -0.06);
+  antenna.rotation.z = -0.22;
+  const tip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.028, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0xff7070, emissive: 0xff4242, emissiveIntensity: 2.0 })
+  );
+  tip.position.set(0.34, 1.03, -0.06);
+
+  const radioGlow = new THREE.PointLight(0x4cff8f, 1.15, 3.6, 1.6);
+  radioGlow.position.set(0.12, 0.32, 0.42);
+
+  radioGroup.add(radioCase, speakerGrille, dialScreen, antenna, tip, radioGlow);
+  g.add(radioGroup);
+
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+/**
+ * Luxury spa soaking bathtub set: sleek rounded white ceramic tub filled with glowing warm turquoise-blue water,
+ * floating soap bubbles & rubber ducky, chrome gooseneck faucet, and backlit glowing vanity mirror!
+ */
+export function createSpaBathtubSet(): THREE.Group {
+  const g = new THREE.Group();
+  const ceramic = mat(0xfaf8f5, 0.18, 0.06);
+  const chrome = mat(0xe6eff7, 0.14, 0.92);
+  const oak = mat(0xb58657, 0.46, 0.05);
+
+  // ==================== 1. Sleek Rounded White Ceramic Soaking Tub ====================
+  const tubGroup = new THREE.Group();
+  tubGroup.position.set(-0.26, 0, 0.14);
+
+  // Outer sculpted tub basin built with open recessed top
+  const tubBottom = new THREE.Mesh(new RoundedBoxGeometry(1.66, 0.16, 0.92, 4, 0.07), ceramic);
+  tubBottom.position.y = 0.08;
+  const wallFront = new THREE.Mesh(new RoundedBoxGeometry(1.74, 0.56, 0.14, 4, 0.06), ceramic);
+  wallFront.position.set(0, 0.34, 0.44);
+  const wallBack = wallFront.clone();
+  wallBack.position.z = -0.44;
+  const wallLeft = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.56, 1.0, 4, 0.06), ceramic);
+  wallLeft.position.set(-0.8, 0.34, 0);
+  const wallRight = wallLeft.clone();
+  wallRight.position.x = 0.8;
+  tubGroup.add(tubBottom, wallFront, wallBack, wallLeft, wallRight);
+
+  // Glowing warm turquoise-blue soaking water surface!
+  const water = new THREE.Mesh(
+    new RoundedBoxGeometry(1.48, 0.12, 0.78, 3, 0.04),
+    new THREE.MeshStandardMaterial({
+      color: 0x62ecf0,
+      emissive: 0x2ec8d6,
+      emissiveIntensity: 0.95,
+      roughness: 0.08,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.88,
+    })
+  );
+  water.position.y = 0.49;
+  tubGroup.add(water);
+
+  // Fluffy pearlescent bubble foam clusters + cute yellow rubber ducky!
+  const bubbleMat = mat(0xffffff, 0.14, 0.04);
+  const bubbles: [number, number, number, number][] = [
+    [-0.48, 0.57, -0.14, 0.1],
+    [-0.36, 0.59, -0.04, 0.12],
+    [-0.56, 0.56, 0.05, 0.085],
+    [-0.24, 0.56, -0.18, 0.08],
+    [0.36, 0.57, 0.12, 0.1],
+    [0.48, 0.56, -0.02, 0.085],
+    [0.24, 0.56, 0.18, 0.075],
+  ];
+  for (const [bx, by, bz, r] of bubbles) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), bubbleMat);
+    b.scale.set(1.15, 0.72, 1.1);
+    b.position.set(bx, by, bz);
+    tubGroup.add(b);
+  }
+
+  // Adorable yellow rubber duck floating in the warm turquoise bubbles
+  const duckYellow = mat(0xffd93b, 0.25);
+  const duckBody = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), duckYellow);
+  duckBody.scale.set(1.2, 0.82, 0.95);
+  duckBody.position.set(0.08, 0.58, 0.08);
+  const duckHead = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), duckYellow);
+  duckHead.position.set(0.01, 0.67, 0.08);
+  const duckBeak = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.06, 8), mat(0xff7426, 0.35));
+  duckBeak.rotation.z = Math.PI / 2;
+  duckBeak.position.set(-0.06, 0.66, 0.08);
+  tubGroup.add(duckBody, duckHead, duckBeak);
+
+  // Wooden bath caddy plank with warm glowing scented candle
+  const caddy = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.04, 1.06, 2, 0.015), oak);
+  caddy.position.set(-0.18, 0.64, 0);
+  const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.11, 12), mat(0xfff1dc, 0.45));
+  candle.position.set(-0.18, 0.71, 0.24);
+  const flame = new THREE.Mesh(
+    new THREE.SphereGeometry(0.032, 8, 8),
+    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffa838, emissiveIntensity: 3.0 })
+  );
+  flame.scale.set(0.8, 1.4, 0.8);
+  flame.position.set(-0.18, 0.8, 0.24);
+  tubGroup.add(caddy, candle, flame);
+
+  // Chrome freestanding gooseneck faucet at the right end of the tub
+  const faucetPole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.88, 12), chrome);
+  faucetPole.position.set(0.96, 0.44, -0.02);
+  const faucetArc = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.026, 10, 14, Math.PI), chrome);
+  faucetArc.position.set(0.82, 0.88, -0.02);
+  const faucetHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.16, 8), chrome);
+  faucetHandle.rotation.x = Math.PI / 2;
+  faucetHandle.position.set(0.96, 0.72, -0.02);
+  tubGroup.add(faucetPole, faucetArc, faucetHandle);
+
+  const tubGlow = new THREE.PointLight(0x62e8ec, 1.0, 3.6, 1.6);
+  tubGlow.position.set(0, 0.9, 0.1);
+  tubGroup.add(tubGlow);
+  g.add(tubGroup);
+
+  // ==================== 2. Right-Back: Spa Vanity Cabinet + Backlit Glowing Mirror ====================
+  const vanityGroup = new THREE.Group();
+  vanityGroup.position.set(0.92, 0, -0.22);
+
+  const cabinet = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.78, 0.52, 3, 0.04), oak);
+  cabinet.position.y = 0.39;
+  const counterTop = new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.07, 0.56, 2, 0.02), ceramic);
+  counterTop.position.y = 0.81;
+  const sinkBasin = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.16, 0.12, 18), ceramic);
+  sinkBasin.position.set(0, 0.89, 0.04);
+  const sinkFaucet = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.18, 10), chrome);
+  sinkFaucet.position.set(0, 0.93, -0.18);
+
+  // Back support board & backlit glowing halo vanity mirror!
+  const mirrorStand = new THREE.Mesh(new RoundedBoxGeometry(0.72, 1.12, 0.06, 2, 0.02), mat(0xe8dfd4, 0.45));
+  mirrorStand.position.set(0, 1.4, -0.24);
+  const haloRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.34, 0.032, 12, 28),
+    new THREE.MeshStandardMaterial({
+      color: 0xfff6e5,
+      emissive: 0xffd29e,
+      emissiveIntensity: 3.0,
+      roughness: 0.16,
+    })
+  );
+  haloRing.position.set(0, 1.52, -0.19);
+  const mirrorGlass = new THREE.Mesh(
+    new THREE.CircleGeometry(0.325, 28),
+    new THREE.MeshStandardMaterial({ color: 0xdff2fa, roughness: 0.06, metalness: 0.86 })
+  );
+  mirrorGlass.position.set(0, 1.52, -0.18);
+
+  const vanityLight = new THREE.PointLight(0xffd8b8, 1.5, 4.8, 1.5);
+  vanityLight.position.set(0, 1.52, 0.38);
+
+  vanityGroup.add(cabinet, counterTop, sinkBasin, sinkFaucet, mirrorStand, haloRing, mirrorGlass, vanityLight);
+  g.add(vanityGroup);
+
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+/**
+ * Armored wall/pedestal airlock security terminal with glowing emerald-cyan 4-cam CCTV monitor!
+ */
+export function createSecurityMonitor(): THREE.Group {
+  const g = new THREE.Group();
+  const armorDark = mat(0x2c343f, 0.44, 0.68);
+  const armorMid = mat(0x465261, 0.38, 0.62);
+
+  // Heavy armored pedestal base + yellow-black hazard skirt
+  const base = new THREE.Mesh(new RoundedBoxGeometry(0.84, 0.16, 0.54, 2, 0.03), armorDark);
+  base.position.y = 0.08;
+  const hazard = new THREE.Mesh(
+    new RoundedBoxGeometry(0.86, 0.1, 0.56, 2, 0.02),
+    new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.55 })
+  );
+  hazard.position.y = 0.2;
+  const column = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.86, 0.32, 3, 0.04), armorDark);
+  column.position.set(0, 0.64, -0.05);
+
+  // Slanted keypad & biometric lock deck
+  const deck = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.14, 0.42, 3, 0.03), armorMid);
+  deck.position.set(0, 1.06, 0.06);
+  deck.rotation.x = 0.26;
+  const keypadGlow = new THREE.Mesh(
+    new RoundedBoxGeometry(0.28, 0.03, 0.16, 2, 0.01),
+    new THREE.MeshStandardMaterial({ color: 0x9effe0, emissive: 0x3ef0be, emissiveIntensity: 1.8 })
+  );
+  keypadGlow.position.set(-0.14, 1.13, 0.12);
+  keypadGlow.rotation.x = 0.26;
+  const lockBtn = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.045, 0.04, 12),
+    new THREE.MeshStandardMaterial({ color: 0xff8f70, emissive: 0xff4d36, emissiveIntensity: 2.0 })
+  );
+  lockBtn.position.set(0.2, 1.13, 0.11);
+  lockBtn.rotation.x = 0.26;
+
+  // Armored CRT monitor housing + protective top visor hood
+  const housing = new THREE.Mesh(new RoundedBoxGeometry(0.9, 0.64, 0.38, 3, 0.05), armorMid);
+  housing.position.set(0, 1.46, -0.04);
+  const visorTop = new THREE.Mesh(new RoundedBoxGeometry(0.92, 0.06, 0.2, 2, 0.02), armorDark);
+  visorTop.position.set(0, 1.77, 0.16);
+
+  // Glowing emerald-cyan 4-camera CCTV monitor screen (triggers UnrealBloomPass!)
+  const screen = new THREE.Mesh(
+    new RoundedBoxGeometry(0.74, 0.46, 0.04, 2, 0.01),
+    new THREE.MeshStandardMaterial({
+      map: getSecurityMonitorTexture(),
+      color: 0xc2fff2,
+      emissive: 0x3ef5c4,
+      emissiveIntensity: 2.4,
+      roughness: 0.14,
+    })
+  );
+  screen.position.set(0, 1.46, 0.155);
+
+  // Top amber-emerald status beacon dome
+  const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.06, 12), armorDark);
+  beaconBase.position.set(0.28, 1.81, -0.02);
+  const beaconDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.068, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xbaffea, emissive: 0x4effc8, emissiveIntensity: 2.8 })
+  );
+  beaconDome.position.set(0.28, 1.87, -0.02);
+
+  const monitorLight = new THREE.PointLight(0x4effc8, 1.3, 4.2, 1.5);
+  monitorLight.position.set(0, 1.48, 0.55);
+
+  g.add(base, hazard, column, deck, keypadGlow, lockBtn, housing, visorTop, screen, beaconBase, beaconDome, monitorLight);
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
   return g;
 }

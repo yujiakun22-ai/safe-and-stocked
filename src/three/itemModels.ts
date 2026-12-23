@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { ItemId } from '../data/items';
 import {
+  getAntibioticsLabelTexture,
   getBeefMarbleTexture,
   getCardboardTexture,
   getColaLabelTexture,
@@ -14,7 +15,7 @@ function mat(color: number, roughness = 0.42, metalness = 0.06, extra: Partial<T
 }
 
 /**
- * Builds a high-craft stylized 3D blind-box/toy miniature model for each of the 24 hoardable supplies.
+ * Builds a high-craft stylized 3D blind-box/toy miniature model for each of the 30 hoardable supplies.
  * All models rest cleanly on y = 0 and fit nicely inside a ~0.75-unit cube for uniform shelf placement
  * and studio 3D thumbnail rendering.
  */
@@ -407,6 +408,228 @@ export function createItemModel(id: ItemId): THREE.Group {
       const hand2 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.025, 0.02), mat(0xd92b2b));
       hand2.position.set(0.04, 0.25, 0.095);
       g.add(body, face, bellL, bellR, hand1, hand2);
+      break;
+    }
+
+    case 'hydro_veggies': {
+      // Crisp frosty hydroponic produce tray bursting with two lush ruffled butterhead lettuce heads!
+      const tray = new THREE.Mesh(
+        new RoundedBoxGeometry(0.64, 0.13, 0.48, 3, 0.04),
+        new THREE.MeshPhysicalMaterial({ color: 0xddf7ee, transparent: true, opacity: 0.78, roughness: 0.16 })
+      );
+      tray.position.y = 0.065;
+      g.add(tray);
+
+      const leafOuter = mat(0x36b54a, 0.44);
+      const leafMid = mat(0x5fd95b, 0.38);
+      const leafCore = mat(0xaef279, 0.35);
+      const dewMat = new THREE.MeshPhysicalMaterial({ color: 0xe6fbff, roughness: 0.05, metalness: 0.1 });
+
+      for (const lx of [-0.15, 0.15]) {
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), leafCore);
+        core.scale.set(1.0, 0.88, 1.0);
+        core.position.set(lx, 0.24, 0);
+        g.add(core);
+
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2 + (lx > 0 ? 0.35 : 0);
+          const r = p % 2 === 0 ? 0.13 : 0.11;
+          const petal = new THREE.Mesh(
+            new THREE.SphereGeometry(0.095, 12, 10),
+            p % 2 === 0 ? leafOuter : leafMid
+          );
+          petal.scale.set(1.18, 0.78, 0.85);
+          petal.position.set(lx + Math.cos(ang) * r, 0.19 + (p % 2) * 0.06, Math.sin(ang) * r);
+          petal.rotation.y = -ang;
+          petal.rotation.z = 0.25;
+          g.add(petal);
+        }
+
+        // Sparkling crisp water droplet highlight
+        const dew = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), dewMat);
+        dew.position.set(lx + 0.04, 0.34, 0.06);
+        g.add(dew);
+      }
+      break;
+    }
+
+    case 'fresh_strawberry': {
+      // Cozy pastel berry punnet overflowing with glossy ruby-red greenhouse strawberries!
+      const punnet = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.2, 0.48, 3, 0.04), mat(0xf5e9d4, 0.58));
+      punnet.position.y = 0.1;
+      const rim = new THREE.Mesh(new RoundedBoxGeometry(0.65, 0.045, 0.51, 2, 0.02), mat(0xebd2b0, 0.52));
+      rim.position.y = 0.2;
+      g.add(punnet, rim);
+
+      const berryMat = mat(0xe81e36, 0.18, 0.05);
+      const calyxMat = mat(0x34a846, 0.45);
+      const seedMat = mat(0xffe791, 0.4);
+      const coords: [number, number, number][] = [
+        [-0.17, 0.26, -0.09],
+        [0.0, 0.29, -0.1],
+        [0.17, 0.26, -0.09],
+        [-0.14, 0.27, 0.1],
+        [0.05, 0.31, 0.08],
+        [0.19, 0.25, 0.1],
+      ];
+      for (const [bx, by, bz] of coords) {
+        const berry = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 12), berryMat);
+        berry.scale.set(0.95, 1.15, 0.95);
+        berry.position.set(bx, by, bz);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.06, 5), calyxMat);
+        cap.position.set(bx, by + 0.11, bz);
+        cap.rotation.x = Math.PI;
+        const seed1 = new THREE.Mesh(new THREE.SphereGeometry(0.013, 6, 6), seedMat);
+        seed1.position.set(bx + 0.04, by + 0.01, bz + 0.082);
+        const seed2 = seed1.clone();
+        seed2.position.set(bx - 0.035, by - 0.03, bz + 0.08);
+        g.add(berry, cap, seed1, seed2);
+      }
+      break;
+    }
+
+    case 'antibiotics': {
+      // Crisp emerald-white pharmacy box paired with a glossy foil 3D capsule blister pack!
+      const boxMat = new THREE.MeshStandardMaterial({
+        map: getAntibioticsLabelTexture(),
+        roughness: 0.28,
+        metalness: 0.06,
+      });
+      const carton = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.36, 0.22, 3, 0.04), boxMat);
+      carton.position.set(-0.04, 0.18, -0.06);
+      g.add(carton);
+
+      // Leaning silver foil blister tray with 4 glossy two-tone antibiotic capsules
+      const blisterGroup = new THREE.Group();
+      blisterGroup.position.set(0.1, 0.22, 0.14);
+      blisterGroup.rotation.x = -0.24;
+      blisterGroup.rotation.y = -0.18;
+
+      const foil = new THREE.Mesh(
+        new RoundedBoxGeometry(0.36, 0.28, 0.03, 2, 0.01),
+        mat(0xdce6ee, 0.22, 0.78)
+      );
+      blisterGroup.add(foil);
+
+      const capGreen = mat(0x20b57c, 0.22, 0.05);
+      const capCream = mat(0xfffaf0, 0.22, 0.05);
+      for (const [cx, cy] of [
+        [-0.08, 0.065],
+        [0.08, 0.065],
+        [-0.08, -0.065],
+        [0.08, -0.065],
+      ]) {
+        const halfA = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.04, 6, 10), capGreen);
+        halfA.rotation.z = Math.PI / 2;
+        halfA.position.set(cx - 0.02, cy, 0.026);
+        const halfB = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.04, 6, 10), capCream);
+        halfB.rotation.z = Math.PI / 2;
+        halfB.position.set(cx + 0.02, cy, 0.026);
+        blisterGroup.add(halfA, halfB);
+      }
+      g.add(blisterGroup);
+      break;
+    }
+
+    case 'toilet_paper': {
+      // Iconic 4-roll thick white toilet paper value bundle inside sleek translucent wrap + top carry handle!
+      const paperMat = mat(0xfcfbf6, 0.66, 0.02);
+      const coreMat = mat(0xb89068, 0.75);
+      const offsets: [number, number][] = [
+        [-0.15, -0.13],
+        [0.15, -0.13],
+        [-0.15, 0.13],
+        [0.15, 0.13],
+      ];
+      for (const [rx, rz] of offsets) {
+        const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.38, 18), paperMat);
+        roll.position.set(rx, 0.2, rz);
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.392, 12), coreMat);
+        core.position.set(rx, 0.2, rz);
+        const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.398, 10), mat(0x5c4734, 0.9));
+        hole.position.set(rx, 0.2, rz);
+        g.add(roll, core, hole);
+      }
+
+      // Soft sky-blue outer wrapper film & brand band + top carry loop
+      const wrap = new THREE.Mesh(
+        new RoundedBoxGeometry(0.62, 0.42, 0.56, 3, 0.06),
+        new THREE.MeshPhysicalMaterial({ color: 0xcceeff, transparent: true, opacity: 0.24, roughness: 0.14 })
+      );
+      wrap.position.y = 0.21;
+      const band = new THREE.Mesh(new RoundedBoxGeometry(0.635, 0.11, 0.575, 2, 0.03), mat(0x4ea9e8, 0.36));
+      band.position.y = 0.17;
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 8, 14, Math.PI), mat(0x7cc4f5, 0.34));
+      handle.position.set(0, 0.42, 0);
+      g.add(wrap, band, handle);
+      break;
+    }
+
+    case 'shampoo_set': {
+      // Boutique spa caddy holding two glossy aromatic peach & mint pump dispenser bottles!
+      const tray = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.07, 0.36, 3, 0.03), mat(0xe8d5bc, 0.55));
+      tray.position.y = 0.035;
+      g.add(tray);
+
+      const pumpMat = mat(0xfffaf2, 0.24, 0.08);
+      const goldMat = mat(0xe8c06b, 0.22, 0.78);
+      const labelMat = mat(0xfff7ec, 0.4);
+
+      // Left tall peach-blossom body wash pump bottle
+      const body1 = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.42, 0.2, 4, 0.06), mat(0xff9c8a, 0.22, 0.06));
+      body1.position.set(-0.14, 0.27, 0);
+      const lbl1 = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.2, 0.21, 2, 0.01), labelMat);
+      lbl1.position.set(-0.14, 0.26, 0);
+      const ring1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.05, 14), goldMat);
+      ring1.position.set(-0.14, 0.5, 0);
+      const stem1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 10), pumpMat);
+      stem1.position.set(-0.14, 0.56, 0);
+      const nozzle1 = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.035, 0.04, 2, 0.01), pumpMat);
+      nozzle1.position.set(-0.1, 0.6, 0);
+
+      // Right medium mint-botanical shampoo pump bottle
+      const body2 = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.36, 18), mat(0x74d1b4, 0.22, 0.06));
+      body2.position.set(0.15, 0.24, 0);
+      const lbl2 = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.126, 0.16, 18), labelMat);
+      lbl2.position.set(0.15, 0.23, 0);
+      const ring2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.045, 14), goldMat);
+      ring2.position.set(0.15, 0.44, 0);
+      const stem2 = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.08, 10), pumpMat);
+      stem2.position.set(0.15, 0.5, 0);
+      const nozzle2 = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.032, 0.038, 2, 0.01), pumpMat);
+      nozzle2.position.set(0.11, 0.535, 0);
+
+      g.add(body1, lbl1, ring1, stem1, nozzle1, body2, lbl2, ring2, stem2, nozzle2);
+      break;
+    }
+
+    case 'fluffy_towel': {
+      // Plush spa stack of folded thick cotton bath towels topped with a ribbon-tied rolled hand towel!
+      const creamCotton = mat(0xfff1dc, 0.85);
+      const peachCotton = mat(0xf7bfa3, 0.84);
+      const trimMat = mat(0xdba084, 0.8);
+      const ribbonMat = mat(0x63b590, 0.42);
+
+      const bottomTowel = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.15, 0.48, 4, 0.06), creamCotton);
+      bottomTowel.position.y = 0.075;
+      const bottomTrim = new THREE.Mesh(new RoundedBoxGeometry(0.63, 0.03, 0.49, 2, 0.01), trimMat);
+      bottomTrim.position.y = 0.075;
+
+      const midTowel = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.15, 0.45, 4, 0.06), peachCotton);
+      midTowel.position.y = 0.22;
+      midTowel.rotation.y = 0.06;
+
+      const rolled = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.44, 18), creamCotton);
+      rolled.rotation.z = Math.PI / 2;
+      rolled.position.set(0, 0.39, 0);
+      const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.07, 18), ribbonMat);
+      ribbon.rotation.z = Math.PI / 2;
+      ribbon.position.set(0, 0.39, 0);
+      const bow = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), ribbonMat);
+      bow.scale.set(1.3, 0.7, 0.7);
+      bow.position.set(0, 0.5, 0.04);
+
+      g.add(bottomTowel, bottomTrim, midTowel, rolled, ribbon, bow);
       break;
     }
   }

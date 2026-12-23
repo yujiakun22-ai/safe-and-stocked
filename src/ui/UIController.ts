@@ -2,12 +2,17 @@ import { ITEM_THUMB_URLS } from '../three/itemThumbnails';
 import { sfx } from '../audio/sfx';
 import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS } from '../data/containers';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
+import { SAFE_HOUSE_ROOMS, type RoomId } from '../data/rooms';
 import { gameEvents } from '../events/gameEvents';
 import { gameStore, type DerivedMetrics, type GameState } from '../state/gameStore';
+
+type RoomEventSource = 'peephole' | 'radio';
 
 export class UIController {
   private activeContainerId: string | null = null;
   private activePhoneTab: 'shop' | 'sell' = 'shop';
+  private activeRoomFocus: RoomId | 'overview' = 'overview';
+  private activeRoomEventSource: RoomEventSource | null = null;
   private lastSafeDays = -1;
 
   private elPhasePill = document.getElementById('phase-pill')!;
@@ -21,6 +26,8 @@ export class UIController {
   private elCashPill = document.getElementById('cash-pill')!;
   private elCartPill = document.getElementById('cart-pill')!;
   private elStatCart = document.getElementById('stat-cart')!;
+
+  private elRoomNavBar = document.getElementById('room-nav-bar')!;
 
   private elInspectorPanel = document.getElementById('inspector-panel')!;
   private elInspectorTabs = document.getElementById('inspector-tabs')!;
@@ -43,6 +50,19 @@ export class UIController {
   private elCodexSummary = document.getElementById('codex-summary-line')!;
   private elCodexGrid = document.getElementById('codex-grid')!;
 
+  private elRoomEventModal = document.getElementById('room-event-modal')!;
+  private elRoomEventBox = document.getElementById('room-event-box')!;
+  private elRoomEventEmoji = document.getElementById('room-event-emoji')!;
+  private elRoomEventTitle = document.getElementById('room-event-title')!;
+  private elRoomEventSubtitle = document.getElementById('room-event-subtitle')!;
+  private elRoomEventVisual = document.getElementById('room-event-visual')!;
+  private elRoomEventTag = document.getElementById('room-event-tag')!;
+  private elRoomEventStatus = document.getElementById('room-event-status')!;
+  private elRoomEventSceneIcon = document.getElementById('room-event-scene-icon')!;
+  private elRoomEventNarrative = document.getElementById('room-event-narrative')!;
+  private elBtnRoomEventRefuse = document.getElementById('btn-room-event-refuse') as HTMLButtonElement;
+  private elBtnRoomEventBarter = document.getElementById('btn-room-event-barter') as HTMLButtonElement;
+
   private elContextHint = document.getElementById('context-hint-text')!;
   private elSceneBadge = document.getElementById('scene-badge')!;
   private elBtnTravel = document.getElementById('btn-travel') as HTMLButtonElement;
@@ -57,6 +77,7 @@ export class UIController {
   private elDayBannerDesc = document.getElementById('day-banner-desc')!;
 
   constructor() {
+    this.buildRoomNavBar();
     this.bindEvents();
     gameStore.setToastHandler((msg) => this.showToast(msg));
 
@@ -84,6 +105,8 @@ export class UIController {
 
     gameEvents.on('open-inspector', (containerId) => this.openInspector(containerId));
     gameEvents.on('close-inspector', () => this.closeInspector());
+    gameEvents.on('focus-room', (roomId) => this.setActiveRoomPill(roomId));
+    gameEvents.on('open-room-event', ({ source }) => this.openRoomEventModal(source));
     gameEvents.on('context-hint', (text) => {
       this.elContextHint.textContent = text;
     });
@@ -107,6 +130,15 @@ export class UIController {
     document.getElementById('btn-close-codex')!.addEventListener('click', () => {
       this.elCodexModal.classList.add('hidden');
     });
+
+    document.getElementById('btn-close-room-event')!.addEventListener('click', () => this.closeRoomEventModal());
+    this.elRoomEventModal.addEventListener('click', (e) => {
+      if (e.target === this.elRoomEventModal) {
+        this.closeRoomEventModal();
+      }
+    });
+    this.elBtnRoomEventRefuse.addEventListener('click', () => this.handleRoomEventAction('refuse'));
+    this.elBtnRoomEventBarter.addEventListener('click', () => this.handleRoomEventAction('barter'));
 
     document.getElementById('btn-close-inspector')!.addEventListener('click', () => this.closeInspector());
 
@@ -138,6 +170,8 @@ export class UIController {
     });
 
     document.getElementById('btn-reset')!.addEventListener('click', () => {
+      this.closeRoomEventModal();
+      this.setActiveRoomPill('overview');
       gameStore.resetGame();
       this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
       gameEvents.emit('game-reset');
@@ -164,6 +198,8 @@ export class UIController {
       } else if (e.key === 'Escape') {
         if (!this.elDayBanner.classList.contains('hidden')) {
           this.elDayBanner.classList.add('hidden');
+        } else if (!this.elRoomEventModal.classList.contains('hidden')) {
+          this.closeRoomEventModal();
         } else if (!this.elPhoneModal.classList.contains('hidden')) {
           this.elPhoneModal.classList.add('hidden');
         } else if (!this.elCodexModal.classList.contains('hidden')) {
@@ -212,14 +248,77 @@ export class UIController {
         : '🛒 前往超市'
       : '🏠 返回安全屋';
     this.elBtnStockAll.disabled = !inHome;
+    this.elRoomNavBar.classList.toggle('hidden', !inHome);
+    if (!inHome && !this.elRoomEventModal.classList.contains('hidden')) {
+      this.closeRoomEventModal();
+    }
+  }
+
+  private buildRoomNavBar(): void {
+    this.elRoomNavBar.innerHTML = '';
+
+    const overviewBtn = document.createElement('button');
+    overviewBtn.type = 'button';
+    overviewBtn.className = 'room-nav-pill room-nav-overview';
+    overviewBtn.dataset.room = 'overview';
+    overviewBtn.style.setProperty('--room-glow', '#ffca63');
+    overviewBtn.title = '全景鸟瞰 8 室末日堡垒';
+    overviewBtn.textContent = '🏰 全景';
+    overviewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sfx.playOpenFridge();
+      this.setActiveRoomPill('overview');
+      gameEvents.emit('focus-room', 'overview');
+    });
+    this.elRoomNavBar.appendChild(overviewBtn);
+
+    for (const room of SAFE_HOUSE_ROOMS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'room-nav-pill';
+      btn.dataset.room = room.id;
+      btn.style.setProperty('--room-glow', room.glowHex);
+      btn.title = `${room.icon} ${room.name} — ${room.description}`;
+
+      const dot = document.createElement('span');
+      dot.className = 'room-glow-dot';
+      dot.style.background = room.glowHex;
+      dot.style.boxShadow = `0 0 8px ${room.glowHex}`;
+
+      const label = document.createElement('span');
+      label.textContent = /^\d+\./.test(room.shortName)
+        ? room.shortName
+        : `${room.index}.${room.shortName}`;
+
+      btn.appendChild(dot);
+      btn.appendChild(label);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(room.index);
+        this.setActiveRoomPill(room.id);
+        gameEvents.emit('focus-room', room.id);
+      });
+      this.elRoomNavBar.appendChild(btn);
+    }
+
+    this.setActiveRoomPill(this.activeRoomFocus);
+  }
+
+  private setActiveRoomPill(roomId: RoomId | 'overview'): void {
+    this.activeRoomFocus = roomId;
+    this.elRoomNavBar.querySelectorAll('.room-nav-pill').forEach((el) => {
+      el.classList.toggle('active', (el as HTMLElement).dataset.room === roomId);
+    });
   }
 
   private buildInspectorTabs(): void {
     this.elInspectorTabs.innerHTML = '';
     for (const c of SAFE_HOUSE_CONTAINERS) {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'inspector-tab';
       btn.dataset.cid = c.id;
+      btn.title = `${c.name} · ${c.subtitle}`;
       btn.textContent = c.shortName;
       btn.addEventListener('click', () => {
         sfx.playOpenFridge();
@@ -266,6 +365,8 @@ export class UIController {
       snack: 'cabinet-snack',
       water: 'cabinet-water',
       hardware: 'cabinet-hardware',
+      med: 'cabinet-med',
+      bath: 'cabinet-bath',
     };
     this.elInspectorCabinet.className = `cabinet-shell ${shellMap[def.kind]}`;
 
@@ -357,6 +458,7 @@ export class UIController {
     const isHidden = this.elPhoneModal.classList.contains('hidden');
     if (isHidden) {
       this.elCodexModal.classList.add('hidden');
+      this.closeRoomEventModal();
       this.elPhoneModal.classList.remove('hidden');
       this.renderPhoneModal();
     } else {
@@ -391,10 +493,15 @@ export class UIController {
         'cat_can',
         'gas_can',
         'battery_pack',
+        'toilet_paper',
+        'shampoo_set',
+        'antibiotics',
+        'fluffy_towel',
       ];
 
       for (const id of featured) {
         const item = ITEM_MAP[id];
+        if (!item) continue;
         const card = document.createElement('div');
         card.className = 'shop-card';
         card.innerHTML = `
@@ -451,10 +558,75 @@ export class UIController {
     const isHidden = this.elCodexModal.classList.contains('hidden');
     if (isHidden) {
       this.elPhoneModal.classList.add('hidden');
+      this.closeRoomEventModal();
       this.elCodexModal.classList.remove('hidden');
       this.renderCodexModal();
     } else {
       this.elCodexModal.classList.add('hidden');
+    }
+  }
+
+  private openRoomEventModal(source: RoomEventSource): void {
+    this.activeRoomEventSource = source;
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+
+    const isApoc = gameStore.getState().phase === 'apocalypse';
+    if (source === 'peephole') {
+      this.elRoomEventBox.className = 'pixel-modal room-event-modal-box event-peephole';
+      this.elRoomEventVisual.className = 'room-event-visual visual-peephole';
+      this.elRoomEventEmoji.textContent = '👁️';
+      this.elRoomEventTitle.textContent = '防盗门猫眼监控';
+      this.elRoomEventSubtitle.textContent = '三级防弹猫眼 · 隔门观察气闸外动静';
+      this.elRoomEventTag.textContent = 'PEEP-CAM · LIVE';
+      this.elRoomEventStatus.textContent = isApoc ? '门外雨夜警戒中' : '气闸门已反锁';
+      this.elRoomEventSceneIcon.textContent = '🚪';
+      this.elRoomEventNarrative.textContent = isApoc
+        ? '雨夜楼道传来急促敲门声！透过防弹猫眼望去，门外站着裹紧雨衣的邻居——既有人想隔门白嫖蹭吃喝，也有靠谱邻居亮出了随身携带的储能电池、复古卡带与消炎药！'
+        : '“笃笃笃——”透过三级防盗门猫眼，你看到同层邻居提着大包小包站在楼道口，小声询问能否白借点口粮，或者拿手里的储能电池与医药包和你等价置换。';
+      this.elBtnRoomEventRefuse.textContent = '🧊 隔门高冷拒绝白嫖（心情 +6%）';
+      this.elBtnRoomEventBarter.textContent =
+        '🤝 靠谱邻居以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+    } else {
+      this.elRoomEventBox.className = 'pixel-modal room-event-modal-box event-radio';
+      this.elRoomEventVisual.className = 'room-event-visual visual-radio';
+      this.elRoomEventEmoji.textContent = '📻';
+      this.elRoomEventTitle.textContent = '复古短波末日电台';
+      this.elRoomEventSubtitle.textContent = 'SW 7.2MHz · 避难所加密短波通讯频道';
+      this.elRoomEventTag.textContent = 'SHORTWAVE · SIGNAL 98%';
+      this.elRoomEventStatus.textContent = isApoc ? '末日应急广播中' : '怀旧音乐频道在线';
+      this.elRoomEventSceneIcon.textContent = '📡';
+      this.elRoomEventNarrative.textContent = isApoc
+        ? '窗外狂风骤雨，复古电台亮起温暖的翠绿荧光。频道里一边循环着舒缓老歌安抚人心，一边传来靠谱商队的交易呼叫：可用泡面、可乐或卷纸置换高阶能源与药品！'
+        : '拧动短波收音机调谐旋钮，微弱电流声后传出治愈的怀旧金曲与社区囤货互助电台——附近商队正在用稀缺储能电池、卡带和消炎药换取日常紧俏物资。';
+      this.elBtnRoomEventRefuse.textContent = '🎵 收听末日舒缓老歌（心情 +6%）';
+      this.elBtnRoomEventBarter.textContent =
+        '📡 电台商队以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+    }
+
+    sfx.playOpenFridge();
+    this.elRoomEventModal.classList.remove('hidden');
+  }
+
+  private closeRoomEventModal(): void {
+    this.activeRoomEventSource = null;
+    this.elRoomEventModal.classList.add('hidden');
+  }
+
+  private handleRoomEventAction(action: 'refuse' | 'barter'): void {
+    if (!this.activeRoomEventSource) return;
+    const res = gameStore.resolveRoomEvent(this.activeRoomEventSource, action);
+    if (res.ok) {
+      if (action === 'barter') {
+        sfx.playFullChime();
+      } else {
+        sfx.playPop(5);
+      }
+      this.showToast(res.msg);
+      this.closeRoomEventModal();
+    } else {
+      sfx.playBonk();
+      this.showToast(res.msg);
     }
   }
 

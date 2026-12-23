@@ -1,4 +1,5 @@
 import type { ContainerKind } from './items';
+import type { RoomId } from './rooms';
 
 export interface ContainerDef {
   id: string;
@@ -8,6 +9,7 @@ export interface ContainerDef {
   capacity: number;
   rows: string[];
   subtitle: string;
+  roomId: RoomId;
   /** World tile coordinate (in 32px tiles inside SafeHouseScene) */
   tileX: number;
   tileY: number;
@@ -24,6 +26,7 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     capacity: 24,
     rows: ['大宗粮油层', '高能干粮层', '果味罐头层'],
     subtitle: '🌡️ 常温防潮 · 永久保质',
+    roomId: 'dry_vault',
     tileX: 2.5,
     tileY: 2.6,
     widthTiles: 2.2,
@@ -37,6 +40,7 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     capacity: 24,
     rows: ['大宗粮油层', '高能干粮层', '果味罐头层'],
     subtitle: '🌡️ 常温防潮 · 永久保质',
+    roomId: 'dry_vault',
     tileX: 5.0,
     tileY: 2.6,
     widthTiles: 2.2,
@@ -48,8 +52,9 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     shortName: '冰柜1',
     kind: 'freezer',
     capacity: 32,
-    rows: ['冷饮冰爽层', '生鲜肥牛层', '午餐肉水饺层', '自热火锅底料层'],
+    rows: ['冷饮鲜果冰爽层', '生鲜肥牛鲜蔬层', '午餐肉水饺层', '自热火锅底料层'],
     subtitle: '❄️ -18°C 恒温通电保鲜中',
+    roomId: 'cold_storage',
     tileX: 7.7,
     tileY: 2.6,
     widthTiles: 2.3,
@@ -61,8 +66,9 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     shortName: '冰柜2',
     kind: 'freezer',
     capacity: 32,
-    rows: ['冷饮冰爽层', '生鲜肥牛层', '午餐肉水饺层', '自热火锅底料层'],
+    rows: ['冷饮鲜果冰爽层', '生鲜肥牛鲜蔬层', '午餐肉水饺层', '自热火锅底料层'],
     subtitle: '❄️ -18°C 恒温通电保鲜中',
+    roomId: 'cold_storage',
     tileX: 10.3,
     tileY: 2.6,
     widthTiles: 2.3,
@@ -76,6 +82,7 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     capacity: 28,
     rows: ['追剧零食层', '橘猫专属粮层', '精神娱乐藏品层'],
     subtitle: '🐾 宅家解压 + 橘猫幸福补给',
+    roomId: 'living_lounge',
     tileX: 1.5,
     tileY: 6.4,
     widthTiles: 1.7,
@@ -89,6 +96,7 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     capacity: 24,
     rows: ['24瓶整箱矿泉水', '5L大桶纯净水'],
     subtitle: '💧 停水零焦虑 · 角落蓝箱水墙',
+    roomId: 'utility_room',
     tileX: 2.6,
     tileY: 11.4,
     widthTiles: 2.2,
@@ -100,12 +108,41 @@ export const SAFE_HOUSE_CONTAINERS: ContainerDef[] = [
     shortName: '能源五金',
     kind: 'hardware',
     capacity: 20,
-    rows: ['发电油桶与储能', '急救箱与引怪道具'],
+    rows: ['发电油桶与储能', '引怪闹钟与工坊装备'],
     subtitle: '⚡ 发电机燃油 + 外出零元购装备',
+    roomId: 'utility_room',
     tileX: 10.7,
     tileY: 11.4,
     widthTiles: 2.2,
     heightTiles: 1.8,
+  },
+  {
+    id: 'med_1',
+    name: '红十字医药柜',
+    shortName: '医药柜',
+    kind: 'med',
+    capacity: 20,
+    rows: ['急救与消炎药层', '常备医疗耗材层'],
+    subtitle: '🩺 恒温避光 · 末日健康护盾',
+    roomId: 'medbay_workshop',
+    tileX: 12.6,
+    tileY: 11.4,
+    widthTiles: 2.0,
+    heightTiles: 2.2,
+  },
+  {
+    id: 'bath_1',
+    name: '洗护纸品满仓墙',
+    shortName: '洗浴纸库',
+    kind: 'bath',
+    capacity: 28,
+    rows: ['加厚卷纸整提墙', '香氛洗护与浴巾层'],
+    subtitle: '🛁 热水澡与纸品自由 · 极致反差治愈',
+    roomId: 'spa_bathroom',
+    tileX: 15.2,
+    tileY: 11.4,
+    widthTiles: 2.2,
+    heightTiles: 2.2,
   },
 ];
 
