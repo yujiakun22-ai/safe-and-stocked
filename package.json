@@ -2,17 +2,20 @@
   "name": "safe-and-stocked",
   "version": "0.1.0",
   "private": true,
-  "description": "Safe & Stocked — A warm cozy pixel-art 2D top-down apocalypse supply-hoarding game.",
+  "description": "Safe & Stocked — A cozy glasses-free 3D/2.5D glowing blind-box diorama apocalypse supply-hoarding game.",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "rebuild": "node scripts/rebuild.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
-    "phaser": "^3.87.0"
+    "three": "^0.173.0"
   },
   "devDependencies": {
+    "@types/three": "^0.173.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0"
   }

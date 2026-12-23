@@ -2,14 +2,13 @@
 
 ## 1. 技术选型与分层架构
 
-- **核心运行时**：`TypeScript 5` + `Vite 6` + `Phaser 3`（2D Arcade Physics + Crisp Pixel Art Canvas）。
-- **混合渲染分层策略（保证画质与交互双优）**：
-  1. **底层世界画布（Phaser 3 Canvas，`pixelArt: true, roundPixels: true`）**：
-     - 负责 2D 3/4 俯视角安全屋、门外雨夜街道与社区超市的瓦片地图、角色行走与推车视觉堆货、室内暖光 vs 屋外冷雨光照对比、慢速丧尸与扇形视野、以及**“一键上架抛物线飞入”**动效粒子。
-  2. **顶层 HUD 与特写陈列面板（原生轻量化 TypeScript DOM UI + `image-rendering: pixelated`）**：
-     - 顶部安全感仪表盘（可安心躺平天数、电/水储备、幸福度、图鉴进度、天数阶段、现金）。
-     - 右侧滑出式**高精度大像素内部层板精细陈列特写面板**（完美复刻概念图中的双门冰柜/干货货架内部层板视觉，自动码放每件囤积物资，支持容器页签切换与全物资图鉴浏览）。
-     - 灾前**手机网购 App 弹窗**（变卖闲置套现、大件/整箱物资采购、次日快递上门）。
+- **核心运行时**：`TypeScript 5` + `Vite 6` + `Three.js`（WebGL PBR 材质 + `PCFSoftShadowMap` 柔光阴影 + `EffectComposer` & `UnrealBloomPass` 体积辉光后处理）。
+- **混合渲染分层策略（裸眼 3D + 玻璃拟态特写双优）**：
+  1. **底层 3D 实时微缩盒景画布（Three.js WebGL）**：
+     - 负责 2.5D 等轴测悬浮安全屋与社区大超市微缩场景、串灯与吊灯真实暖金辉光、双门透明冰柜冰蓝光晕透出内部 3D 货品、圆润手办角色/橘猫/火锅桌/雨夜丧尸、鼠标微动**裸眼 3D 视差景深**，以及**3D 抛物线一键飞入上架动画**。
+  2. **顶层裸眼 3D 玻璃拟态陈列橱窗 & HUD（原生 TypeScript DOM UI）**：
+     - 右侧悬浮透视磨砂玻璃冷柜橱窗（`perspective + rotateY` 立体景深 + 冰蓝发光 LED 灯带 + 玻璃层板），自动码放全部 24 种由 Three.js 离屏三点布光棚拍生成的 `144×144` 透明高清 3D 模型图。
+     - 顶部安全感仪表盘、手机大宗网购 App 与全物资 3D 图鉴。
   3. **中央状态存储与事件总线（`src/state/gameStore.ts`）**：
      - 单一数据源（Single Source of Truth）管理时间阶段（`Day -3 ~ Day -1` 灾前倒计时 → `Day 1+` 末日爆发）、资金、手推车/背包随身携带、安全屋各专类储物家具库存、门口待拆快递箱、水电/防盗门耐久、幸福度与全物资图鉴，并支持 `localStorage` 自动持久化存档。
   4. **零外部资产依赖的像素美术与音效管线**：
@@ -39,14 +38,14 @@ safe-and-stocked/
     │   └── containers.ts         # 安全屋储物容器规格（双门冰柜、重型干货架、零食架、地面水箱、五金架）
     ├── state/
     │   └── gameStore.ts          # 核心状态管理、躺平天数算法、一键自动归位算法、天数推进与存档
-    ├── art/
-    │   └── pixelTextures.ts      # 程序化精致暖调像素绘制器（地图贴图 + 4 档货架状态 + 大像素商品图标）
-    ├── audio/
-    │   └── sfx.ts                # Web Audio API 治愈像素音效合成器
-    ├── scenes/
-    │   ├── BootScene.ts          # 纹理生成与资源就绪引导
-    │   ├── SafeHouseScene.ts     # 安全屋主场景（暖光室内 + 门外冷雨街道/丧尸 + 拆快递 + 一键飞入上架 + 吃火锅撸猫）
-    │   └── SupermarketScene.ts   # 社区大超市（灾前灯火通明扫货态 ↔ 灾后破败零元购 + 轻度慢速丧尸与闹钟/球棒）
+    ├── three/
+    │   ├── materials.ts          # 高精 PBR 表面纹理（木地板、混凝土、雨夜石砖、肥牛纹理、可乐罐身等）
+    │   ├── itemModels.ts         # 24 种手办级 3D 微缩物资建模工厂
+    │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 缩略图生成器
+    │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
+    │   ├── SafeHouseDiorama.ts   # 3D 发光安全屋盒景（串灯/吊灯辉光、透明冰柜实景物品、雨夜丧尸与飞入上架）
+    │   ├── SupermarketDiorama.ts # 3D 社区大超市盒景（灾前扫货 ↔ 灾后零元购 + 3D 丧尸红视野与闹钟/球棒）
+    │   └── DioramaEngine.ts      # Three.js WebGL + UnrealBloomPass + 裸眼 3D 鼠标视差与射线拾取引擎
     └── ui/
         └── UIController.ts       # 顶部仪表盘、右侧大像素内部层板陈列特写面板、手机网购 App、图鉴与提示吐司
 ```

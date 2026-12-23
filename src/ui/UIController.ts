@@ -1,4 +1,4 @@
-import { ITEM_ICON_URLS } from '../art/pixelTextures';
+import { ITEM_THUMB_URLS } from '../three/itemThumbnails';
 import { sfx } from '../audio/sfx';
 import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS } from '../data/containers';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
@@ -294,7 +294,7 @@ export class UIController {
         emptyHint.textContent = '空层板 · 等待自动填满';
         itemsRow.appendChild(emptyHint);
       } else {
-        const maxVisualSlots = 5;
+        const maxVisualSlots = 4;
         const totalRowQty = rowEntries.reduce((s, e) => s + e.qty, 0);
         let usedSlots = 0;
 
@@ -313,8 +313,8 @@ export class UIController {
             slot.className = 'shelf-item-slot';
 
             const img = document.createElement('img');
-            img.className = 'pixel-img';
-            img.src = ITEM_ICON_URLS[entry.id] ?? '';
+            img.className = 'thumb-3d';
+            img.src = ITEM_THUMB_URLS[entry.id] ?? '';
             img.alt = defItem.name;
             slot.appendChild(img);
 
@@ -398,7 +398,7 @@ export class UIController {
         const card = document.createElement('div');
         card.className = 'shop-card';
         card.innerHTML = `
-          <img class="pixel-img" src="${ITEM_ICON_URLS[id] ?? ''}" alt="${item.name}" />
+          <img class="thumb-3d" src="${ITEM_THUMB_URLS[id] ?? ''}" alt="${item.name}" />
           <div class="shop-card-info">
             <div class="shop-card-name">${item.name} ×${item.bulkQty}</div>
             <div class="shop-card-desc">${CATEGORY_LABELS[item.category]} · 整箱直配</div>
@@ -470,7 +470,7 @@ export class UIController {
       const card = document.createElement('div');
       card.className = `codex-card ${unlocked ? 'unlocked' : 'locked'}`;
       card.innerHTML = `
-        <img class="pixel-img" src="${ITEM_ICON_URLS[item.id] ?? ''}" alt="${item.name}" />
+        <img class="thumb-3d" src="${ITEM_THUMB_URLS[item.id] ?? ''}" alt="${item.name}" />
         <div class="codex-name">${unlocked ? item.name : '？？？'}</div>
         <div class="codex-meta">${CATEGORY_LABELS[item.category]} · 当前 ×${owned}</div>
       `;

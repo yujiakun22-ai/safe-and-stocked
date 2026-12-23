@@ -1,24 +1,28 @@
-# Dependencies
-node_modules/
-
-# Build outputs
-dist/
-dist-ssr/
-*.local
-
-# Logs
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-
-# Editor & OS
-.vscode/*
-!.vscode/extensions.json
-.idea/
+# OS / Editor
 .DS_Store
 Thumbs.db
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+*.log
+*.tmp
+*.tsbuildinfo
+/.idea/
+/.vscode/
+
+# Node / Build / Local Caches (all kept on D drive)
+node_modules/
+dist/
+dist-ssr/
+coverage/
+/.npm-cache/
+/data/
+.env
+.env.local
+*.local
+
+# Local private ops, deployment scripts, release packages & credentials (NEVER commit!)
+/agent.md
+/.handoff/
+/remote/
+/deploy/
+/scripts/deploy_*.mjs
+/start_*.cmd
+/docs/friend-playtest-guide.md
