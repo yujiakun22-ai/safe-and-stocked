@@ -3,15 +3,24 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ROOM_MAP, type RoomId } from '../data/rooms';
+import { DECOR_SLOTS, DECOR_SLOT_MAP } from '../data/decorations';
+import { ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
 import { gameEvents } from '../events/gameEvents';
-import { gameStore, type SceneKey } from '../state/gameStore';
+import { gameStore, type CameraMode, type SceneKey } from '../state/gameStore';
 import { renderAllItemThumbnails } from './itemThumbnails';
 import { SafeHouseDiorama, type WorldLabelDef } from './SafeHouseDiorama';
 import { SupermarketDiorama } from './SupermarketDiorama';
 
-const HOME_OVERVIEW_LOOK = new THREE.Vector3(-1.35, 0.85, 0.25);
+const GROUND_OVERVIEW_LOOK = new THREE.Vector3(-0.8, 0.9, 0.1);
+const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
 const MARKET_OVERVIEW_LOOK = new THREE.Vector3(1.1, 0.55, 0.05);
+const ZERO_VEC = new THREE.Vector3(0, 0, 0);
+
+function isTextInputElement(target: EventTarget | null): boolean {
+  if (!target || !(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
 
 export class DioramaEngine {
   private container: HTMLElement;
@@ -27,19 +36,25 @@ export class DioramaEngine {
   private supermarket: SupermarketDiorama;
   private activeScene: SceneKey = 'SafeHouseScene';
 
-  // Glasses-free 3D parallax + smooth room focus + wheel zoom + drag pan rig state
+  // Glasses-free 3D parallax + room-aware follow camera + overview + wheel zoom + drag pan rig
+  private cameraMode: CameraMode = 'follow';
+  private followZoom = 0.56;
+  private temporaryFocusTarget: THREE.Vector3 | null = null;
+  private temporaryFocusZoom: number | null = null;
+  private suppressCameraModeEvent = false;
+
   private pointerNorm = new THREE.Vector2(0, 0);
   private smoothPointer = new THREE.Vector2(0, 0);
   private raycaster = new THREE.Raycaster();
   private mouseNDC = new THREE.Vector2(0, 0);
 
-  private targetLook = HOME_OVERVIEW_LOOK.clone();
-  private currentLook = HOME_OVERVIEW_LOOK.clone();
-  private targetZoom = 1.0;
-  private currentZoom = 1.0;
+  private targetLook = GROUND_OVERVIEW_LOOK.clone();
+  private currentLook = GROUND_OVERVIEW_LOOK.clone();
+  private targetZoom = 0.56;
+  private currentZoom = 0.56;
   private targetPanOffset = new THREE.Vector3(0, 0, 0);
   private currentPanOffset = new THREE.Vector3(0, 0, 0);
-  private lastCameraRadius = 40.5;
+  private lastCameraRadius = 22.0;
 
   private isPanning = false;
   private panPointerId: number | null = null;
@@ -55,7 +70,7 @@ export class DioramaEngine {
     this.container = container;
     this.labelsLayer = labelsLayer;
 
-    // 1. Pre-render 144x144 studio-lit transparent 3D thumbnails for all 30 items
+    // 1. Pre-render 144x144 studio-lit transparent 3D thumbnails for all items & decorations
     renderAllItemThumbnails();
 
     // 2. Setup crisp WebGL renderer with cinematic tone mapping & soft shadows
@@ -71,15 +86,19 @@ export class DioramaEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.prepend(this.renderer.domElement);
 
-    // 3. Low-FOV isometric perspective camera for genuine glasses-free 3D depth across the 8-room mega-fortress!
+    // 3. Low-FOV isometric perspective camera for genuine glasses-free 3D depth!
     this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 140);
-    this.updateCameraRig(1);
 
     // 4. Build both glowing 3D dioramas
     this.safeHouse = new SafeHouseDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
     this.supermarket = new SupermarketDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
 
-    // 5. Setup UnrealBloomPass post-processing pipeline for dreamy fairy lights, magenta grow lights & cyan freezers!
+    // Initialize camera state from persisted gameStore cameraMode (defaults to 'follow' for crisp room close-up!)
+    this.cameraMode = gameStore.getState().cameraMode;
+    this.snapCameraForSafeHouse();
+    this.updateCameraRig(1);
+
+    // 5. Setup UnrealBloomPass post-processing pipeline
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.safeHouse.scene, this.camera);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.42, 0.62, 0.85);
@@ -94,26 +113,121 @@ export class DioramaEngine {
     this.animate();
   }
 
+  private computeFollowLookTarget(): THREE.Vector3 {
+    const focus = this.safeHouse.getPlayerFocusState();
+    const room = focus.roomId ? ROOM_MAP[focus.roomId] : undefined;
+    if (room) {
+      return new THREE.Vector3(
+        focus.position.x * 0.7 + room.centerX * 0.3,
+        focus.position.y + 0.85,
+        focus.position.z * 0.7 + room.centerZ * 0.3
+      );
+    }
+    return new THREE.Vector3(focus.position.x, focus.position.y + 0.85, focus.position.z);
+  }
+
+  private getOverviewLookForActiveFloor(): THREE.Vector3 {
+    return this.safeHouse.getActiveFloor() === 'ground' ? GROUND_OVERVIEW_LOOK : BASEMENT_OVERVIEW_LOOK;
+  }
+
+  private snapCameraForSafeHouse(): void {
+    this.temporaryFocusTarget = null;
+    this.temporaryFocusZoom = null;
+    this.targetPanOffset.set(0, 0, 0);
+    this.currentPanOffset.set(0, 0, 0);
+
+    if (this.cameraMode === 'follow') {
+      const look = this.computeFollowLookTarget();
+      this.targetLook.copy(look);
+      this.currentLook.copy(look);
+      this.targetZoom = this.followZoom;
+      this.currentZoom = this.followZoom;
+    } else {
+      const overview = this.getOverviewLookForActiveFloor();
+      this.targetLook.copy(overview);
+      this.currentLook.copy(overview);
+      this.targetZoom = 1.0;
+      this.currentZoom = 1.0;
+    }
+  }
+
+  private applyCameraMode(mode: CameraMode, resetFollowZoom: boolean, emitEvent: boolean): void {
+    this.cameraMode = mode;
+    this.temporaryFocusTarget = null;
+    this.temporaryFocusZoom = null;
+    this.targetPanOffset.set(0, 0, 0);
+    gameStore.setCameraMode(mode);
+
+    if (mode === 'follow') {
+      if (resetFollowZoom) this.followZoom = 0.56;
+      this.targetZoom = this.followZoom;
+      if (this.activeScene === 'SafeHouseScene') {
+        this.targetLook.copy(this.computeFollowLookTarget());
+      }
+    } else {
+      this.targetZoom = 1.0;
+      if (this.activeScene === 'SafeHouseScene') {
+        this.targetLook.copy(this.getOverviewLookForActiveFloor());
+      }
+    }
+
+    if (emitEvent) {
+      this.suppressCameraModeEvent = true;
+      gameEvents.emit('camera-mode', mode);
+      this.suppressCameraModeEvent = false;
+    }
+  }
+
   private bindEvents(): void {
-    // ResizeObserver guarantees crisp framing whenever inspector panel opens/closes
     const ro = new ResizeObserver(() => this.handleResize());
     ro.observe(this.container);
     window.addEventListener('resize', () => this.handleResize());
 
     const canvas = this.renderer.domElement;
 
-    // Prevent browser context menu on canvas so right-click drag panning feels seamless
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
     });
 
-    // Mouse Wheel Zoom (clamp zoom multiplier between 0.45 close-up and 1.3 wide)
+    // Mouse Wheel Zoom with seamless Follow <-> Overview auto-switching in SafeHouseScene
     canvas.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
         const rawDelta = Math.sign(e.deltaY) * Math.min(0.14, Math.max(0.055, Math.abs(e.deltaY) * 0.001));
-        this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.45, 1.3);
+
+        if (this.activeScene !== 'SafeHouseScene') {
+          this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.45, 1.3);
+          return;
+        }
+
+        const nextZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.42, 1.3);
+
+        if (this.cameraMode === 'follow') {
+          // Scrolling out past 0.90 seamlessly auto-switches into full-floor Overview!
+          if (rawDelta > 0 && nextZoom > 0.9) {
+            this.applyCameraMode('overview', false, true);
+            this.targetZoom = THREE.MathUtils.clamp(nextZoom, 0.92, 1.3);
+          } else {
+            const clamped = THREE.MathUtils.clamp(nextZoom, 0.42, 0.85);
+            this.followZoom = clamped;
+            if (this.temporaryFocusZoom !== null) {
+              this.temporaryFocusZoom = clamped;
+            }
+            this.targetZoom = clamped;
+          }
+        } else {
+          // Scrolling back in past 0.82 re-engages crisp Follow-Cam!
+          if (rawDelta < 0 && nextZoom < 0.82 && !this.temporaryFocusTarget) {
+            this.followZoom = THREE.MathUtils.clamp(nextZoom, 0.42, 0.8);
+            this.applyCameraMode('follow', false, true);
+          } else {
+            this.targetZoom = nextZoom;
+            if (this.temporaryFocusZoom !== null) {
+              this.temporaryFocusZoom = nextZoom;
+            }
+          }
+        }
       },
       { passive: false }
     );
@@ -151,7 +265,6 @@ export class DioramaEngine {
     canvas.addEventListener('pointerup', endPan);
     canvas.addEventListener('pointercancel', endPan);
 
-    // Pointer tracking for subtle glasses-free 3D parallax, floor-aligned drag pan & 3D raycast hover
     canvas.addEventListener('pointermove', (e) => {
       const rect = canvas.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -189,22 +302,63 @@ export class DioramaEngine {
       const hits = this.raycastActive();
       if (hits.length === 0) return;
 
-      const hitObj = hits[0].object;
       if (this.activeScene === 'SafeHouseScene') {
+        // In Decor Mode, prioritize glowing slot targets so rugs beneath furniture remain effortlessly clickable!
+        if (this.safeHouse.decorRenderer.isDecorMode()) {
+          const decorHit = hits.find((h) => this.safeHouse.decorRenderer.targetMap.has(h.object));
+          if (decorHit) {
+            const decorTarget = this.safeHouse.decorRenderer.targetMap.get(decorHit.object);
+            if (decorTarget) {
+              this.safeHouse.handleDecorClick(decorTarget);
+              return;
+            }
+          }
+        }
+
+        const hitObj = hits[0].object;
+        const decorTarget = this.safeHouse.decorRenderer.targetMap.get(hitObj);
+        if (decorTarget) {
+          this.safeHouse.handleDecorClick(decorTarget);
+          return;
+        }
         const target = this.safeHouse.targetMap.get(hitObj);
-        if (target) this.safeHouse.handleObjectClick(target);
+        if (target) {
+          this.safeHouse.handleObjectClick(target);
+        }
       } else {
+        const hitObj = hits[0].object;
         const target = this.supermarket.targetMap.get(hitObj);
         if (target) this.supermarket.handleObjectClick(target);
       }
     });
 
     window.addEventListener('keydown', (e) => {
+      if (isTextInputElement(e.target)) return;
+
       const k = e.key.toLowerCase();
       if (!this.keysDown.has(k)) {
         this.queuedPress.add(k);
       }
       this.keysDown.add(k);
+
+      // Phase 1 Safe House Hotkeys (V = Follow/Overview, B = Decor Mode, 1 = Ground, 2 = Basement)
+      if (!e.repeat && this.activeScene === 'SafeHouseScene') {
+        if (k === 'v') {
+          const next: CameraMode = this.cameraMode === 'follow' ? 'overview' : 'follow';
+          gameEvents.emit('camera-mode', next);
+        } else if (k === 'b') {
+          const nextDecor = !this.safeHouse.decorRenderer.isDecorMode();
+          gameEvents.emit('toggle-decor-mode', nextDecor);
+        } else if (k === '1') {
+          if (this.safeHouse.getActiveFloor() !== 'ground') {
+            gameEvents.emit('switch-floor', 'ground');
+          }
+        } else if (k === '2') {
+          if (this.safeHouse.getActiveFloor() !== 'basement') {
+            gameEvents.emit('switch-floor', 'basement');
+          }
+        }
+      }
     });
 
     window.addEventListener('keyup', (e) => {
@@ -222,8 +376,93 @@ export class DioramaEngine {
       this.supermarket.syncCartVisual();
     });
 
+    gameEvents.on('switch-floor', (floor: SafeHouseFloor) => {
+      gameStore.setSafeHouseFloor(floor);
+      if (this.safeHouse.getActiveFloor() !== floor) {
+        this.safeHouse.setFloor(floor, false);
+      }
+      this.targetPanOffset.set(0, 0, 0);
+      this.temporaryFocusTarget = null;
+      this.temporaryFocusZoom = null;
+
+      if (this.safeHouse.decorRenderer.isDecorMode()) {
+        const floorSlots = DECOR_SLOTS.filter((s) => s.floor === floor);
+        const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
+        const defaultSlot = floorSlots.find((s) => s.roomId === focusRoom) ?? floorSlots[0] ?? null;
+        this.safeHouse.setSelectedDecorSlot(defaultSlot ? defaultSlot.id : null);
+      }
+
+      if (this.activeScene === 'SafeHouseScene') {
+        if (this.cameraMode === 'overview') {
+          this.targetLook.copy(this.getOverviewLookForActiveFloor());
+          this.targetZoom = 1.0;
+        } else {
+          this.targetLook.copy(this.computeFollowLookTarget());
+          this.targetZoom = this.followZoom;
+        }
+      }
+    });
+
+    gameEvents.on('camera-mode', (mode: CameraMode) => {
+      if (this.suppressCameraModeEvent) return;
+      this.applyCameraMode(mode, true, false);
+    });
+
     gameEvents.on('focus-room', (target: RoomId | 'overview') => {
       this.applyRoomFocus(target);
+    });
+
+    gameEvents.on('toggle-decor-mode', (explicit?: boolean) => {
+      const next = typeof explicit === 'boolean' ? explicit : !this.safeHouse.decorRenderer.isDecorMode();
+      this.safeHouse.setDecorMode(next);
+      if (next) {
+        const activeFloor = this.safeHouse.getActiveFloor();
+        const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
+        const floorSlots = DECOR_SLOTS.filter((s) => s.floor === activeFloor);
+        const defaultSlot = floorSlots.find((s) => s.roomId === focusRoom) ?? floorSlots[0] ?? null;
+        if (defaultSlot) {
+          this.safeHouse.setSelectedDecorSlot(defaultSlot.id);
+        }
+      } else {
+        this.temporaryFocusTarget = null;
+        this.temporaryFocusZoom = null;
+        if (this.activeScene === 'SafeHouseScene') {
+          this.targetZoom = this.cameraMode === 'follow' ? this.followZoom : 1.0;
+        }
+      }
+    });
+
+    gameEvents.on('select-decor-slot', (slotId: string | null) => {
+      this.safeHouse.setSelectedDecorSlot(slotId);
+      if (this.activeScene !== 'SafeHouseScene') return;
+
+      if (!slotId) {
+        this.temporaryFocusTarget = null;
+        this.temporaryFocusZoom = null;
+        this.targetZoom = this.cameraMode === 'follow' ? this.followZoom : 1.0;
+        return;
+      }
+
+      const slot = DECOR_SLOT_MAP[slotId];
+      if (!slot) return;
+
+      if (slot.floor !== this.safeHouse.getActiveFloor()) {
+        gameStore.setSafeHouseFloor(slot.floor);
+        this.safeHouse.setFloor(slot.floor, false);
+        gameEvents.emit('switch-floor', slot.floor);
+      }
+
+      // Smooth close-up focus right on the selected decoration slot so decorating looks crisp & magical!
+      const focusY = slot.category === 'wall' ? slot.y : slot.y + 0.72;
+      this.temporaryFocusTarget = new THREE.Vector3(slot.x, focusY, slot.z);
+      this.temporaryFocusZoom = 0.48;
+      this.targetLook.copy(this.temporaryFocusTarget);
+      this.targetZoom = 0.48;
+      this.targetPanOffset.set(0, 0, 0);
+    });
+
+    gameEvents.on('decor-changed', ({ slotId }) => {
+      this.safeHouse.onDecorChanged(slotId);
     });
 
     gameEvents.on('trigger-stock-all', () => {
@@ -242,7 +481,9 @@ export class DioramaEngine {
     });
 
     gameEvents.on('game-reset', () => {
-      this.safeHouse.syncWithStore();
+      this.cameraMode = gameStore.getState().cameraMode;
+      this.followZoom = 0.56;
+      this.safeHouse.resetToDefaultFloor();
       this.supermarket.rebuild();
       this.switchScene('SafeHouseScene');
     });
@@ -252,15 +493,22 @@ export class DioramaEngine {
     if (this.activeScene !== 'SafeHouseScene') return;
 
     if (target === 'overview') {
-      this.targetLook.copy(HOME_OVERVIEW_LOOK);
-      this.targetZoom = 1.0;
-      this.targetPanOffset.set(0, 0, 0);
+      this.applyCameraMode('overview', false, true);
       return;
     }
 
     const room = ROOM_MAP[target];
     if (!room) return;
-    this.targetLook.set(room.centerX, 0.9, room.centerZ);
+
+    if (room.floor !== this.safeHouse.getActiveFloor()) {
+      gameStore.setSafeHouseFloor(room.floor);
+      this.safeHouse.setFloor(room.floor, false);
+      gameEvents.emit('switch-floor', room.floor);
+    }
+
+    this.temporaryFocusTarget = new THREE.Vector3(room.centerX, room.elevation + 0.9, room.centerZ);
+    this.temporaryFocusZoom = 0.54;
+    this.targetLook.copy(this.temporaryFocusTarget);
     this.targetZoom = 0.54;
     this.targetPanOffset.set(0, 0, 0);
   }
@@ -276,14 +524,12 @@ export class DioramaEngine {
     }
     const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
 
-    // Pan smoothly proportional to camera distance and viewport height
     const h = Math.max(300, this.container.clientHeight);
     const panScale = (this.lastCameraRadius * 0.56) / h;
 
     this.targetPanOffset.addScaledVector(right, -dx * panScale);
     this.targetPanOffset.addScaledVector(forward, dy * panScale);
 
-    // Clamp combined focus + pan offset within comfortable bounds around the diorama
     const isHome = this.activeScene === 'SafeHouseScene';
     const minX = isHome ? -13.5 : -6.5;
     const maxX = isHome ? 11.5 : 8.5;
@@ -303,21 +549,27 @@ export class DioramaEngine {
     this.clearWorldLabels();
     this.targetPanOffset.set(0, 0, 0);
     this.currentPanOffset.set(0, 0, 0);
-    this.targetZoom = 1.0;
+    this.temporaryFocusTarget = null;
+    this.temporaryFocusZoom = null;
 
     if (target === 'SafeHouseScene') {
-      this.targetLook.copy(HOME_OVERVIEW_LOOK);
-      this.currentLook.copy(HOME_OVERVIEW_LOOK);
-      this.currentZoom = 1.0;
+      this.cameraMode = gameStore.getState().cameraMode;
       this.safeHouse.syncWithStore();
+      this.snapCameraForSafeHouse();
       this.renderPass.scene = this.safeHouse.scene;
-      gameEvents.emit('focus-room', 'overview');
-      if (window.innerWidth >= 1060) {
+      this.suppressCameraModeEvent = true;
+      gameEvents.emit('camera-mode', this.cameraMode);
+      this.suppressCameraModeEvent = false;
+      if (window.innerWidth >= 1060 && !this.safeHouse.decorRenderer.isDecorMode()) {
         gameEvents.emit('open-inspector', 'freezer_1');
       }
     } else {
+      if (this.safeHouse.decorRenderer.isDecorMode()) {
+        gameEvents.emit('toggle-decor-mode', false);
+      }
       this.targetLook.copy(MARKET_OVERVIEW_LOOK);
       this.currentLook.copy(MARKET_OVERVIEW_LOOK);
+      this.targetZoom = 1.0;
       this.currentZoom = 1.0;
       gameEvents.emit('close-inspector');
       this.supermarket.rebuild();
@@ -330,7 +582,7 @@ export class DioramaEngine {
     this.raycaster.setFromCamera(this.mouseNDC, this.camera);
     const list =
       this.activeScene === 'SafeHouseScene'
-        ? this.safeHouse.interactiveMeshes
+        ? this.safeHouse.getInteractiveMeshes()
         : this.supermarket.interactiveMeshes;
     return this.raycaster.intersectObjects(list, false);
   }
@@ -352,22 +604,21 @@ export class DioramaEngine {
     this.currentPanOffset.lerp(this.targetPanOffset, Math.min(1, t * 1.45));
     this.currentZoom = THREE.MathUtils.lerp(this.currentZoom, this.targetZoom, t);
 
-    // Responsive distance so the entire 20.8×11.4 8-room fortress + left street stays cleanly framed
-    // even when the right-hand 3D glass showcase is open!
     const aspect = Math.max(0.75, this.camera.aspect || 1.38);
     const isHome = this.activeScene === 'SafeHouseScene';
     const refAspect = isHome ? 1.46 : 1.38;
     const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
 
-    const overviewRadius = (isHome ? 40.5 : 28.4) * aspectScale;
+    const activeFloor = this.safeHouse.getActiveFloor();
+    const baseOverviewRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.0) : 28.4;
+    const overviewRadius = baseOverviewRadius * aspectScale;
     const radius = overviewRadius * this.currentZoom;
     this.lastCameraRadius = radius;
 
-    // Front-left isometric view: clearly reveals left exterior street + vault door + all 8 cutaway rooms!
+    // Front-left isometric view: clearly reveals exterior street + vault door + 1F/2F split-level & B1 bunker!
     const baseAzimuth = isHome ? -Math.PI * 0.14 : -Math.PI * 0.18;
     const baseElevation = isHome ? 0.63 : 0.68;
 
-    // Subtle glasses-free 3D parallax (gently damped at close-up room zoom so focus stays comfortable)
     const parallaxDamp = 0.62 + 0.38 * Math.min(1, this.currentZoom);
     const az = baseAzimuth + this.smoothPointer.x * 0.095 * parallaxDamp;
     const el = baseElevation - this.smoothPointer.y * 0.048 * parallaxDamp;
@@ -465,7 +716,6 @@ export class DioramaEngine {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    this.updateCameraRig(Math.min(1, dt * 6.5));
     const { moveX, moveZ } = this.computeScreenAlignedMovement();
     const interactPressed = this.queuedPress.has('e');
     const stockAllPressed = this.queuedPress.has('r');
@@ -475,8 +725,30 @@ export class DioramaEngine {
 
     if (this.activeScene === 'SafeHouseScene') {
       this.safeHouse.update(dt, { moveX, moveZ, interactPressed, stockAllPressed });
+
+      // Room-aware Follow Camera & smooth WASD pan recovery!
+      if (this.cameraMode === 'follow') {
+        if (moveX !== 0 || moveZ !== 0) {
+          this.temporaryFocusTarget = null;
+          this.temporaryFocusZoom = null;
+          this.targetPanOffset.lerp(ZERO_VEC, Math.min(1, dt * 4.5));
+        }
+
+        if (this.temporaryFocusTarget) {
+          this.targetLook.copy(this.temporaryFocusTarget);
+          this.targetZoom = this.temporaryFocusZoom ?? this.followZoom;
+        } else {
+          this.targetLook.copy(this.computeFollowLookTarget());
+          this.targetZoom = this.followZoom;
+        }
+      } else if (!this.temporaryFocusTarget) {
+        this.targetLook.copy(this.getOverviewLookForActiveFloor());
+      }
+
+      this.updateCameraRig(Math.min(1, dt * 6.5));
       this.syncWorldLabels(this.safeHouse.getWorldLabels());
     } else {
+      this.updateCameraRig(Math.min(1, dt * 6.5));
       this.supermarket.update(dt, { moveX, moveZ, interactPressed, alarmPressed, batPressed });
       this.syncWorldLabels(this.supermarket.getWorldLabels());
     }

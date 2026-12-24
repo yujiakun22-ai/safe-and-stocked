@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Safe &amp; Stocked — 末日满仓计划 (8室堡垒版)</title>
+    <title>Safe &amp; Stocked — 末日满仓计划 (多层堡垒装扮版)</title>
     <link rel="stylesheet" href="/src/styles/main.css" />
   </head>
   <body>
@@ -36,6 +36,16 @@
             <span id="stat-mood" class="stat-value">80%</span>
           </div>
 
+          <div
+            id="cozy-pill"
+            class="stat-pill stat-cozy"
+            title="安全屋温馨舒适度：每摆设家具装饰都会提升，放大火锅/泡澡/撸猫心情收益"
+          >
+            <span class="stat-icon">🛋️</span>
+            <span class="stat-cozy-label">舒适度</span>
+            <span id="stat-cozy" class="stat-value">0</span>
+          </div>
+
           <div class="stat-pill" title="已收集解锁的物资种类">
             <span class="stat-icon">📖</span>
             <span id="stat-codex" class="stat-value">0/30</span>
@@ -55,6 +65,9 @@
           <button id="btn-stock-all" class="px-btn px-btn-gold" title="安全屋内按 R 一键自动分拣上架">
             📦 一键上架 <kbd>R</kbd>
           </button>
+          <button id="btn-decor" class="px-btn px-btn-decor" title="按 B 开启/关闭安全屋装扮工坊（摆放家具、地毯与灯牌）">
+            🛋️ 装扮 <kbd>B</kbd>
+          </button>
           <button id="btn-phone" class="px-btn px-btn-warm" title="按 P 打开手机采购或变卖闲置">
             📱 手机网购 <kbd>P</kbd>
           </button>
@@ -71,7 +84,7 @@
       <!-- Main Stage: Three.js 2.5D/3D Diorama + Floating Frosted-Glass 3D Fridge Showcase -->
       <main id="stage-wrap">
         <div id="game-container">
-          <nav id="room-nav-bar" class="room-nav-bar" aria-label="安全屋8室快速视角切换"></nav>
+          <nav id="room-nav-bar" class="room-nav-bar" aria-label="安全屋多层视角与房间导航"></nav>
           <div id="world-labels"></div>
         </div>
 
@@ -107,13 +120,54 @@
             </div>
           </div>
         </aside>
+
+        <!-- Right Side Frosted-Glass 3D Decoration Studio Drawer -->
+        <aside id="decor-panel" class="inspector-panel decor-panel hidden" aria-label="安全屋装扮工坊">
+          <div class="inspector-frame decor-frame">
+            <div class="inspector-header decor-header">
+              <div class="inspector-title-group">
+                <h2>🛋️ 安全屋装扮工坊</h2>
+                <span id="decor-subtitle" class="inspector-subtitle decor-subtitle">舒适度 0 · 已摆 0/17 槽位 · 心情加成 +0%</span>
+              </div>
+              <button id="btn-close-decor" class="px-btn px-btn-icon" title="关闭装扮工坊 (Esc / B)">✕</button>
+            </div>
+
+            <div class="decor-section-bar">
+              <span id="decor-floor-tag" class="decor-floor-tag">🏠 1F+2F 地上槽位</span>
+              <span class="decor-section-hint">点击槽位或 3D 光环定位</span>
+            </div>
+
+            <div id="decor-slot-tabs" class="decor-slot-tabs" role="tablist" aria-label="当前楼层装扮槽位"></div>
+
+            <div id="decor-slot-toolbar" class="decor-slot-toolbar">
+              <div class="decor-slot-meta">
+                <span id="decor-slot-name" class="decor-slot-name">火锅厅中央地毯位</span>
+                <span id="decor-slot-cat" class="decor-cat-pill">织物地毯</span>
+              </div>
+              <div class="decor-slot-actions">
+                <button id="btn-decor-rotate" type="button" class="px-btn px-btn-sm decor-tool-btn" title="顺时针旋转 90°">
+                  ↻ 旋转 90°
+                </button>
+                <button id="btn-decor-remove" type="button" class="px-btn px-btn-sm decor-tool-btn decor-tool-danger" title="撤下当前槽位装饰">
+                  ✕ 撤下
+                </button>
+              </div>
+            </div>
+
+            <div id="decor-catalog-grid" class="decor-catalog-grid"></div>
+
+            <div class="decor-footer">
+              点击场景<strong>发光圆环</strong>快速选中点位 · 按 <kbd>B</kbd> 开关装扮 · 摆好壁炉/唱片机/街机/猫爬架/望远镜可直接点击互动！
+            </div>
+          </div>
+        </aside>
       </main>
 
       <!-- Bottom Contextual Prompt & Quick Legend -->
       <footer id="bottom-bar">
         <div id="context-hint" class="context-hint">
           <span class="hint-dot"></span>
-          <span id="context-hint-text">WASD 移动 · 点击上方 8 室快速切换视角 · 点击任意货架/大冰柜查看 3D 层板特写 · 走到气闸大门外出逛超市</span>
+          <span id="context-hint-text">WASD 探索多层安全屋 · 1/2 切换地上/B1地下库 · V 切换跟随/全景 · B 装扮房间</span>
         </div>
         <div class="bottom-right-controls">
           <span id="scene-badge" class="scene-badge">🏠 温馨安全屋</span>
@@ -140,6 +194,7 @@
         <div class="phone-tabs">
           <button class="phone-tab active" data-tab="shop">📦 整箱大宗网购</button>
           <button class="phone-tab" data-tab="sell">💎 变卖闲置套现</button>
+          <button class="phone-tab" data-tab="decor">🛋️ 家居装扮</button>
         </div>
 
         <div id="phone-content" class="phone-content"></div>

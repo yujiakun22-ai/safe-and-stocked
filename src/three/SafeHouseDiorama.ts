@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { sfx } from '../audio/sfx';
-import { SAFE_HOUSE_CONTAINERS, type ContainerDef } from '../data/containers';
+import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS, type ContainerDef } from '../data/containers';
+import { DECORATION_MAP, DECOR_SLOT_MAP } from '../data/decorations';
 import { ITEM_MAP, type ItemId } from '../data/items';
+import { ROOM_MAP, getRoomAtPosition, type RoomId, type SafeHouseFloor } from '../data/rooms';
 import { gameEvents } from '../events/gameEvents';
 import { gameStore, type StockTransfer } from '../state/gameStore';
 import {
@@ -18,6 +20,7 @@ import {
   createUtilityMachinery,
   createWorkshopStation,
 } from './actors';
+import { DecorationRenderer, type DecorHitTarget } from './DecorationRenderer';
 import { createItemModel } from './itemModels';
 import {
   getCobbleStreetTexture,
@@ -34,13 +37,32 @@ export interface WorldLabelDef {
 }
 
 export interface InteractiveTarget {
-  type: 'container' | 'porch' | 'hotpot' | 'cat' | 'door' | 'peephole' | 'greenhouse' | 'workbench' | 'radio' | 'bath';
+  type:
+    | 'container'
+    | 'porch'
+    | 'hotpot'
+    | 'cat'
+    | 'door'
+    | 'peephole'
+    | 'greenhouse'
+    | 'workbench'
+    | 'radio'
+    | 'bath'
+    | 'elevator';
   id: string;
   object: THREE.Object3D;
 }
 
+export interface PlayerFocusState {
+  position: THREE.Vector3;
+  roomId: RoomId | null;
+  floor: SafeHouseFloor;
+  isOn2F: boolean;
+}
+
 interface Container3D {
   def: ContainerDef;
+  floor: SafeHouseFloor;
   group: THREE.Group;
   itemsGroup: THREE.Group;
   basePos: THREE.Vector3;
@@ -48,8 +70,21 @@ interface Container3D {
   light?: THREE.PointLight;
 }
 
+interface CutawayWall {
+  floor: SafeHouseFloor;
+  pivot: THREE.Group;
+  orientation: 'z' | 'x'; // 'z' = east-west wall at fixed z; 'x' = north-south wall at fixed x
+  coord: number; // wall z (if 'z') or wall x (if 'x')
+  spanMin: number; // x range (if 'z') or z range (if 'x')
+  spanMax: number;
+  mountedSlotId?: string;
+  guardSlotIds?: string[];
+  minScaleY: number;
+}
+
 interface FlyingItem3D {
   mesh: THREE.Group;
+  hostGroup: THREE.Group;
   start: THREE.Vector3;
   end: THREE.Vector3;
   delay: number;
@@ -57,6 +92,7 @@ interface FlyingItem3D {
   duration: number;
   arcHeight: number;
   targetContainerId: string;
+  crossFloor: boolean;
   started: boolean;
   popIndex: number;
 }
@@ -108,10 +144,74 @@ function cloneWoodTexture(repeatX: number, repeatY: number): THREE.CanvasTexture
   return tex;
 }
 
+function makeSolarCellTexture(): THREE.CanvasTexture {
+  return makeRoomFloorTexture(256, 256, 1, 1, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#132f63');
+    grad.addColorStop(0.5, '#19458c');
+    grad.addColorStop(1, '#0e244d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Photovoltaic silver grid lines
+    ctx.strokeStyle = 'rgba(182, 224, 255, 0.58)';
+    ctx.lineWidth = 2;
+    for (let x = 32; x < w; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 42; y < h; y += 42) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // Subtle glossy diagonal sheen
+    ctx.fillStyle = 'rgba(200, 236, 255, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(w * 0.55, 0);
+    ctx.lineTo(0, h * 0.55);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+function makeElevatorSignTexture(direction: 'down' | 'up'): THREE.CanvasTexture {
+  return makeRoomFloorTexture(256, 96, 1, 1, (ctx, w, h) => {
+    ctx.fillStyle = '#141e29';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#5ee8ff';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    ctx.fillStyle = direction === 'down' ? '#70e8ff' : '#ffd573';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(direction === 'down' ? '▼  B1 BUNKER' : '▲  1F LIVING', w / 2, h / 2 + 2);
+  });
+}
+
 export class SafeHouseDiorama {
   public readonly scene = new THREE.Scene();
-  public readonly interactiveMeshes: THREE.Object3D[] = [];
+  public readonly decorRenderer = new DecorationRenderer();
   public readonly targetMap = new Map<THREE.Object3D, InteractiveTarget>();
+
+  private readonly groundFloorGroup = new THREE.Group();
+  private readonly basementFloorGroup = new THREE.Group();
+  private groundInteractiveMeshes: THREE.Object3D[] = [];
+  private basementInteractiveMeshes: THREE.Object3D[] = [];
+  private groundLights: THREE.PointLight[] = [];
+  private basementLights: THREE.PointLight[] = [];
+  private cutawayWalls: CutawayWall[] = [];
+
+  private activeFloor: SafeHouseFloor = 'ground';
+  private lastEmittedRoomId: RoomId | null | undefined = undefined;
+  private selectedDecorSlotId: string | null = null;
 
   private playerGroup!: THREE.Group;
   private cartCtrl!: { group: THREE.Group; setFillTier: (tier: 0 | 1 | 2) => void };
@@ -122,6 +222,10 @@ export class SafeHouseDiorama {
   private greenhouseRacks: THREE.Group[] = [];
   private workshopGroup!: THREE.Group;
   private spaGroup!: THREE.Group;
+  private groundElevatorGroup!: THREE.Group;
+  private basementElevatorGroup!: THREE.Group;
+  private groundElevatorPad!: THREE.Mesh;
+  private basementElevatorPad!: THREE.Mesh;
 
   private containers3D = new Map<string, Container3D>();
   private porchGroup = new THREE.Group();
@@ -143,101 +247,252 @@ export class SafeHouseDiorama {
   private greenhouseBounce = 0;
   private workshopBounce = 0;
   private spaBounce = 0;
+  private elevatorBounce = 0;
   private walkClock = 0;
   private doorThumpClock = 0;
+  private catCycleClock = 0;
 
-  private readonly porchBayPos = new THREE.Vector3(-7.4, 0, 2.35);
-  private readonly doorAnchorPos = new THREE.Vector3(-10.0, 0, 2.6);
-  private readonly securityAnchorPos = new THREE.Vector3(-9.35, 0, 1.35);
-  private readonly greenhouseAnchorPos = new THREE.Vector3(7.52, 0, -3.55);
-  private readonly workbenchAnchorPos = new THREE.Vector3(2.85, 0, 3.2);
-  private readonly radioAnchorPos = new THREE.Vector3(4.1, 0, 3.05);
-  private readonly spaAnchorPos = new THREE.Vector3(8.05, 0, 3.45);
+  // Per-floor remembered player/cart poses so toggling floor via HUD keeps spatial continuity
+  private savedFloorPos: Record<SafeHouseFloor, { player: THREE.Vector3; cart: THREE.Vector3; yaw: number }> = {
+    ground: {
+      player: new THREE.Vector3(-1.55, 0.04, 1.15),
+      cart: new THREE.Vector3(-0.7, 0.04, 1.25),
+      yaw: -0.35,
+    },
+    basement: {
+      player: new THREE.Vector3(-1.1, 0.04, 1.35),
+      cart: new THREE.Vector3(-2.0, 0.04, 1.55),
+      yaw: 0.2,
+    },
+  };
+
+  // Scheme 3A Key Anchor Coordinates
+  private readonly porchBayPos = new THREE.Vector3(-7.4, 0, 2.3);
+  private readonly doorAnchorPos = new THREE.Vector3(-10.0, 0, 2.9);
+  private readonly securityAnchorPos = new THREE.Vector3(-9.25, 0, 1.2);
+  private readonly hotpotAnchorPos = new THREE.Vector3(-1.8, 0.025, 2.85);
+  private readonly catHomePos = new THREE.Vector3(-3.35, 0.04, 3.6);
+  private readonly workshopAnchorPos = new THREE.Vector3(-4.9, 0, -3.55);
+  private readonly workbenchAnchorPos = new THREE.Vector3(-5.3, 0, -3.55);
+  private readonly radioAnchorPos = new THREE.Vector3(-4.32, 0, -3.51);
+  private readonly spaAnchorPos = new THREE.Vector3(7.55, 0, 3.2);
+  private readonly greenhouseAnchorPos = new THREE.Vector3(5.35, 2.05, -4.35);
+  private readonly groundElevatorPos = new THREE.Vector3(-1.55, 0, -3.45);
+  private readonly basementElevatorPos = new THREE.Vector3(-6.8, 0, 2.8);
+
+  // Staircase bounds (1F y=0 at x=0.85 -> 2F y=2.05 at x=2.45, z ∈ [-2.45, -0.95])
+  private readonly stairMinX = 0.85;
+  private readonly stairMaxX = 2.45;
+  private readonly stairMinZ = -2.45;
+  private readonly stairMaxZ = -0.95;
+  private readonly loftElevation = 2.05;
 
   private onFloatMsg: (worldPos: THREE.Vector3, text: string, color?: string) => void;
 
   constructor(onFloatMsg: (worldPos: THREE.Vector3, text: string, color?: string) => void) {
     this.onFloatMsg = onFloatMsg;
     this.scene.background = new THREE.Color(0x151d2a);
-    this.scene.fog = new THREE.FogExp2(0x151d2a, 0.009);
+    this.scene.fog = new THREE.FogExp2(0x151d2a, 0.0085);
+
+    this.scene.add(this.groundFloorGroup);
+    this.scene.add(this.basementFloorGroup);
+
     this.buildLighting();
-    this.buildFloatingFortressArchitecture();
+    this.buildGroundFloorArchitecture();
+    this.buildBasementFloorArchitecture();
     this.buildStorageFurniture();
-    this.buildInteractiveRooms();
+    this.buildGroundInteractiveRooms();
+    this.buildBasementInteractiveRooms();
     this.buildStreetOutside();
+    this.groundFloorGroup.add(this.porchGroup);
+
+    // Collect architecture/room/container PointLights BEFORE attaching decorRenderer groups
+    // so we never clobber decorRenderer's own toggled fireplace light!
+    this.groundFloorGroup.traverse((o) => {
+      if (o instanceof THREE.PointLight) this.groundLights.push(o);
+    });
+    this.basementFloorGroup.traverse((o) => {
+      if (o instanceof THREE.PointLight) this.basementLights.push(o);
+    });
+
+    // Attach DecorationRenderer groups into their respective floor root groups
+    this.groundFloorGroup.add(this.decorRenderer.groundGroup);
+    this.basementFloorGroup.add(this.decorRenderer.basementGroup);
+
     this.buildPlayerAndCart();
-    this.scene.add(this.porchGroup);
+
+    // Initialize active floor cleanly from store without elevator SFX
+    this.activeFloor = gameStore.getState().safeHouseFloor;
+    this.applyFloorVisibility();
+    const initialPose = this.savedFloorPos[this.activeFloor];
+    this.playerGroup.position.copy(initialPose.player);
+    this.playerGroup.rotation.y = initialPose.yaw;
+    this.cartCtrl.group.position.copy(initialPose.cart);
+    this.cartCtrl.group.rotation.y = initialPose.yaw - Math.PI / 2;
+
     this.syncWithStore();
+    this.emitCurrentRoomIfChanged(true);
   }
 
-  private registerInteractive(obj: THREE.Object3D, target: InteractiveTarget): void {
+  public getActiveFloor(): SafeHouseFloor {
+    return this.activeFloor;
+  }
+
+  public getInteractiveMeshes(): THREE.Object3D[] {
+    const activeFloorMeshes =
+      this.activeFloor === 'ground' ? this.groundInteractiveMeshes : this.basementInteractiveMeshes;
+    return [...activeFloorMeshes, ...this.decorRenderer.interactiveMeshes];
+  }
+
+  public getPlayerFocusState(): PlayerFocusState {
+    const pos = this.playerGroup.position.clone();
+    const isOn2F = this.activeFloor === 'ground' && pos.y >= 1.15;
+    const roomId = getRoomAtPosition(this.activeFloor, pos.x, pos.z);
+    return {
+      position: pos,
+      roomId,
+      floor: this.activeFloor,
+      isOn2F,
+    };
+  }
+
+  public setFloor(floor: SafeHouseFloor, fromElevator = false): void {
+    const changed = this.activeFloor !== floor;
+
+    if (changed) {
+      // Save current pose before leaving old floor
+      this.savedFloorPos[this.activeFloor] = {
+        player: this.playerGroup.position.clone(),
+        cart: this.cartCtrl.group.position.clone(),
+        yaw: this.playerGroup.rotation.y,
+      };
+      this.activeFloor = floor;
+      sfx.playElevatorHum();
+    }
+
+    this.applyFloorVisibility();
+
+    if (fromElevator) {
+      if (floor === 'ground') {
+        this.playerGroup.position.set(-1.55, 0.04, -1.95);
+        this.playerGroup.rotation.y = 0;
+        this.cartCtrl.group.position.set(-2.35, 0.04, -1.85);
+        this.cartCtrl.group.rotation.y = -Math.PI / 2;
+        this.elevatorBounce = 1.0;
+        this.onFloatMsg(new THREE.Vector3(-1.55, 2.3, -3.45), '⬆ 抵达 1F 生活层！', '#ffe699');
+      } else {
+        this.playerGroup.position.set(-4.85, 0.04, 2.75);
+        this.playerGroup.rotation.y = Math.PI * 0.5;
+        this.cartCtrl.group.position.set(-5.65, 0.04, 3.15);
+        this.cartCtrl.group.rotation.y = 0;
+        this.elevatorBounce = 1.0;
+        this.onFloatMsg(new THREE.Vector3(-6.8, 2.3, 2.8), '⬇ 抵达 B1 地下战备库！', '#7cecff');
+      }
+      this.savedFloorPos[floor] = {
+        player: this.playerGroup.position.clone(),
+        cart: this.cartCtrl.group.position.clone(),
+        yaw: this.playerGroup.rotation.y,
+      };
+    } else if (changed) {
+      const pose = this.savedFloorPos[floor];
+      this.playerGroup.position.copy(pose.player);
+      this.playerGroup.rotation.y = pose.yaw;
+      this.cartCtrl.group.position.copy(pose.cart);
+      this.cartCtrl.group.rotation.y = pose.yaw - Math.PI / 2;
+    }
+
+    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.emitCurrentRoomIfChanged(true);
+  }
+
+  public setDecorMode(active: boolean): void {
+    this.decorRenderer.setDecorMode(active);
+    if (!active) {
+      this.selectedDecorSlotId = null;
+      this.decorRenderer.setSelectedSlot(null);
+    }
+    this.decorRenderer.syncWithStore(this.activeFloor);
+  }
+
+  public setSelectedDecorSlot(slotId: string | null): void {
+    this.selectedDecorSlotId = slotId;
+    this.decorRenderer.setSelectedSlot(slotId);
+    this.decorRenderer.syncWithStore(this.activeFloor);
+  }
+
+  public onDecorChanged(slotId: string): void {
+    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.triggerBounce(slotId);
+  }
+
+  public resetToDefaultFloor(): void {
+    this.savedFloorPos.ground = {
+      player: new THREE.Vector3(-1.55, 0.04, 1.15),
+      cart: new THREE.Vector3(-0.7, 0.04, 1.25),
+      yaw: -0.35,
+    };
+    this.savedFloorPos.basement = {
+      player: new THREE.Vector3(-1.1, 0.04, 1.35),
+      cart: new THREE.Vector3(-2.0, 0.04, 1.55),
+      yaw: 0.2,
+    };
+    this.activeFloor = 'ground';
+    this.applyFloorVisibility();
+    this.playerGroup.position.copy(this.savedFloorPos.ground.player);
+    this.playerGroup.rotation.y = this.savedFloorPos.ground.yaw;
+    this.cartCtrl.group.position.copy(this.savedFloorPos.ground.cart);
+    this.cartCtrl.group.rotation.y = this.savedFloorPos.ground.yaw - Math.PI / 2;
+    this.setDecorMode(false);
+    this.syncWithStore();
+    this.emitCurrentRoomIfChanged(true);
+  }
+
+  private applyFloorVisibility(): void {
+    const isGround = this.activeFloor === 'ground';
+    this.groundFloorGroup.visible = isGround;
+    this.basementFloorGroup.visible = !isGround;
+
+    for (const light of this.groundLights) {
+      light.visible = isGround;
+    }
+    for (const light of this.basementLights) {
+      light.visible = !isGround;
+    }
+  }
+
+  private registerInteractive(floor: SafeHouseFloor, obj: THREE.Object3D, target: InteractiveTarget): void {
+    const list = floor === 'ground' ? this.groundInteractiveMeshes : this.basementInteractiveMeshes;
     obj.traverse((child) => {
       if (child instanceof THREE.Mesh) {
-        this.interactiveMeshes.push(child);
+        list.push(child);
         this.targetMap.set(child, target);
       }
     });
   }
 
   private buildLighting(): void {
-    // Rich studio slate atmosphere with cozy warm indoor bounce & cool blue exterior contrast
-    this.ambientHemi = new THREE.HemisphereLight(0xb2d8ff, 0x3b2c20, 0.64);
+    this.ambientHemi = new THREE.HemisphereLight(0xb2d8ff, 0x3b2c20, 0.66);
     this.scene.add(this.ambientHemi);
 
     this.sunDir = new THREE.DirectionalLight(0xfff1d8, 1.32);
-    this.sunDir.position.set(10, 18, 13);
+    this.sunDir.position.set(10, 19, 13);
     this.sunDir.castShadow = true;
     this.sunDir.shadow.mapSize.set(2048, 2048);
     this.sunDir.shadow.camera.near = 2;
-    this.sunDir.shadow.camera.far = 52;
+    this.sunDir.shadow.camera.far = 56;
     this.sunDir.shadow.camera.left = -16;
     this.sunDir.shadow.camera.right = 14;
-    this.sunDir.shadow.camera.top = 12;
+    this.sunDir.shadow.camera.top = 13;
     this.sunDir.shadow.camera.bottom = -12;
     this.sunDir.shadow.bias = -0.0007;
     this.scene.add(this.sunDir);
 
-    // Cool studio rim light from back-left to outline the floating mega-fortress silhouette
     const rim = new THREE.DirectionalLight(0x6ec2ff, 0.62);
-    rim.position.set(-14, 10, -10);
+    rim.position.set(-14, 11, -10);
     this.scene.add(rim);
   }
 
-  private buildFloatingFortressArchitecture(): void {
-    const concreteTex = getConcreteWallTexture();
-    const concreteMat = new THREE.MeshStandardMaterial({
-      map: concreteTex,
-      roughness: 0.8,
-      metalness: 0.06,
-    });
-    const partitionMat = new THREE.MeshStandardMaterial({
-      map: concreteTex,
-      color: 0xd9e0e8,
-      roughness: 0.76,
-      metalness: 0.05,
-    });
-    const capTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x323d4c,
-      roughness: 0.45,
-      metalness: 0.42,
-    });
-    const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x222b38, roughness: 0.84, metalness: 0.1 });
-
-    // ==================== 1. Floating Cutaway Pedestal (20.8 × 0.72 × 11.4) ====================
-    const mainBase = new THREE.Mesh(new RoundedBoxGeometry(20.8, 0.72, 11.4, 3, 0.09), darkBaseMat);
-    mainBase.position.set(0, -0.4, 0);
-    mainBase.receiveShadow = true;
-    this.scene.add(mainBase);
-
-    // Subtle dark brushed metallic plinth trim lip around bottom of floating slab
-    const plinthLip = new THREE.Mesh(
-      new RoundedBoxGeometry(20.92, 0.12, 11.52, 2, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0x374457, roughness: 0.42, metalness: 0.55 })
-    );
-    plinthLip.position.set(0, -0.7, 0);
-    this.scene.add(plinthLip);
-
-    // ==================== 2. Distinct Thematic Floor Tiles (x ∈ [-10, +10], z ∈ [-5.4, +5.4]) ====================
+  private createFloorMaterials() {
     const industrialFloorTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
       ctx.fillStyle = '#333d4a';
       ctx.fillRect(0, 0, w, h);
@@ -254,11 +509,6 @@ export class SafeHouseDiorama {
           ctx.fillRect(x + 4, y + 4, step - 8, 2);
         }
       }
-    });
-    const industrialFloorMat = new THREE.MeshStandardMaterial({
-      map: industrialFloorTex,
-      roughness: 0.44,
-      metalness: 0.16,
     });
 
     const coldTileTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
@@ -278,36 +528,26 @@ export class SafeHouseDiorama {
         }
       }
     });
-    const coldFloorMat = new THREE.MeshStandardMaterial({
-      map: coldTileTex,
-      roughness: 0.22,
-      metalness: 0.08,
-    });
 
-    const greenhouseFloorTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
+    const greenhouseFloorTex = makeRoomFloorTexture(256, 256, 2.5, 2, (ctx, w, h) => {
       ctx.fillStyle = '#475955';
       ctx.fillRect(0, 0, w, h);
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           const alt = ((x + y) / step) % 2 === 0;
-          ctx.fillStyle = alt ? '#566d66' : '#4d635d';
+          ctx.fillStyle = alt ? '#5a736b' : '#4f665f';
           ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
           ctx.strokeStyle = 'rgba(26, 38, 35, 0.45)';
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
-          ctx.fillStyle = 'rgba(182, 232, 206, 0.08)';
+          ctx.fillStyle = 'rgba(182, 232, 206, 0.1)';
           ctx.fillRect(x + 5, y + 5, step - 10, 2);
         }
       }
     });
-    const greenhouseFloorMat = new THREE.MeshStandardMaterial({
-      map: greenhouseFloorTex,
-      roughness: 0.46,
-      metalness: 0.06,
-    });
 
-    const ceramicTileTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
+    const ceramicTileTex = makeRoomFloorTexture(256, 256, 2.4, 2, (ctx, w, h) => {
       ctx.fillStyle = '#dfd5c7';
       ctx.fillRect(0, 0, w, h);
       const step = 64;
@@ -324,176 +564,734 @@ export class SafeHouseDiorama {
         }
       }
     });
-    const ceramicFloorMat = new THREE.MeshStandardMaterial({
-      map: ceramicTileTex,
-      roughness: 0.24,
-      metalness: 0.04,
+
+    return {
+      industrial: new THREE.MeshStandardMaterial({ map: industrialFloorTex, roughness: 0.44, metalness: 0.16 }),
+      cold: new THREE.MeshStandardMaterial({ map: coldTileTex, roughness: 0.22, metalness: 0.08 }),
+      greenhouse: new THREE.MeshStandardMaterial({ map: greenhouseFloorTex, roughness: 0.44, metalness: 0.06 }),
+      ceramic: new THREE.MeshStandardMaterial({ map: ceramicTileTex, roughness: 0.24, metalness: 0.04 }),
+      oakLounge: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.2, 1.8), roughness: 0.3, metalness: 0.05 }),
+      oakVault: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(3.4, 1.3), roughness: 0.34, metalness: 0.05 }),
+      oakDry: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.0, 1.5), roughness: 0.38, metalness: 0.06 }),
+    };
+  }
+
+  private addCutawayWall(opts: {
+    floor: SafeHouseFloor;
+    parent: THREE.Group;
+    orientation: 'z' | 'x';
+    x: number;
+    z: number;
+    width: number;
+    height: number;
+    depth: number;
+    mat: THREE.Material;
+    capMat: THREE.Material;
+    spanMin: number;
+    spanMax: number;
+    mountedSlotId?: string;
+    guardSlotIds?: string[];
+    minScaleY?: number;
+    accentFace?: { mat: THREE.Material; side: 'south' | 'east' };
+  }): THREE.Group {
+    const pivot = new THREE.Group();
+    pivot.position.set(opts.x, 0, opts.z);
+
+    const wallMesh = new THREE.Mesh(new RoundedBoxGeometry(opts.width, opts.height, opts.depth, 2, 0.03), opts.mat);
+    wallMesh.position.y = opts.height / 2;
+    wallMesh.castShadow = true;
+    wallMesh.receiveShadow = true;
+    pivot.add(wallMesh);
+
+    const capMesh = new THREE.Mesh(
+      new RoundedBoxGeometry(opts.width + 0.04, 0.075, opts.depth + 0.04, 2, 0.02),
+      opts.capMat
+    );
+    capMesh.position.y = opts.height + 0.02;
+    pivot.add(capMesh);
+
+    if (opts.accentFace?.side === 'south') {
+      const panel = new THREE.Mesh(
+        new RoundedBoxGeometry(opts.width - 0.24, opts.height * 0.42, 0.035, 2, 0.01),
+        opts.accentFace.mat
+      );
+      panel.position.set(0, opts.height * 0.24, opts.depth / 2 + 0.01);
+      panel.receiveShadow = true;
+      pivot.add(panel);
+    }
+
+    opts.parent.add(pivot);
+    this.cutawayWalls.push({
+      floor: opts.floor,
+      pivot,
+      orientation: opts.orientation,
+      coord: opts.orientation === 'z' ? opts.z : opts.x,
+      spanMin: opts.spanMin,
+      spanMax: opts.spanMax,
+      mountedSlotId: opts.mountedSlotId,
+      guardSlotIds: opts.guardSlotIds,
+      minScaleY: opts.minScaleY ?? 0.22,
     });
 
-    const woodCorridorMat = new THREE.MeshStandardMaterial({
-      map: cloneWoodTexture(4.8, 0.72),
-      roughness: 0.32,
-      metalness: 0.05,
-    });
-    const woodRoomMat = new THREE.MeshStandardMaterial({
-      map: cloneWoodTexture(1.4, 1.4),
-      roughness: 0.32,
-      metalness: 0.05,
+    return pivot;
+  }
+
+  private addAccentTube(
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    lenX: number,
+    lenZ: number,
+    hex: number,
+    intensity = 2.6
+  ): void {
+    const m = new THREE.Mesh(
+      new RoundedBoxGeometry(lenX, 0.055, lenZ, 2, 0.015),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: hex,
+        emissiveIntensity: intensity,
+        roughness: 0.15,
+      })
+    );
+    m.position.set(x, y, z);
+    parent.add(m);
+  }
+
+  private addFairyStrand(
+    parent: THREE.Group,
+    x1: number,
+    x2: number,
+    z: number,
+    baseY: number,
+    count: number,
+    bulbGeo: THREE.BufferGeometry,
+    bulbMat: THREE.Material,
+    wireMat: THREE.Material
+  ): void {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const x = THREE.MathUtils.lerp(x1, x2, t);
+      const sag = Math.sin(t * Math.PI * 2) * 0.18;
+      const y = baseY - Math.abs(sag);
+      pts.push(new THREE.Vector3(x, y + 0.05, z));
+      const b = new THREE.Mesh(bulbGeo, bulbMat);
+      b.position.set(x, y, z);
+      parent.add(b);
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.013, 5, false), wireMat);
+    parent.add(wire);
+  }
+
+  private createCargoElevator(direction: 'down' | 'up'): { group: THREE.Group; pad: THREE.Mesh } {
+    const g = new THREE.Group();
+    const steelDark = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.44, metalness: 0.68 });
+    const steelMid = new THREE.MeshStandardMaterial({ color: 0x4c5a6b, roughness: 0.34, metalness: 0.72 });
+    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.52 });
+
+    // Recessed steel hydraulic shaft frame + hazard warning border
+    const outerFrame = new THREE.Mesh(new RoundedBoxGeometry(2.14, 0.1, 2.14, 2, 0.025), steelDark);
+    outerFrame.position.y = 0.05;
+    const hazardFront = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.04, 0.13), hazardMat);
+    hazardFront.position.set(0, 0.085, 1.02);
+    const hazardBack = hazardFront.clone();
+    hazardBack.position.z = -1.02;
+    const hazardLeft = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.04, 1.96), hazardMat);
+    hazardLeft.position.set(-1.02, 0.085, 0);
+    const hazardRight = hazardLeft.clone();
+    hazardRight.position.x = 1.02;
+    g.add(outerFrame, hazardFront, hazardBack, hazardLeft, hazardRight);
+
+    // Glowing cyan-amber cargo platform pad
+    const pad = new THREE.Mesh(
+      new RoundedBoxGeometry(1.76, 0.11, 1.76, 3, 0.03),
+      new THREE.MeshStandardMaterial({
+        color: 0x3b4958,
+        roughness: 0.32,
+        metalness: 0.56,
+      })
+    );
+    pad.position.y = 0.09;
+
+    const glowRing = new THREE.Mesh(
+      new RoundedBoxGeometry(1.56, 0.03, 1.56, 2, 0.015),
+      new THREE.MeshStandardMaterial({
+        color: 0xe6fbff,
+        emissive: direction === 'down' ? 0x4ce8ff : 0xffbe4a,
+        emissiveIntensity: 2.3,
+        roughness: 0.16,
+      })
+    );
+    glowRing.position.y = 0.14;
+    const centerPlate = new THREE.Mesh(new RoundedBoxGeometry(1.36, 0.038, 1.36, 2, 0.015), steelMid);
+    centerPlate.position.y = 0.145;
+    g.add(pad, glowRing, centerPlate);
+
+    // Rear tall hydraulic columns + overhead gantry sign + beacon (front posts kept low for zero occlusion!)
+    for (const px of [-0.96, 0.96]) {
+      const rearCol = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 2.55, 12), steelMid);
+      rearCol.position.set(px, 1.28, -0.92);
+      const piston = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.042, 0.042, 2.2, 10),
+        new THREE.MeshStandardMaterial({ color: 0xd5e3ef, roughness: 0.18, metalness: 0.88 })
+      );
+      piston.position.set(px, 1.15, -0.78);
+      const frontBollard = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.56, 10), steelDark);
+      frontBollard.position.set(px, 0.28, 0.92);
+      const bollardCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.048, 10, 8),
+        new THREE.MeshStandardMaterial({
+          color: 0xfff2cc,
+          emissive: direction === 'down' ? 0x52eaff : 0xffbd4f,
+          emissiveIntensity: 2.6,
+        })
+      );
+      bollardCap.position.set(px, 0.58, 0.92);
+      g.add(rearCol, piston, frontBollard, bollardCap);
+    }
+
+    // Overhead illuminated elevator gantry header
+    const gantry = new THREE.Mesh(new RoundedBoxGeometry(2.12, 0.24, 0.28, 2, 0.03), steelDark);
+    gantry.position.set(0, 2.55, -0.92);
+    const signFace = new THREE.Mesh(
+      new RoundedBoxGeometry(1.48, 0.44, 0.06, 2, 0.02),
+      new THREE.MeshStandardMaterial({
+        map: makeElevatorSignTexture(direction),
+        emissive: direction === 'down' ? 0x3ec8eb : 0xffb13d,
+        emissiveIntensity: 1.1,
+        roughness: 0.2,
+      })
+    );
+    signFace.position.set(0, 2.45, -0.75);
+
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 12, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0xfff5d4,
+        emissive: 0xffb845,
+        emissiveIntensity: 3.0,
+      })
+    );
+    beacon.position.set(0, 2.75, -0.92);
+
+    const elevLight = new THREE.PointLight(direction === 'down' ? 0x62e5ff : 0xffc86b, 2.0, 6.2, 1.5);
+    elevLight.position.set(0, 2.15, 0.1);
+
+    // Invisible generous click volume so clicking anywhere in the elevator shaft triggers cleanly
+    const clickBox = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 2.4, 2.05),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    clickBox.position.set(0, 1.2, 0);
+
+    g.add(gantry, signFace, beacon, elevLight, clickBox);
+    g.traverse((o) => {
+      if (o instanceof THREE.Mesh && o !== clickBox) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
     });
 
-    const addFloorZone = (cx: number, cz: number, w: number, d: number, mat: THREE.Material) => {
+    return { group: g, pad };
+  }
+
+  private buildGroundFloorArchitecture(): void {
+    const root = this.groundFloorGroup;
+    const concreteTex = getConcreteWallTexture();
+    const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTex, roughness: 0.8, metalness: 0.06 });
+    const partitionMat = new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      color: 0xdbe2ea,
+      roughness: 0.74,
+      metalness: 0.05,
+    });
+    const warmWainscotMat = new THREE.MeshStandardMaterial({ color: 0xb68151, roughness: 0.44, metalness: 0.05 });
+    const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x323d4c, roughness: 0.44, metalness: 0.44 });
+    const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x222b38, roughness: 0.84, metalness: 0.1 });
+    const floors = this.createFloorMaterials();
+
+    // ==================== 1. Floating Cutaway Pedestal (20.8 × 0.72 × 11.4) ====================
+    const mainBase = new THREE.Mesh(new RoundedBoxGeometry(20.8, 0.72, 11.4, 3, 0.09), darkBaseMat);
+    mainBase.position.set(0, -0.4, 0);
+    mainBase.receiveShadow = true;
+    root.add(mainBase);
+
+    const plinthLip = new THREE.Mesh(
+      new RoundedBoxGeometry(20.92, 0.12, 11.52, 2, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x374457, roughness: 0.42, metalness: 0.55 })
+    );
+    plinthLip.position.set(0, -0.7, 0);
+    root.add(plinthLip);
+
+    const addFloorZone = (cx: number, cz: number, w: number, d: number, mat: THREE.Material, yTop = 0) => {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mat);
-      tile.position.set(cx, -0.04, cz);
+      tile.position.set(cx, yTop - 0.04, cz);
       tile.receiveShadow = true;
-      this.scene.add(tile);
+      root.add(tile);
     };
 
-    // Central Main Corridor (z ∈ [-0.95, +0.95], x ∈ [-10.0, +10.0]) -> glossy warm oak wood
-    addFloorZone(0, 0, 20.0, 1.9, woodCorridorMat);
-    // Room 3: dry_vault (x ∈ [-10.0, -4.95], z ∈ [-5.4, -0.95]) -> glossy warm oak wood
-    addFloorZone(-7.475, -3.175, 5.05, 4.45, woodRoomMat);
-    // Room 2: living_lounge (x ∈ [-4.95, +0.1], z ∈ [+0.95, +5.4]) -> glossy warm oak wood
-    addFloorZone(-2.425, 3.175, 5.05, 4.45, woodRoomMat);
-    // Room 1: airlock (x ∈ [-10.0, -4.95], z ∈ [+0.95, +5.4]) -> sleek dark-slate industrial concrete
-    addFloorZone(-7.475, 3.175, 5.05, 4.45, industrialFloorMat);
-    // Room 5: utility_room (x ∈ [+0.1, +5.1], z ∈ [-5.4, -0.95]) -> sleek dark-slate industrial concrete
-    addFloorZone(2.6, -3.175, 5.0, 4.45, industrialFloorMat);
-    // Room 4: cold_storage (x ∈ [-4.95, +0.1], z ∈ [-5.4, -0.95]) -> frosted light-blue cold-chain tiles
-    addFloorZone(-2.425, -3.175, 5.05, 4.45, coldFloorMat);
-    // Room 6: greenhouse (x ∈ [+5.1, +10.0], z ∈ [-5.4, -0.95]) -> soft sage-slate greenhouse floor
-    addFloorZone(7.55, -3.175, 4.9, 4.45, greenhouseFloorMat);
-    // Room 7: medbay_workshop (x ∈ [+0.1, +5.1], z ∈ [+0.95, +5.4]) -> clean pearl-cream ceramic tiles
-    addFloorZone(2.6, 3.175, 5.0, 4.45, ceramicFloorMat);
-    // Room 8: spa_bathroom (x ∈ [+5.1, +10.0], z ∈ [+0.95, +5.4]) -> clean pearl-cream ceramic tiles
-    addFloorZone(7.55, 3.175, 4.9, 4.45, ceramicFloorMat);
+    // ==================== 2. 1F Thematic Room Floors (y = 0) ====================
+    // airlock: x[-10, -5.2], z[0.2, 5.4]
+    addFloorZone(-7.6, 2.8, 4.8, 5.2, floors.industrial);
+    // airlock/medbay transition threshold strip: x[-10, -5.2], z[-0.4, 0.2]
+    addFloorZone(-7.6, -0.1, 4.8, 0.6, floors.industrial);
+    // living_lounge: x[-5.2, 2.2], z[-0.4, 5.4]
+    addFloorZone(-1.5, 2.5, 7.4, 5.8, floors.oakLounge);
+    // medbay_workshop: x[-10, -3.2], z[-5.4, -0.4]
+    addFloorZone(-6.6, -2.9, 6.8, 5.0, floors.ceramic);
+    // Central Vertical Circulation Hub: x[-3.2, 2.4], z[-5.4, -0.4]
+    addFloorZone(-0.4, -2.9, 5.6, 5.0, floors.industrial);
+    // spa_bathroom: x[2.2, 9.8], z[0.4, 5.4] + south-of-plinth walkway strip z[-0.4, 0.4]
+    addFloorZone(6.0, 2.5, 7.6, 5.8, floors.ceramic);
 
-    // Slim brushed brass-slate corridor threshold guide rails along z = ±0.95
-    const thresholdMat = new THREE.MeshStandardMaterial({ color: 0x5c6878, roughness: 0.36, metalness: 0.62 });
-    for (const tz of [-0.95, 0.95]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(19.9, 0.016, 0.07), thresholdMat);
-      strip.position.set(0, 0.008, tz);
+    // Subtle brass-slate room transition trim strips
+    const thresholdMat = new THREE.MeshStandardMaterial({ color: 0x627082, roughness: 0.34, metalness: 0.64 });
+    const addTrim = (x: number, z: number, w: number, d: number) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.016, d), thresholdMat);
+      strip.position.set(x, 0.008, z);
       strip.receiveShadow = true;
-      this.scene.add(strip);
+      root.add(strip);
+    };
+    addTrim(-7.6, -0.4, 4.8, 0.07);
+    addTrim(0.0, -0.4, 4.5, 0.07);
+    addTrim(2.2, 0.7, 0.07, 2.2);
+
+    // ==================== 3. 2F Split-Level Raised Loft Plinth & Floor (y = 2.05) ====================
+    // Solid architectural bunker-concrete plinth underneath 2F greenhouse (x ∈ [2.4, 9.85], z ∈ [-5.4, -0.4])
+    // Zero occlusion between 1F and 2F because player cannot walk under 2F!
+    const loftPlinth = new THREE.Mesh(new RoundedBoxGeometry(7.46, this.loftElevation, 5.04, 3, 0.05), concreteMat);
+    loftPlinth.position.set(6.13, this.loftElevation / 2, -2.92);
+    loftPlinth.castShadow = true;
+    loftPlinth.receiveShadow = true;
+    root.add(loftPlinth);
+
+    // Warm architectural recessed cove light along south fascia of 2F plinth (facing 1F lounge & spa!)
+    const coveRecess = new THREE.Mesh(
+      new RoundedBoxGeometry(6.8, 0.14, 0.1, 2, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0x262e39, roughness: 0.55, metalness: 0.4 })
+    );
+    coveRecess.position.set(6.1, 1.88, -0.39);
+    const coveGlow = new THREE.Mesh(
+      new RoundedBoxGeometry(6.5, 0.06, 0.06, 2, 0.015),
+      new THREE.MeshStandardMaterial({
+        color: 0xfff4d8,
+        emissive: 0xffba5c,
+        emissiveIntensity: 2.7,
+        roughness: 0.18,
+      })
+    );
+    coveGlow.position.set(6.1, 1.88, -0.36);
+    root.add(coveRecess, coveGlow);
+
+    // Sleek Glass Solar-Inverter Telemetry Observation Fascia inlaid on south face of 2F plinth
+    const fasciaFrame = new THREE.Mesh(
+      new RoundedBoxGeometry(3.4, 1.02, 0.12, 2, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x2d3846, roughness: 0.36, metalness: 0.68 })
+    );
+    fasciaFrame.position.set(6.15, 1.02, -0.39);
+    const fasciaBack = new THREE.Mesh(
+      new THREE.BoxGeometry(3.12, 0.78, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.32, metalness: 0.3 })
+    );
+    fasciaBack.position.set(6.15, 1.02, -0.35);
+    const fasciaGlass = new THREE.Mesh(
+      new RoundedBoxGeometry(3.18, 0.84, 0.03, 2, 0.01),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xa6ecff,
+        transparent: true,
+        opacity: 0.24,
+        roughness: 0.06,
+        metalness: 0.14,
+      })
+    );
+    fasciaGlass.position.set(6.15, 1.02, -0.31);
+    root.add(fasciaFrame, fasciaBack, fasciaGlass);
+
+    // Glowing solar battery bars inside telemetry observation fascia
+    const inverterBarMat = new THREE.MeshStandardMaterial({
+      color: 0xd8fff2,
+      emissive: 0x4effb8,
+      emissiveIntensity: 2.4,
+      roughness: 0.16,
+    });
+    for (let i = 0; i < 6; i++) {
+      const h = 0.24 + (i % 3) * 0.14;
+      const bar = new THREE.Mesh(new RoundedBoxGeometry(0.18, h, 0.04, 1, 0.01), inverterBarMat);
+      bar.position.set(4.95 + i * 0.32, 0.76 + h / 2, -0.34);
+      root.add(bar);
+    }
+    const solarStatusStrip = new THREE.Mesh(
+      new RoundedBoxGeometry(0.75, 0.1, 0.04, 1, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0xffe6a3, emissive: 0xffb338, emissiveIntensity: 2.5 })
+    );
+    solarStatusStrip.position.set(7.15, 1.15, -0.34);
+    root.add(solarStatusStrip);
+
+    // 2F Sage Greenhouse Tile Floor (y = 2.05)
+    addFloorZone(6.1, -2.9, 7.4, 5.0, floors.greenhouse, this.loftElevation);
+
+    // 2F Glowing Sky-Glass Perimeter Balustrade (south edge z = -0.45, west edge x = 2.45 with stair doorway gap)
+    const glassRailMat = new THREE.MeshPhysicalMaterial({
+      color: 0xaee8ff,
+      transparent: true,
+      opacity: 0.28,
+      roughness: 0.06,
+      metalness: 0.1,
+      depthWrite: false,
+    });
+    const steelPostMat = new THREE.MeshStandardMaterial({ color: 0x425061, roughness: 0.32, metalness: 0.75 });
+    const railGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xe8fbff,
+      emissive: 0x72e3ff,
+      emissiveIntensity: 2.1,
+      roughness: 0.18,
+    });
+
+    const addGlassBalustrade = (x1: number, z1: number, x2: number, z2: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const cx = (x1 + x2) / 2;
+      const cz = (z1 + z2) / 2;
+      const isAlongX = Math.abs(dx) >= Math.abs(dz);
+      const railH = 0.82;
+
+      const pane = new THREE.Mesh(
+        new THREE.BoxGeometry(isAlongX ? len : 0.045, railH - 0.08, isAlongX ? 0.045 : len),
+        glassRailMat
+      );
+      pane.position.set(cx, this.loftElevation + railH / 2, cz);
+
+      const topBar = new THREE.Mesh(
+        new RoundedBoxGeometry(isAlongX ? len + 0.06 : 0.08, 0.055, isAlongX ? 0.08 : len + 0.06, 2, 0.015),
+        steelPostMat
+      );
+      topBar.position.set(cx, this.loftElevation + railH, cz);
+
+      const glowTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(isAlongX ? len : 0.025, 0.024, isAlongX ? 0.025 : len),
+        railGlowMat
+      );
+      glowTrim.position.set(cx, this.loftElevation + 0.04, cz);
+
+      root.add(pane, topBar, glowTrim);
+
+      const posts = Math.max(2, Math.round(len / 1.8) + 1);
+      for (let i = 0; i < posts; i++) {
+        const t = i / (posts - 1);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, railH, 8), steelPostMat);
+        post.position.set(THREE.MathUtils.lerp(x1, x2, t), this.loftElevation + railH / 2, THREE.MathUtils.lerp(z1, z2, t));
+        root.add(post);
+      }
+    };
+
+    // South glass balustrade along z = -0.45
+    addGlassBalustrade(2.45, -0.45, 9.75, -0.45);
+    // West glass balustrade along x = 2.45 (leaving stair entrance gap z ∈ [-2.45, -0.95]!)
+    addGlassBalustrade(2.45, -5.25, 2.45, -2.45);
+    addGlassBalustrade(2.45, -0.95, 2.45, -0.45);
+
+    // ==================== 4. Walkable 1F ↔ 2F Split-Level Wood-and-Steel Staircase ====================
+    // 8 solid oak treads climbing x = 0.85 (y = 0) -> x = 2.45 (y = 2.05) across z ∈ [-2.45, -0.95]
+    const stairGroup = new THREE.Group();
+    const treadOakMat = new THREE.MeshStandardMaterial({ color: 0xb88454, roughness: 0.36, metalness: 0.05 });
+    const stringerSteelMat = new THREE.MeshStandardMaterial({ color: 0x333f4d, roughness: 0.38, metalness: 0.7 });
+    const stepLedMat = new THREE.MeshStandardMaterial({
+      color: 0xfff4d6,
+      emissive: 0xffbc57,
+      emissiveIntensity: 2.2,
+    });
+
+    const stepCount = 8;
+    const stairRun = this.stairMaxX - this.stairMinX; // 1.60
+    const stairWidth = this.stairMaxZ - this.stairMinZ; // 1.50
+    const stairCenterZ = (this.stairMinZ + this.stairMaxZ) / 2; // -1.70
+    const treadRun = stairRun / stepCount;
+    const riserH = this.loftElevation / stepCount;
+
+    for (let i = 0; i < stepCount; i++) {
+      const sx = this.stairMinX + (i + 0.5) * treadRun;
+      const sy = (i + 1) * riserH;
+      const tread = new THREE.Mesh(
+        new RoundedBoxGeometry(treadRun + 0.05, 0.085, stairWidth - 0.08, 2, 0.015),
+        treadOakMat
+      );
+      tread.position.set(sx, sy - 0.042, stairCenterZ);
+      tread.castShadow = true;
+      tread.receiveShadow = true;
+      stairGroup.add(tread);
+
+      // Solid steel riser backing so stairs feel architectural & sturdy
+      const riser = new THREE.Mesh(
+        new THREE.BoxGeometry(0.045, riserH, stairWidth - 0.14),
+        stringerSteelMat
+      );
+      riser.position.set(sx - treadRun / 2 + 0.02, sy - riserH / 2, stairCenterZ);
+      stairGroup.add(riser);
+
+      // Warm under-tread LED accent on alternating steps
+      if (i % 2 === 1) {
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.025, stairWidth - 0.28), stepLedMat);
+        led.position.set(sx - treadRun / 2 - 0.005, sy - 0.095, stairCenterZ);
+        stairGroup.add(led);
+      }
     }
 
-    // ==================== 3. Architectural Cutaway Walls ====================
-    // Tall Back Wall (z = -5.45, height 3.9)
-    const backWall = new THREE.Mesh(new RoundedBoxGeometry(20.52, 3.9, 0.42, 3, 0.05), concreteMat);
-    backWall.position.set(0, 1.95, -5.45);
-    backWall.castShadow = true;
-    backWall.receiveShadow = true;
-    this.scene.add(backWall);
+    // Sloped side stringer beams + sleek glass & steel handrails along both sides of staircase
+    const slopeLen = Math.hypot(stairRun, this.loftElevation);
+    const slopeAngle = Math.atan2(this.loftElevation, stairRun);
+    for (const railZ of [this.stairMinZ, this.stairMaxZ]) {
+      const stringer = new THREE.Mesh(new RoundedBoxGeometry(slopeLen + 0.12, 0.18, 0.075, 2, 0.015), stringerSteelMat);
+      stringer.position.set((this.stairMinX + this.stairMaxX) / 2, this.loftElevation / 2 - 0.06, railZ);
+      stringer.rotation.z = slopeAngle;
+      stairGroup.add(stringer);
 
-    // Tall Right Wall (x = +10.05, height 3.9)
-    const rightWall = new THREE.Mesh(new RoundedBoxGeometry(0.42, 3.9, 11.3, 3, 0.05), concreteMat);
-    rightWall.position.set(10.05, 1.95, 0);
-    rightWall.castShadow = true;
-    rightWall.receiveShadow = true;
-    this.scene.add(rightWall);
+      const handrail = new THREE.Mesh(new RoundedBoxGeometry(slopeLen + 0.16, 0.055, 0.065, 2, 0.015), steelPostMat);
+      handrail.position.set((this.stairMinX + this.stairMaxX) / 2, this.loftElevation / 2 + 0.78, railZ);
+      handrail.rotation.z = slopeAngle;
+      stairGroup.add(handrail);
 
-    // Architectural top coping trim along Tall Back & Right walls
-    const backCap = new THREE.Mesh(new RoundedBoxGeometry(20.6, 0.1, 0.48, 2, 0.02), capTrimMat);
-    backCap.position.set(0, 3.93, -5.45);
-    const rightCap = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.1, 11.38, 2, 0.02), capTrimMat);
-    rightCap.position.set(10.05, 3.93, 0);
-    this.scene.add(backCap, rightCap);
+      const glassSide = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.66, 0.035), glassRailMat);
+      glassSide.position.set((this.stairMinX + this.stairMaxX) / 2, this.loftElevation / 2 + 0.39, railZ);
+      glassSide.rotation.z = slopeAngle;
+      stairGroup.add(glassSide);
 
-    // Left Exterior Bunker Wall (x = -10.05) separating fortress from exterior rainy street
-    // Back segment (z ∈ [-5.45, +1.74]): tall fortified concrete bunker wall (height 3.7)
-    const leftWallBack = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.7, 7.2, 3, 0.05), concreteMat);
-    leftWallBack.position.set(-10.05, 1.85, -1.86);
+      // Start & mid vertical balusters
+      for (const frac of [0.02, 0.5, 0.98]) {
+        const bx = THREE.MathUtils.lerp(this.stairMinX, this.stairMaxX, frac);
+        const by = frac * this.loftElevation;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.82, 8), steelPostMat);
+        post.position.set(bx, by + 0.41, railZ);
+        stairGroup.add(post);
+      }
+    }
+    root.add(stairGroup);
+
+    // ==================== 5. Perimeter Cutaway Walls ====================
+    // Tall North Back Wall at z = -5.45 (thickness 0.42 -> south face at -5.24, flush with slot_workshop_wall at -5.18!)
+    // West section behind medbay & central hub (x ∈ [-10.05, 2.45], h = 3.9)
+    const backWallWest = new THREE.Mesh(new RoundedBoxGeometry(12.5, 3.9, 0.42, 3, 0.05), concreteMat);
+    backWallWest.position.set(-3.8, 1.95, -5.45);
+    backWallWest.castShadow = true;
+    backWallWest.receiveShadow = true;
+    const backCapWest = new THREE.Mesh(new RoundedBoxGeometry(12.56, 0.1, 0.48, 2, 0.02), capTrimMat);
+    backCapWest.position.set(-3.8, 3.93, -5.45);
+    root.add(backWallWest, backCapWest);
+
+    // East tall loft North Wall behind 2F greenhouse (x ∈ [2.45, 10.05], rises to y = 5.45!)
+    const backWallLoft = new THREE.Mesh(new RoundedBoxGeometry(7.82, 5.45, 0.42, 3, 0.05), concreteMat);
+    backWallLoft.position.set(6.35, 2.725, -5.45);
+    backWallLoft.castShadow = true;
+    backWallLoft.receiveShadow = true;
+    const backCapLoft = new THREE.Mesh(new RoundedBoxGeometry(7.9, 0.1, 0.48, 2, 0.02), capTrimMat);
+    backCapLoft.position.set(6.35, 5.48, -5.45);
+    root.add(backWallLoft, backCapLoft);
+
+    // Tall East Right Wall at x = +10.05
+    // South section behind 1F spa_bathroom (z ∈ [-0.4, +5.45], h = 3.9)
+    const rightWallSouth = new THREE.Mesh(new RoundedBoxGeometry(0.42, 3.9, 5.88, 3, 0.05), concreteMat);
+    rightWallSouth.position.set(10.05, 1.95, 2.52);
+    rightWallSouth.castShadow = true;
+    rightWallSouth.receiveShadow = true;
+    const rightCapSouth = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.1, 5.92, 2, 0.02), capTrimMat);
+    rightCapSouth.position.set(10.05, 3.93, 2.52);
+    root.add(rightWallSouth, rightCapSouth);
+
+    // North tall loft East Wall behind 2F greenhouse (z ∈ [-5.45, -0.4], h = 5.45) with sunlit skylight mullion window!
+    const rightWallLoft = new THREE.Mesh(new RoundedBoxGeometry(0.42, 5.45, 5.1, 3, 0.05), concreteMat);
+    rightWallLoft.position.set(10.05, 2.725, -2.92);
+    rightWallLoft.castShadow = true;
+    rightWallLoft.receiveShadow = true;
+    const rightCapLoft = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.1, 5.16, 2, 0.02), capTrimMat);
+    rightCapLoft.position.set(10.05, 5.48, -2.92);
+    // Decorative warm backlit loft greenhouse window panel on east wall
+    const loftWindow = new THREE.Mesh(
+      new RoundedBoxGeometry(0.08, 1.65, 2.6, 2, 0.02),
+      new THREE.MeshStandardMaterial({
+        color: 0xdff5ff,
+        emissive: 0x62b8e8,
+        emissiveIntensity: 0.75,
+        roughness: 0.15,
+      })
+    );
+    loftWindow.position.set(9.84, 3.72, -2.9);
+    root.add(rightWallLoft, rightCapLoft, loftWindow);
+
+    // Left Exterior Bunker Wall (x = -10.05) flanking Armored Vault Door at z = 2.9 (opening z ∈ [2.01, 3.79])
+    const leftWallBack = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.7, 7.5, 3, 0.05), concreteMat);
+    leftWallBack.position.set(-10.05, 1.85, -1.72);
     leftWallBack.castShadow = true;
     leftWallBack.receiveShadow = true;
-    this.scene.add(leftWallBack);
+    const leftWallBackCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 7.54, 2, 0.02), capTrimMat);
+    leftWallBackCap.position.set(-10.05, 3.73, -1.72);
+    root.add(leftWallBack, leftWallBackCap);
 
-    const leftWallBackCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 7.24, 2, 0.02), capTrimMat);
-    leftWallBackCap.position.set(-10.05, 3.73, -1.86);
-    this.scene.add(leftWallBackCap);
-
-    // Front-left cutaway segment south of vault door (z ∈ [+3.46, +5.45]): low height 1.05 for zero occlusion!
-    const leftWallFront = new THREE.Mesh(new RoundedBoxGeometry(0.46, 1.05, 2.02, 3, 0.05), concreteMat);
-    leftWallFront.position.set(-10.05, 0.525, 4.47);
+    const leftWallFront = new THREE.Mesh(new RoundedBoxGeometry(0.46, 1.05, 1.7, 3, 0.05), concreteMat);
+    leftWallFront.position.set(-10.05, 0.525, 4.62);
     leftWallFront.castShadow = true;
     leftWallFront.receiveShadow = true;
-    this.scene.add(leftWallFront);
+    const leftWallFrontCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.08, 1.74, 2, 0.02), capTrimMat);
+    leftWallFrontCap.position.set(-10.05, 1.08, 4.62);
+    root.add(leftWallFront, leftWallFrontCap);
 
-    const leftWallFrontCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.08, 2.06, 2, 0.02), capTrimMat);
-    leftWallFrontCap.position.set(-10.05, 1.08, 4.47);
-    this.scene.add(leftWallFrontCap);
-
-    // Interior Partition Walls at x = -4.95, +0.1, +5.1
-    for (const px of [-4.95, 0.1, 5.1]) {
-      // Back Row (z = -5.4 .. -0.95): height 2.5 so each back room's signature color glow stays dramatic!
-      const backPart = new THREE.Mesh(new RoundedBoxGeometry(0.24, 2.5, 4.45, 2, 0.03), partitionMat);
-      backPart.position.set(px, 1.25, -3.175);
-      backPart.castShadow = true;
-      backPart.receiveShadow = true;
-      const backPartCap = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.08, 4.5, 2, 0.02), capTrimMat);
-      backPartCap.position.set(px, 2.52, -3.175);
-      this.scene.add(backPart, backPartCap);
-
-      // Front Row (z = +0.95 .. +5.4): low cutaway half-walls (height 1.05) -> 100% unobstructed front rooms!
-      const frontPart = new THREE.Mesh(new RoundedBoxGeometry(0.22, 1.05, 4.45, 2, 0.03), partitionMat);
-      frontPart.position.set(px, 0.525, 3.175);
-      frontPart.castShadow = true;
-      frontPart.receiveShadow = true;
-      const frontPartCap = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.07, 4.5, 2, 0.02), capTrimMat);
-      frontPartCap.position.set(px, 1.07, 3.175);
-      this.scene.add(frontPart, frontPartCap);
-    }
-
-    // Slim Perimeter Front Cutaway Lip (z = +5.45, height 0.42)
+    // Slim Perimeter Front Cutaway Lip (z = +5.45, h = 0.42)
     const frontLip = new THREE.Mesh(new RoundedBoxGeometry(20.52, 0.42, 0.24, 2, 0.03), partitionMat);
     frontLip.position.set(0, 0.21, 5.45);
     frontLip.castShadow = true;
     frontLip.receiveShadow = true;
     const frontLipCap = new THREE.Mesh(new RoundedBoxGeometry(20.58, 0.06, 0.28, 2, 0.015), capTrimMat);
     frontLipCap.position.set(0, 0.44, 5.45);
-    this.scene.add(frontLip, frontLipCap);
+    root.add(frontLip, frontLipCap);
 
-    // ==================== 4. Exposed Industrial Pipes along Tall Back & Right Walls ====================
+    // ==================== 6. 1F Interior Dynamic Cutaway Partition & Feature Walls ====================
+    // A. Living Lounge North Feature Accent Wall (x ∈ [-5.2, -2.2], z = -0.4, height = 2.65)
+    // Backs slot_lounge_wall at (-3.2, 1.72, -0.22) & slot_lounge_fireplace at (-3.2, 0, 0.3)!
+    this.addCutawayWall({
+      floor: 'ground',
+      parent: root,
+      orientation: 'z',
+      x: -3.7,
+      z: -0.4,
+      width: 3.0,
+      height: 2.65,
+      depth: 0.26,
+      mat: partitionMat,
+      capMat: capTrimMat,
+      spanMin: -5.2,
+      spanMax: -2.2,
+      mountedSlotId: 'slot_lounge_wall',
+      guardSlotIds: ['slot_lounge_wall', 'slot_lounge_fireplace'],
+      accentFace: { mat: warmWainscotMat, side: 'south' },
+    });
+
+    // B. Airlock / Living Lounge Divider (x = -5.2, z ∈ [1.15, 5.4], doorway at z ∈ [-0.4, 1.15])
+    this.addCutawayWall({
+      floor: 'ground',
+      parent: root,
+      orientation: 'x',
+      x: -5.2,
+      z: 3.275,
+      width: 0.22,
+      height: 1.55,
+      depth: 4.25,
+      mat: partitionMat,
+      capMat: capTrimMat,
+      spanMin: 1.15,
+      spanMax: 5.4,
+    });
+
+    // C. Living Lounge / Spa Bathroom Divider (x = 2.2, z ∈ [1.85, 5.4], doorway at z ∈ [-0.4, 1.85])
+    this.addCutawayWall({
+      floor: 'ground',
+      parent: root,
+      orientation: 'x',
+      x: 2.2,
+      z: 3.625,
+      width: 0.22,
+      height: 1.65,
+      depth: 3.55,
+      mat: partitionMat,
+      capMat: capTrimMat,
+      spanMin: 1.85,
+      spanMax: 5.4,
+    });
+
+    // D. Airlock / Medbay Divider (z = -0.4, x ∈ [-10.0, -7.2], doorway at x ∈ [-7.2, -5.2])
+    this.addCutawayWall({
+      floor: 'ground',
+      parent: root,
+      orientation: 'z',
+      x: -8.6,
+      z: -0.4,
+      width: 2.8,
+      height: 1.85,
+      depth: 0.22,
+      mat: partitionMat,
+      capMat: capTrimMat,
+      spanMin: -10.0,
+      spanMax: -7.2,
+    });
+
+    // E. Medbay / Central Hub Divider (x = -3.2, z ∈ [-5.4, -2.35], passage at z ∈ [-2.35, -0.4])
+    this.addCutawayWall({
+      floor: 'ground',
+      parent: root,
+      orientation: 'x',
+      x: -3.2,
+      z: -3.875,
+      width: 0.22,
+      height: 2.35,
+      depth: 3.05,
+      mat: partitionMat,
+      capMat: capTrimMat,
+      spanMin: -5.4,
+      spanMax: -2.35,
+    });
+
+    // ==================== 7. Industrial Wall Pipes, Accent LEDs & Warm Pendant / Fairy Lights ====================
     const pipeSteel = new THREE.MeshStandardMaterial({ color: 0x4b5666, roughness: 0.36, metalness: 0.72 });
     const pipeCopper = new THREE.MeshStandardMaterial({ color: 0xa66942, roughness: 0.34, metalness: 0.65 });
 
-    const pipeBackUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 19.8, 10), pipeSteel);
-    pipeBackUpper.rotation.z = Math.PI / 2;
-    pipeBackUpper.position.set(0, 3.52, -5.16);
-    const pipeBackLower = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 19.6, 10), pipeCopper);
-    pipeBackLower.rotation.z = Math.PI / 2;
-    pipeBackLower.position.set(0, 3.28, -5.18);
+    const pipeBack1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 12.1, 10), pipeSteel);
+    pipeBack1.rotation.z = Math.PI / 2;
+    pipeBack1.position.set(-3.8, 3.52, -5.16);
+    const pipeBack2 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 11.9, 10), pipeCopper);
+    pipeBack2.rotation.z = Math.PI / 2;
+    pipeBack2.position.set(-3.8, 3.3, -5.18);
+    const pipeRightSpa = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 5.4, 10), pipeCopper);
+    pipeRightSpa.rotation.x = Math.PI / 2;
+    pipeRightSpa.position.set(9.78, 3.45, 2.5);
+    root.add(pipeBack1, pipeBack2, pipeRightSpa);
 
-    const pipeRightUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 10.6, 10), pipeSteel);
-    pipeRightUpper.rotation.x = Math.PI / 2;
-    pipeRightUpper.position.set(9.76, 3.52, 0);
-    const pipeRightLower = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 10.4, 10), pipeCopper);
-    pipeRightLower.rotation.x = Math.PI / 2;
-    pipeRightLower.position.set(9.78, 3.28, 0);
-    this.scene.add(pipeBackUpper, pipeBackLower, pipeRightUpper, pipeRightLower);
+    // Signature room LED accent tubes
+    // Medbay emerald LED accent
+    this.addAccentTube(root, -6.6, 3.06, -5.18, 5.4, 0.08, 0x63f59b, 2.7);
+    // 2F Greenhouse magenta-violet grow crown strip
+    this.addAccentTube(root, 5.55, 4.92, -5.18, 5.6, 0.08, 0xe066ff, 3.1);
+    // 1F Spa warm peach wall halo strip
+    this.addAccentTube(root, 9.78, 2.82, 2.9, 0.08, 4.1, 0xffcfb0, 2.6);
 
-    // Subtle glowing room signature LED accent tubes along back/right walls (bloom accents!)
-    const addAccentTube = (x: number, y: number, z: number, lenX: number, lenZ: number, hex: number, intensity = 2.6) => {
-      const m = new THREE.Mesh(
-        new RoundedBoxGeometry(lenX, 0.055, lenZ, 2, 0.015),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          emissive: hex,
-          emissiveIntensity: intensity,
-          roughness: 0.15,
-        })
+    // Warm fairy lights + twin brass pendant lamps in Living Lounge!
+    const bulbGeo = new THREE.SphereGeometry(0.078, 10, 10);
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff7da,
+      emissive: 0xffbc52,
+      emissiveIntensity: 3.6,
+      roughness: 0.14,
+    });
+    const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
+
+    // Draped warm festoon strand across Living Lounge ceiling arch & Medbay back wall
+    this.addFairyStrand(root, -4.9, 1.85, 0.25, 3.06, 9, bulbGeo, bulbMat, wireMat);
+    this.addFairyStrand(root, -9.5, -3.6, -5.14, 3.24, 7, bulbGeo, bulbMat, wireMat);
+
+    // Twin warm brass pendant lamps over Living Lounge hotpot!
+    for (const [lx, lz] of [
+      [-2.45, 2.65],
+      [-0.95, 3.05],
+    ]) {
+      const cord = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.018, 1.55, 6),
+        new THREE.MeshStandardMaterial({ color: 0x252a32 })
       );
-      m.position.set(x, y, z);
-      this.scene.add(m);
-    };
-    // Room 4 Cold-Storage icy strip + wall evaporator unit
-    addAccentTube(-2.4, 3.02, -5.18, 3.8, 0.08, 0x72e3ff, 2.8);
-    // Room 5 Utility electric teal strip
-    addAccentTube(2.6, 3.02, -5.18, 3.8, 0.08, 0x4ef0ff, 2.7);
-    // Room 6 Greenhouse magenta-violet grow crown strip
-    addAccentTube(7.55, 3.02, -5.18, 3.8, 0.08, 0xe066ff, 3.1);
-    // Room 8 Spa warm peach wall halo strip on right wall
-    addAccentTube(9.78, 2.78, 3.15, 0.08, 3.4, 0xffcfb0, 2.5);
+      cord.position.set(lx, 4.14, lz);
+      const shade = new THREE.Mesh(
+        new THREE.ConeGeometry(0.34, 0.25, 18, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.3, metalness: 0.45, side: THREE.DoubleSide })
+      );
+      shade.position.set(lx, 3.36, lz);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), bulbMat);
+      bulb.position.set(lx, 3.25, lz);
+      root.add(cord, shade, bulb);
+    }
+    const loungeLight = new THREE.PointLight(0xffbc61, 3.8, 10.5, 1.38);
+    loungeLight.position.set(-1.7, 3.1, 2.75);
+    root.add(loungeLight);
 
-    // ==================== 5. Heavy Riveted Armored Vault Door (x = -10.0, z = +2.6) ====================
+    // ==================== 8. Heavy Riveted Armored Vault Door at (-10.0, 0, 2.9) ====================
     this.doorGroup = new THREE.Group();
     this.doorGroup.position.copy(this.doorAnchorPos);
 
@@ -508,7 +1306,6 @@ export class SafeHouseDiorama {
     );
     doorSlab.position.y = 1.25;
 
-    // Armored steel rivets + locking wheel accents on both sides
     const rivetMat = new THREE.MeshStandardMaterial({ color: 0x8d9aa8, roughness: 0.3, metalness: 0.85 });
     for (const rz of [-0.56, 0.56]) {
       for (const ry of [0.55, 1.25, 1.95]) {
@@ -522,7 +1319,6 @@ export class SafeHouseDiorama {
     wheel.position.set(0.34, 1.18, 0.32);
     this.doorGroup.add(wheel);
 
-    // Warm interior peephole slit
     const peephole = new THREE.Mesh(
       new RoundedBoxGeometry(0.68, 0.38, 0.34, 2, 0.03),
       new THREE.MeshStandardMaterial({
@@ -534,18 +1330,16 @@ export class SafeHouseDiorama {
     );
     peephole.position.set(0, 1.78, 0);
 
-    // Hazard yellow-black threshold stripe at bottom
     const hazard = new THREE.Mesh(
       new RoundedBoxGeometry(0.68, 0.24, 1.46, 2, 0.02),
       new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.55 })
     );
     hazard.position.y = 0.14;
 
-    // Glowing amber bulkhead cage lamps (both exterior street face & interior airlock face!)
     const amberLampMat = new THREE.MeshStandardMaterial({
       color: 0xfff5d4,
       emissive: 0xffba52,
-      emissiveIntensity: 3.5,
+      emissiveIntensity: 3.4,
     });
     const doorLampOut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), amberLampMat);
     doorLampOut.scale.set(1.2, 0.75, 1.4);
@@ -553,9 +1347,8 @@ export class SafeHouseDiorama {
     const doorLampIn = doorLampOut.clone();
     doorLampIn.position.set(0.34, 2.86, 0);
 
-    // Warm amber airlock room PointLight (#ffba52)
     const airlockLight = new THREE.PointLight(0xffba52, 2.6, 8.2, 1.45);
-    airlockLight.position.set(1.4, 2.8, 0.2);
+    airlockLight.position.set(1.5, 2.8, 0.1);
 
     this.doorGroup.add(doorFrame, doorSlab, peephole, hazard, doorLampOut, doorLampIn, airlockLight);
     this.doorGroup.traverse((o) => {
@@ -564,96 +1357,259 @@ export class SafeHouseDiorama {
         o.receiveShadow = true;
       }
     });
-    this.scene.add(this.doorGroup);
-    this.registerInteractive(this.doorGroup, { type: 'door', id: 'door', object: this.doorGroup });
+    root.add(this.doorGroup);
+    this.registerInteractive('ground', this.doorGroup, { type: 'door', id: 'door', object: this.doorGroup });
+  }
 
-    // ==================== 6. Warm Glowing Fairy String Lights (Rooms 3, 4 & 2) + Signature Room Lamps ====================
-    const bulbGeo = new THREE.SphereGeometry(0.082, 10, 10);
-    const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xfff7da,
-      emissive: 0xffbc52,
-      emissiveIntensity: 3.8, // Triggers lush UnrealBloomPass halos!
-      roughness: 0.14,
+  private buildBasementFloorArchitecture(): void {
+    const root = this.basementFloorGroup;
+    const concreteTex = getConcreteWallTexture();
+    const bunkerConcreteMat = new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      color: 0x89929c,
+      roughness: 0.84,
+      metalness: 0.09,
     });
-    const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
+    const bunkerPartitionMat = new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      color: 0xaab4bf,
+      roughness: 0.78,
+      metalness: 0.08,
+    });
+    const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.42, metalness: 0.52 });
+    const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x1b222c, roughness: 0.86, metalness: 0.14 });
+    const floors = this.createFloorMaterials();
 
-    const addFairyStrand = (x1: number, x2: number, z: number, baseY: number, count: number) => {
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i < count; i++) {
-        const t = i / (count - 1);
-        const x = THREE.MathUtils.lerp(x1, x2, t);
-        const sag = Math.sin(t * Math.PI * 2) * 0.22;
-        const y = baseY - Math.abs(sag);
-        pts.push(new THREE.Vector3(x, y + 0.06, z));
-        const b = new THREE.Mesh(bulbGeo, bulbMat);
-        b.position.set(x, y, z);
-        this.scene.add(b);
-      }
-      const curve = new THREE.CatmullRomCurve3(pts);
-      const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.014, 5, false), wireMat);
-      this.scene.add(wire);
+    // ==================== 1. Heavy Ribbed Reinforced-Concrete Bunker Slab (20.0 × 0.72 × 10.6) ====================
+    const mainBase = new THREE.Mesh(new RoundedBoxGeometry(20.0, 0.72, 10.6, 3, 0.08), darkBaseMat);
+    mainBase.position.set(0, -0.4, 0);
+    mainBase.receiveShadow = true;
+    root.add(mainBase);
+
+    const foundationLip = new THREE.Mesh(
+      new RoundedBoxGeometry(20.16, 0.14, 10.76, 2, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x354252, roughness: 0.4, metalness: 0.6 })
+    );
+    foundationLip.position.set(0, -0.71, 0);
+    root.add(foundationLip);
+
+    // Structural concrete buttress ribs along south slab edge for unmistakable B1 mega-bunker identity
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x2a3442, roughness: 0.65, metalness: 0.35 });
+    for (let rx = -8.4; rx <= 8.4; rx += 2.8) {
+      const rib = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.7, 0.24, 2, 0.03), ribMat);
+      rib.position.set(rx, -0.36, 5.26);
+      root.add(rib);
+    }
+
+    const addFloorZone = (cx: number, cz: number, w: number, d: number, mat: THREE.Material) => {
+      const tile = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mat);
+      tile.position.set(cx, -0.04, cz);
+      tile.receiveShadow = true;
+      root.add(tile);
     };
 
-    // Draped along Back Wall in Room 3 (dry_vault) & Room 4 (cold_storage)
-    addFairyStrand(-9.55, -5.25, -5.14, 3.18, 8);
-    addFairyStrand(-4.65, -0.2, -5.14, 3.18, 8);
-    // Draped warm festoon strand across Room 2 (living_lounge) corridor entrance arch
-    addFairyStrand(-4.65, -0.2, 1.12, 3.08, 7);
+    // ==================== 2. B1 Room Floor Zones (y = 0) ====================
+    // dry_vault: x[-9.6, -2.8], z[-4.8, 0.2]
+    addFloorZone(-6.2, -2.3, 6.8, 5.0, floors.oakDry);
+    // cold_storage: x[-2.8, 3.6], z[-4.8, 0.2]
+    addFloorZone(0.4, -2.3, 6.4, 5.0, floors.cold);
+    // utility_room: x[3.6, 9.6], z[-4.8, 0.2]
+    addFloorZone(6.6, -2.3, 6.0, 5.0, floors.industrial);
+    // Central east-west bunker service aisle: x[-9.6, 9.6], z[0.2, 0.8]
+    addFloorZone(0, 0.5, 19.2, 0.6, floors.industrial);
+    // B1 Elevator & Landing Zone: x[-9.6, -3.2], z[0.8, 4.8]
+    addFloorZone(-6.4, 2.8, 6.4, 4.0, floors.industrial);
+    // vault_lounge: x[-3.2, 9.6], z[0.8, 4.8] -> warm oak-inlay bunker sanctuary!
+    addFloorZone(3.2, 2.8, 12.8, 4.0, floors.oakVault);
 
-    // Room 3 (dry_vault) hanging industrial warehouse warm lamp (#ffe099)
+    // Brushed steel aisle strips + subtle yellow-black caution border near elevator
+    const thresholdMat = new THREE.MeshStandardMaterial({ color: 0x5c6a7a, roughness: 0.36, metalness: 0.62 });
+    const aisleNorth = new THREE.Mesh(new THREE.BoxGeometry(19.0, 0.016, 0.06), thresholdMat);
+    aisleNorth.position.set(0, 0.008, 0.2);
+    const aisleSouth = aisleNorth.clone();
+    aisleSouth.position.z = 0.8;
+    root.add(aisleNorth, aisleSouth);
+
+    // ==================== 3. B1 Reinforced Concrete Bunker Walls ====================
+    // Tall North Back Wall at z = -4.95, h = 3.9, depth = 0.46 (south face = -4.72, flush with slot_b1_dry_wall at -4.62!)
+    const backWall = new THREE.Mesh(new RoundedBoxGeometry(19.72, 3.9, 0.46, 3, 0.05), bunkerConcreteMat);
+    backWall.position.set(0, 1.95, -4.95);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    const backCap = new THREE.Mesh(new RoundedBoxGeometry(19.8, 0.1, 0.52, 2, 0.02), capTrimMat);
+    backCap.position.set(0, 3.93, -4.95);
+    root.add(backWall, backCap);
+
+    // Tall East Right Wall at x = +9.60, h = 3.9, thickness = 0.46 (west face = +9.37, flush with slot_b1_bunker_wall at +9.28!)
+    const rightWall = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.9, 10.22, 3, 0.05), bunkerConcreteMat);
+    rightWall.position.set(9.6, 1.95, 0.04);
+    rightWall.castShadow = true;
+    rightWall.receiveShadow = true;
+    const rightCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 10.3, 2, 0.02), capTrimMat);
+    rightCap.position.set(9.6, 3.93, 0.04);
+    root.add(rightWall, rightCap);
+
+    // Tall West Left Bunker Wall at x = -9.65, h = 3.6
+    const leftWall = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.6, 10.22, 3, 0.05), bunkerConcreteMat);
+    leftWall.position.set(-9.65, 1.8, 0.04);
+    leftWall.castShadow = true;
+    leftWall.receiveShadow = true;
+    const leftCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 10.3, 2, 0.02), capTrimMat);
+    leftCap.position.set(-9.65, 3.63, 0.04);
+    root.add(leftWall, leftCap);
+
+    // Low Cutaway Front Curb at z = +5.0, h = 0.42
+    const frontCurb = new THREE.Mesh(new RoundedBoxGeometry(19.72, 0.42, 0.26, 2, 0.03), bunkerPartitionMat);
+    frontCurb.position.set(0, 0.21, 5.0);
+    frontCurb.castShadow = true;
+    frontCurb.receiveShadow = true;
+    const frontCurbCap = new THREE.Mesh(new RoundedBoxGeometry(19.8, 0.06, 0.3, 2, 0.015), capTrimMat);
+    frontCurbCap.position.set(0, 0.44, 5.0);
+    root.add(frontCurb, frontCurbCap);
+
+    // Reinforced structural concrete beam pilasters along north back wall (clear of slot_b1_dry_wall at x = -6.4)
+    for (const px of [-9.2, -2.8, 3.6, 9.2]) {
+      const pilaster = new THREE.Mesh(new RoundedBoxGeometry(0.32, 3.88, 0.26, 2, 0.03), ribMat);
+      pilaster.position.set(px, 1.94, -4.66);
+      pilaster.castShadow = true;
+      pilaster.receiveShadow = true;
+      root.add(pilaster);
+    }
+
+    // ==================== 4. B1 Dynamic Cutaway Interior Dividers ====================
+    // dry_vault / cold_storage divider at x = -2.8 (z ∈ [-4.8, -0.9])
+    this.addCutawayWall({
+      floor: 'basement',
+      parent: root,
+      orientation: 'x',
+      x: -2.8,
+      z: -2.85,
+      width: 0.24,
+      height: 2.45,
+      depth: 3.9,
+      mat: bunkerPartitionMat,
+      capMat: capTrimMat,
+      spanMin: -4.8,
+      spanMax: -0.9,
+    });
+
+    // cold_storage / utility_room divider at x = 3.6 (z ∈ [-4.8, -0.9])
+    this.addCutawayWall({
+      floor: 'basement',
+      parent: root,
+      orientation: 'x',
+      x: 3.6,
+      z: -2.85,
+      width: 0.24,
+      height: 2.45,
+      depth: 3.9,
+      mat: bunkerPartitionMat,
+      capMat: capTrimMat,
+      spanMin: -4.8,
+      spanMax: -0.9,
+    });
+
+    // B1 Elevator Landing / vault_lounge divider at x = -3.2 (z ∈ [2.2, 4.8], wide opening z ∈ [0.2, 2.2])
+    this.addCutawayWall({
+      floor: 'basement',
+      parent: root,
+      orientation: 'x',
+      x: -3.2,
+      z: 3.5,
+      width: 0.22,
+      height: 1.45,
+      depth: 2.6,
+      mat: bunkerPartitionMat,
+      capMat: capTrimMat,
+      spanMin: 2.2,
+      spanMax: 4.8,
+    });
+
+    // ==================== 5. B1 Industrial Ceiling Pipes, Bulkhead Lamps & Room LED Strips ====================
+    const pipeSteel = new THREE.MeshStandardMaterial({ color: 0x4b5868, roughness: 0.34, metalness: 0.74 });
+    const pipeCopper = new THREE.MeshStandardMaterial({ color: 0xa66942, roughness: 0.34, metalness: 0.65 });
+
+    const pipeN1 = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 18.9, 10), pipeSteel);
+    pipeN1.rotation.z = Math.PI / 2;
+    pipeN1.position.set(0, 3.54, -4.65);
+    const pipeN2 = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 18.7, 10), pipeCopper);
+    pipeN2.rotation.z = Math.PI / 2;
+    pipeN2.position.set(0, 3.28, -4.67);
+    const pipeE1 = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 9.6, 10), pipeSteel);
+    pipeE1.rotation.x = Math.PI / 2;
+    pipeE1.position.set(9.3, 3.52, 0);
+    const pipeW1 = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 9.5, 10), pipeCopper);
+    pipeW1.rotation.x = Math.PI / 2;
+    pipeW1.position.set(-9.34, 3.24, 0);
+    root.add(pipeN1, pipeN2, pipeE1, pipeW1);
+
+    // Glowing bunker bulkhead wall lights along north & west concrete walls
+    const bulkheadMat = new THREE.MeshStandardMaterial({
+      color: 0xfff6dd,
+      emissive: 0xffd07a,
+      emissiveIntensity: 3.1,
+      roughness: 0.16,
+    });
+    for (const bx of [-6.4, 0.4, 6.6]) {
+      const cage = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.16, 0.18, 2, 0.03), capTrimMat);
+      cage.position.set(bx, 3.12, -4.68);
+      const lens = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.09, 0.12, 2, 0.02), bulkheadMat);
+      lens.position.set(bx, 3.11, -4.62);
+      root.add(cage, lens);
+    }
+
+    // Room-specific signature LED accent tubes in B1
+    // dry_vault warm amber warehouse strip
+    this.addAccentTube(root, -6.4, 2.94, -4.66, 4.8, 0.08, 0xffe099, 2.5);
+    // cold_storage icy-cyan strip
+    this.addAccentTube(root, 0.4, 2.94, -4.66, 5.2, 0.08, 0x72e3ff, 2.9);
+    // utility_room electric teal strip
+    this.addAccentTube(root, 6.6, 2.94, -4.66, 4.8, 0.08, 0x4ef0ff, 2.8);
+    // vault_lounge cozy violet-amber sanctuary crown accent along east wall
+    this.addAccentTube(root, 9.3, 3.16, 2.8, 0.08, 3.6, 0xc78cff, 2.8);
+
+    // Dry vault warm hanging warehouse lamp (#ffe099)
     const dryShade = new THREE.Mesh(
       new THREE.ConeGeometry(0.38, 0.24, 16, 1, true),
       new THREE.MeshStandardMaterial({ color: 0x525d6b, roughness: 0.4, metalness: 0.55, side: THREE.DoubleSide })
     );
-    dryShade.position.set(-7.4, 3.32, -3.1);
-    const dryBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), bulbMat);
-    dryBulb.position.set(-7.4, 3.21, -3.1);
-    const dryLight = new THREE.PointLight(0xffe099, 3.3, 8.8, 1.45);
-    dryLight.position.set(-7.4, 2.98, -2.85);
-    this.scene.add(dryShade, dryBulb, dryLight);
+    dryShade.position.set(-6.4, 3.25, -2.5);
+    const dryBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), bulkheadMat);
+    dryBulb.position.set(-6.4, 3.14, -2.5);
+    const dryLight = new THREE.PointLight(0xffe099, 4.0, 10.6, 1.38);
+    dryLight.position.set(-6.4, 2.92, -2.4);
+    root.add(dryShade, dryBulb, dryLight);
 
-    // Room 2 (living_lounge) twin warm brass pendant lamps (#ffbc61)
-    for (const [lx, lz] of [
-      [-3.15, 2.85],
-      [-1.55, 3.25],
-    ]) {
-      const cord = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 1.65, 6),
-        new THREE.MeshStandardMaterial({ color: 0x252a32 })
-      );
-      cord.position.set(lx, 4.18, lz);
-      const shade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.34, 0.25, 18, 1, true),
-        new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.3, metalness: 0.45, side: THREE.DoubleSide })
-      );
-      shade.position.set(lx, 3.36, lz);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), bulbMat);
-      bulb.position.set(lx, 3.25, lz);
-      this.scene.add(cord, shade, bulb);
-    }
-    const loungeLight = new THREE.PointLight(0xffbc61, 3.8, 9.6, 1.4);
-    loungeLight.position.set(-2.35, 3.05, 3.05);
-    this.scene.add(loungeLight);
+    // Vault Lounge cozy violet-amber sanctuary light + warm fairy light strand!
+    const bulbGeo = new THREE.SphereGeometry(0.075, 10, 10);
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xffeffa,
+      emissive: 0xffb36b,
+      emissiveIntensity: 3.3,
+      roughness: 0.15,
+    });
+    const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
+    this.addFairyStrand(root, -2.4, 8.8, 1.05, 3.18, 10, bulbGeo, bulbMat, wireMat);
+
+    const vaultLight = new THREE.PointLight(0xd9a8ff, 3.1, 11.8, 1.38);
+    vaultLight.position.set(3.4, 3.05, 2.8);
+    root.add(vaultLight);
   }
 
   private buildStorageFurniture(): void {
-    // All 9 SAFE_HOUSE_CONTAINERS across the 8 rooms!
-    const layout: Record<string, { x: number; z: number; rotY: number }> = {
-      // Room 3: dry_vault
-      dry_1: { x: -8.55, z: -4.45, rotY: 0 },
-      dry_2: { x: -6.25, z: -4.45, rotY: 0 },
-      // Room 4: cold_storage
-      freezer_1: { x: -3.55, z: -4.45, rotY: 0 },
-      freezer_2: { x: -1.25, z: -4.45, rotY: 0 },
-      // Room 2: living_lounge
-      snack_1: { x: -0.75, z: 1.85, rotY: 0 },
-      // Room 5: utility_room
-      water_1: { x: 1.15, z: -2.35, rotY: 0.08 },
-      hardware_1: { x: 4.05, z: -2.35, rotY: -0.14 },
-      // Room 7: medbay_workshop
-      med_1: { x: 1.25, z: 1.8, rotY: 0 },
-      // Room 8: spa_bathroom
-      bath_1: { x: 6.2, z: 1.85, rotY: 0 },
+    // Exact Scheme 3A placement for ALL 9 SAFE_HOUSE_CONTAINERS across Ground (3) & Basement (6)!
+    const layout: Record<string, { x: number; z: number; rotY: number; floor: SafeHouseFloor }> = {
+      // Ground 1F
+      snack_1: { x: -4.55, z: 2.25, rotY: Math.PI / 2, floor: 'ground' },
+      med_1: { x: -8.55, z: -4.45, rotY: 0, floor: 'ground' },
+      bath_1: { x: 3.65, z: 1.25, rotY: 0, floor: 'ground' },
+      // Basement B1
+      dry_1: { x: -7.75, z: -3.9, rotY: 0, floor: 'basement' },
+      dry_2: { x: -5.15, z: -3.9, rotY: 0, floor: 'basement' },
+      freezer_1: { x: -0.95, z: -3.9, rotY: 0, floor: 'basement' },
+      freezer_2: { x: 1.65, z: -3.9, rotY: 0, floor: 'basement' },
+      water_1: { x: 4.95, z: -1.45, rotY: 0.06, floor: 'basement' },
+      hardware_1: { x: 8.15, z: -1.45, rotY: -0.1, floor: 'basement' },
     };
 
     for (const def of SAFE_HOUSE_CONTAINERS) {
@@ -668,7 +1624,6 @@ export class SafeHouseDiorama {
       let light: THREE.PointLight | undefined;
 
       if (def.kind === 'freezer') {
-        // Commercial Double-Door Hollow-Front Crystal-Clear Glowing Glass Freezer!
         const metal = new THREE.MeshStandardMaterial({ color: 0xb9cad9, roughness: 0.26, metalness: 0.56 });
         const darkBack = new THREE.MeshStandardMaterial({
           color: 0x3a7aa3,
@@ -690,7 +1645,6 @@ export class SafeHouseDiorama {
         const cavity = new THREE.Mesh(new THREE.BoxGeometry(1.66, 1.9, 0.06), darkBack);
         cavity.position.set(0, 1.28, -0.22);
 
-        // Glowing icy-cyan top LED bar (blooms!)
         const ledBar = new THREE.Mesh(
           new RoundedBoxGeometry(1.64, 0.11, 0.12, 2, 0.03),
           new THREE.MeshStandardMaterial({
@@ -701,7 +1655,6 @@ export class SafeHouseDiorama {
         );
         ledBar.position.set(0, 2.18, 0.36);
 
-        // Crystal-clear translucent double glass doors + chrome handles
         const glassMat = new THREE.MeshPhysicalMaterial({
           color: 0xc2ecff,
           transparent: true,
@@ -727,11 +1680,10 @@ export class SafeHouseDiorama {
           group.add(pl);
         }
 
-        light = new THREE.PointLight(0x72e3ff, 2.5, 6.8, 1.45);
+        light = new THREE.PointLight(0x72e3ff, 2.5, 7.2, 1.45);
         light.position.set(0, 1.5, 1.15);
         group.add(backPlate, sideL, sideR, topCap, botBase, cavity, ledBar, light);
       } else if (def.kind === 'med') {
-        // Clean Pearl-White Red-Cross Medical Cabinet with Glowing Emerald Top LED Bar!
         const pearl = new THREE.MeshStandardMaterial({ color: 0xf2f8f5, roughness: 0.26, metalness: 0.12 });
         const innerMint = new THREE.MeshStandardMaterial({
           color: 0xdff7ec,
@@ -752,7 +1704,6 @@ export class SafeHouseDiorama {
         const cavity = new THREE.Mesh(new THREE.BoxGeometry(1.44, 1.72, 0.05), innerMint);
         cavity.position.set(0, 1.12, -0.19);
 
-        // Bold Red-Cross emblem centered on the clinical crown
         const redMat = new THREE.MeshStandardMaterial({
           color: 0xe82e2e,
           emissive: 0xb81a1a,
@@ -764,7 +1715,6 @@ export class SafeHouseDiorama {
         const crossH = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.085, 0.04, 1, 0.01), redMat);
         crossH.position.set(0, 2.1, 0.41);
 
-        // Glowing emerald top LED bar (blooms!)
         const ledBar = new THREE.Mesh(
           new RoundedBoxGeometry(1.42, 0.085, 0.1, 2, 0.025),
           new THREE.MeshStandardMaterial({
@@ -775,7 +1725,6 @@ export class SafeHouseDiorama {
         );
         ledBar.position.set(0, 1.94, 0.31);
 
-        // Frosted medical glass shelves & translucent open-view front pane
         const medGlass = new THREE.MeshPhysicalMaterial({
           color: 0xd8fff0,
           transparent: true,
@@ -791,13 +1740,11 @@ export class SafeHouseDiorama {
         const frontPane = new THREE.Mesh(new RoundedBoxGeometry(1.44, 1.66, 0.03, 2, 0.015), medGlass);
         frontPane.position.set(0, 1.12, 0.36);
 
-        // Crisp white-emerald clinical light for Room 7 (medbay_workshop)
-        light = new THREE.PointLight(0x98ffc4, 2.2, 7.2, 1.45);
+        light = new THREE.PointLight(0x98ffc4, 2.2, 7.5, 1.45);
         light.position.set(0.35, 1.85, 1.15);
 
         group.add(backPlate, sideL, sideR, topCap, botBase, cavity, crossV, crossH, ledBar, frontPane, light);
       } else if (def.kind === 'bath') {
-        // Warm Ceramic Toiletries & Paper Wall Rack for Room 8 (spa_bathroom)!
         const ceramicFrame = new THREE.MeshStandardMaterial({ color: 0xf7efe4, roughness: 0.28, metalness: 0.06 });
         const warmOak = new THREE.MeshStandardMaterial({ color: 0xc99c72, roughness: 0.42, metalness: 0.04 });
 
@@ -810,7 +1757,6 @@ export class SafeHouseDiorama {
         const topCrown = new THREE.Mesh(new RoundedBoxGeometry(1.7, 0.12, 0.76, 2, 0.03), ceramicFrame);
         topCrown.position.set(0, 2.04, 0);
 
-        // Warm peach spa LED strip under top crown
         const spaLed = new THREE.Mesh(
           new RoundedBoxGeometry(1.46, 0.075, 0.09, 2, 0.02),
           new THREE.MeshStandardMaterial({
@@ -828,7 +1774,6 @@ export class SafeHouseDiorama {
         }
         group.add(backPanel, sideL, sideR, topCrown, spaLed);
       } else if (def.kind === 'dry' || def.kind === 'snack' || def.kind === 'hardware') {
-        // Multi-tier industrial/oak 3D storage rack
         const frameCol = def.kind === 'snack' ? 0x7d4e2b : def.kind === 'hardware' ? 0x434d59 : 0x5d6773;
         const plankCol = def.kind === 'snack' ? 0xb57c48 : 0x87929e;
         const frameMat = new THREE.MeshStandardMaterial({
@@ -860,7 +1805,6 @@ export class SafeHouseDiorama {
           group.add(plank);
         }
       } else if (def.kind === 'water') {
-        // Wooden pallet base for stacked sparkling blue mineral water wall!
         const palletMat = new THREE.MeshStandardMaterial({ color: 0x8f6640, roughness: 0.75 });
         const base = new THREE.Mesh(new RoundedBoxGeometry(1.62, 0.14, 1.28, 2, 0.02), palletMat);
         base.position.y = 0.07;
@@ -875,10 +1819,12 @@ export class SafeHouseDiorama {
         }
       });
 
-      this.scene.add(group);
-      this.registerInteractive(group, { type: 'container', id: def.id, object: group });
+      const hostGroup = pos.floor === 'ground' ? this.groundFloorGroup : this.basementFloorGroup;
+      hostGroup.add(group);
+      this.registerInteractive(pos.floor, group, { type: 'container', id: def.id, object: group });
       this.containers3D.set(def.id, {
         def,
+        floor: pos.floor,
         group,
         itemsGroup,
         basePos: new THREE.Vector3(pos.x, 0, pos.z),
@@ -888,87 +1834,59 @@ export class SafeHouseDiorama {
     }
   }
 
-  private buildInteractiveRooms(): void {
-    // ==================== Room 1 (airlock): Security Monitor + Porch Unloading Bay ====================
+  private buildGroundInteractiveRooms(): void {
+    const root = this.groundFloorGroup;
+
+    // ==================== 1F Airlock: Security Monitor + Porch Unloading Bay ====================
     this.securityMonitorGroup = createSecurityMonitor();
     this.securityMonitorGroup.position.copy(this.securityAnchorPos);
-    this.securityMonitorGroup.rotation.y = Math.PI * 0.42; // Angled toward camera & corridor
-    this.scene.add(this.securityMonitorGroup);
-    this.registerInteractive(this.securityMonitorGroup, {
+    this.securityMonitorGroup.rotation.y = Math.PI * 0.42;
+    root.add(this.securityMonitorGroup);
+    this.registerInteractive('ground', this.securityMonitorGroup, {
       type: 'peephole',
       id: 'peephole',
       object: this.securityMonitorGroup,
     });
 
-    // Porch Express Delivery Unloading Bay pad at (-7.4, 0, +2.35)
+    // Porch Express Delivery Unloading Bay pad at (-7.4, 0, 2.3) (clear of slot_airlock_rug at (-7.6, 0.01, 4.15))
     const bayGroup = new THREE.Group();
     bayGroup.position.copy(this.porchBayPos);
     const bayPad = new THREE.Mesh(
-      new RoundedBoxGeometry(1.92, 0.03, 1.62, 2, 0.01),
+      new RoundedBoxGeometry(1.86, 0.03, 1.48, 2, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x2a3340, roughness: 0.65, metalness: 0.15 })
     );
     bayPad.position.y = 0.015;
     bayPad.receiveShadow = true;
     const bayBorderMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.55 });
-    const bayFront = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.034, 0.1), bayBorderMat);
-    bayFront.position.set(0, 0.017, 0.8);
+    const bayFront = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.034, 0.09), bayBorderMat);
+    bayFront.position.set(0, 0.017, 0.72);
     const bayBack = bayFront.clone();
-    bayBack.position.z = -0.8;
+    bayBack.position.z = -0.72;
     bayGroup.add(bayPad, bayFront, bayBack);
-    this.scene.add(bayGroup);
-    this.registerInteractive(bayGroup, { type: 'porch', id: 'porch_bay', object: bayGroup });
+    root.add(bayGroup);
+    this.registerInteractive('ground', bayGroup, { type: 'porch', id: 'porch_bay', object: bayGroup });
 
-    // ==================== Room 2 (living_lounge): Hotpot Table + Orange Cat ====================
+    // ==================== 1F Living Lounge: Hotpot Table + Orange Cat ====================
     const { group: hotpot } = createHotpotTableSet();
-    hotpot.position.set(-2.35, 0, 3.15);
+    // Hide the hardcoded woven rug inside createHotpotTableSet so slot_lounge_rug shines underneath with zero Z-fighting!
+    if (hotpot.children[0] instanceof THREE.Mesh && hotpot.children[0].position.y < 0.04) {
+      hotpot.children[0].visible = false;
+    }
+    hotpot.position.copy(this.hotpotAnchorPos);
     this.hotpotGroup = hotpot;
-    this.scene.add(hotpot);
-    this.registerInteractive(hotpot, { type: 'hotpot', id: 'hotpot', object: hotpot });
+    root.add(hotpot);
+    this.registerInteractive('ground', hotpot, { type: 'hotpot', id: 'hotpot', object: hotpot });
 
     this.catGroup = createToyOrangeCat();
-    this.catGroup.position.set(-3.55, 0.05, 3.65);
-    this.catGroup.rotation.y = 0.72;
-    this.scene.add(this.catGroup);
-    this.registerInteractive(this.catGroup, { type: 'cat', id: 'cat', object: this.catGroup });
+    this.catGroup.position.copy(this.catHomePos);
+    this.catGroup.rotation.y = 0.78;
+    root.add(this.catGroup);
+    this.registerInteractive('ground', this.catGroup, { type: 'cat', id: 'cat', object: this.catGroup });
 
-    // ==================== Room 5 (utility_room): IBC Water Tank + Silent Generator + LED Battery Wall ====================
-    const utility = createUtilityMachinery();
-    utility.position.set(2.6, 0, -4.25);
-    // Boost Room 5 electric teal glow so water_1 & hardware_1 sparkle!
-    utility.traverse((o) => {
-      if (o instanceof THREE.PointLight) {
-        o.intensity = 2.55;
-        o.distance = 8.2;
-      }
-    });
-    this.scene.add(utility);
-
-    // ==================== Room 6 (greenhouse): Twin Hydroponic Grow-Light Towers ====================
-    for (const [rx, rz] of [
-      [6.55, -4.35],
-      [8.5, -4.35],
-    ]) {
-      const rack = createHydroponicRack();
-      rack.scale.set(0.86, 0.96, 0.92);
-      rack.position.set(rx, 0, rz);
-      // Enrich dreamy magenta-violet plant grow-light bloom (#e066ff) across Room 6!
-      rack.traverse((o) => {
-        if (o instanceof THREE.PointLight) {
-          o.color.setHex(0xe066ff);
-          o.intensity = 2.25;
-          o.distance = 7.2;
-        }
-      });
-      this.scene.add(rack);
-      this.greenhouseRacks.push(rack);
-      this.registerInteractive(rack, { type: 'greenhouse', id: 'greenhouse', object: rack });
-    }
-
-    // ==================== Room 7 (medbay_workshop): Workshop Bench + Shortwave Radio ====================
+    // ==================== 1F Medbay & Workshop: Workbench + Clickable Radio ====================
     this.workshopGroup = createWorkshopStation();
-    this.workshopGroup.position.set(3.45, 0, 2.85);
+    this.workshopGroup.position.copy(this.workshopAnchorPos);
 
-    // Locate the nested radioGroup inside createWorkshopStation so workbench & radio are independently clickable!
     let radioGroup: THREE.Object3D | null = null;
     for (const child of this.workshopGroup.children) {
       if (child instanceof THREE.Group) {
@@ -978,7 +1896,6 @@ export class SafeHouseDiorama {
     }
 
     if (radioGroup) {
-      // Generous invisible click hitbox around the vintage shortwave radio for effortless clicking
       const radioHitbox = new THREE.Mesh(
         new THREE.BoxGeometry(0.84, 0.88, 0.56),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
@@ -999,7 +1916,7 @@ export class SafeHouseDiorama {
 
     this.workshopGroup.traverse((child) => {
       if (child instanceof THREE.Mesh) {
-        this.interactiveMeshes.push(child);
+        this.groundInteractiveMeshes.push(child);
         if (isDescendantOf(child, radioGroup)) {
           this.targetMap.set(child, { type: 'radio', id: 'radio', object: radioGroup! });
         } else {
@@ -1007,25 +1924,130 @@ export class SafeHouseDiorama {
         }
       }
     });
-    this.scene.add(this.workshopGroup);
+    root.add(this.workshopGroup);
 
-    // ==================== Room 8 (spa_bathroom): Luxury Ceramic Soaking Bathtub + Vanity Mirror ====================
+    // ==================== 1F Spa Bathroom: Ceramic Soaking Bathtub + Vanity Mirror ====================
     this.spaGroup = createSpaBathtubSet();
-    this.spaGroup.position.set(8.15, 0, 3.35);
-    // Boost warm peach spa vanity light so Room 8 bathes in soft #ffd8b8 glow!
+    this.spaGroup.position.copy(this.spaAnchorPos);
     this.spaGroup.traverse((o) => {
       if (o instanceof THREE.PointLight && o.color.getHex() > 0xaa0000) {
         o.color.setHex(0xffd8b8);
         o.intensity = 2.6;
-        o.distance = 8.0;
+        o.distance = 8.4;
       }
     });
-    this.scene.add(this.spaGroup);
-    this.registerInteractive(this.spaGroup, { type: 'bath', id: 'bath', object: this.spaGroup });
+    root.add(this.spaGroup);
+    this.registerInteractive('ground', this.spaGroup, { type: 'bath', id: 'bath', object: this.spaGroup });
+
+    // ==================== 1F Central Hub: Heavy Hydraulic Cargo Elevator to B1 ====================
+    const { group: elevGroup, pad: elevPad } = this.createCargoElevator('down');
+    elevGroup.position.copy(this.groundElevatorPos);
+    this.groundElevatorGroup = elevGroup;
+    this.groundElevatorPad = elevPad;
+    root.add(elevGroup);
+    this.registerInteractive('ground', elevGroup, {
+      type: 'elevator',
+      id: 'elevator_ground',
+      object: elevGroup,
+    });
+
+    // ==================== 2F Split-Level Loft (y = 2.05): Twin Hydroponic Racks + Solar Array ====================
+    for (const [rx, rz] of [
+      [4.35, -4.35],
+      [6.35, -4.35],
+    ]) {
+      const rack = createHydroponicRack();
+      rack.scale.set(0.86, 0.96, 0.92);
+      rack.position.set(rx, this.loftElevation, rz);
+      rack.traverse((o) => {
+        if (o instanceof THREE.PointLight) {
+          o.color.setHex(0xe066ff);
+          o.intensity = 2.25;
+          o.distance = 7.6;
+        }
+      });
+      root.add(rack);
+      this.greenhouseRacks.push(rack);
+      this.registerInteractive('ground', rack, { type: 'greenhouse', id: 'greenhouse', object: rack });
+    }
+
+    // Rooftop Solar Panel Array mounted cleanly at NE corner (8.5, 2.05, -4.65), clear of slot_loft_furniture (8.55, 2.05, -2.85)!
+    const solarGroup = new THREE.Group();
+    solarGroup.position.set(8.5, this.loftElevation, -4.65);
+    solarGroup.rotation.y = -0.18;
+
+    const aluMat = new THREE.MeshStandardMaterial({ color: 0xc2d0dc, roughness: 0.28, metalness: 0.78 });
+    const darkStandMat = new THREE.MeshStandardMaterial({ color: 0x303b48, roughness: 0.45, metalness: 0.65 });
+    const solarCellMat = new THREE.MeshStandardMaterial({
+      map: makeSolarCellTexture(),
+      roughness: 0.14,
+      metalness: 0.45,
+      emissive: 0x0e2a5c,
+      emissiveIntensity: 0.4,
+    });
+
+    // Twin angled mounting legs
+    for (const sx of [-0.52, 0.52]) {
+      const rearLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 1.05, 8), darkStandMat);
+      rearLeg.position.set(sx, 0.52, -0.25);
+      const frontLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.52, 8), darkStandMat);
+      frontLeg.position.set(sx, 0.26, 0.25);
+      solarGroup.add(rearLeg, frontLeg);
+    }
+
+    const panelTilt = new THREE.Group();
+    panelTilt.position.set(0, 0.78, 0);
+    panelTilt.rotation.x = 0.46;
+
+    const panelFrame = new THREE.Mesh(new RoundedBoxGeometry(1.62, 0.07, 1.06, 2, 0.015), aluMat);
+    const panelGlass = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.035, 0.96), solarCellMat);
+    panelGlass.position.y = 0.032;
+    const chargeLed = new THREE.Mesh(
+      new THREE.SphereGeometry(0.038, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xc2ffdf, emissive: 0x3ef59e, emissiveIntensity: 2.8 })
+    );
+    chargeLed.position.set(0.68, 0.055, 0.42);
+    panelTilt.add(panelFrame, panelGlass, chargeLed);
+    solarGroup.add(panelTilt);
+
+    solarGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    root.add(solarGroup);
+  }
+
+  private buildBasementInteractiveRooms(): void {
+    const root = this.basementFloorGroup;
+
+    // ==================== B1 Utility Room: IBC Water Tank + Silent Generator + LED Battery Wall ====================
+    const utility = createUtilityMachinery();
+    utility.position.set(6.6, 0, -3.85);
+    utility.traverse((o) => {
+      if (o instanceof THREE.PointLight) {
+        o.intensity = 2.6;
+        o.distance = 8.6;
+      }
+    });
+    root.add(utility);
+
+    // ==================== B1 Upward Hydraulic Cargo Elevator at (-6.8, 0, 2.8) ====================
+    const { group: bElevGroup, pad: bElevPad } = this.createCargoElevator('up');
+    bElevGroup.position.copy(this.basementElevatorPos);
+    this.basementElevatorGroup = bElevGroup;
+    this.basementElevatorPad = bElevPad;
+    root.add(bElevGroup);
+    this.registerInteractive('basement', bElevGroup, {
+      type: 'elevator',
+      id: 'elevator_basement',
+      object: bElevGroup,
+    });
   }
 
   private buildStreetOutside(): void {
-    // Exterior Rainy Street Strip strictly within x ∈ [-13.2, -10.2], z ∈ [-5.4, +5.4]
+    const root = this.groundFloorGroup;
     const baseCobble = getCobbleStreetTexture();
     const cobbleTex = new THREE.CanvasTexture(baseCobble.image as HTMLCanvasElement);
     cobbleTex.colorSpace = THREE.SRGBColorSpace;
@@ -1037,15 +2059,14 @@ export class SafeHouseDiorama {
 
     const streetMat = new THREE.MeshStandardMaterial({
       map: cobbleTex,
-      roughness: 0.26, // Wet glossy sheen!
+      roughness: 0.26,
       metalness: 0.16,
     });
-    const slab = new THREE.Mesh(new RoundedBoxGeometry(3.0, 0.64, 10.8, 3, 0.08), streetMat);
+    const slab = new THREE.Mesh(new RoundedBoxGeometry(3.0, 0.64, 11.2, 3, 0.08), streetMat);
     slab.position.set(-11.7, -0.36, 0);
     slab.receiveShadow = true;
-    this.scene.add(slab);
+    root.add(slab);
 
-    // Glossy reflective rain puddles along wet cobblestones
     const puddleMat = new THREE.MeshPhysicalMaterial({
       color: 0x325a82,
       roughness: 0.05,
@@ -1062,33 +2083,29 @@ export class SafeHouseDiorama {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.02, 20), puddleMat);
       p.scale.set(1.05, 1, stretchZ);
       p.position.set(px, -0.03, pz);
-      this.scene.add(p);
+      root.add(p);
     }
 
-    // Overturned wire shopping cart on the wet exterior street
     const { group: oCart } = createToyShoppingCart();
     oCart.position.set(-11.25, 0.22, 4.15);
     oCart.rotation.set(0.35, 0.52, 1.38);
     this.overturnedCart = oCart;
-    this.scene.add(oCart);
+    root.add(oCart);
 
-    // Cold moonlight/storm illumination over exterior street
     this.streetLight = new THREE.PointLight(0x63b5ff, 2.5, 12.5, 1.35);
     this.streetLight.position.set(-11.9, 4.2, 0.8);
-    this.scene.add(this.streetLight);
+    root.add(this.streetLight);
 
-    // Soft cold blue mist layer over street strip
     this.mistMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.0, 10.4),
+      new THREE.PlaneGeometry(3.0, 10.8),
       new THREE.MeshBasicMaterial({ color: 0x62b2ff, transparent: true, opacity: 0.09, depthWrite: false })
     );
     this.mistMesh.rotation.x = -Math.PI / 2;
     this.mistMesh.position.set(-11.7, 0.24, 0);
-    this.scene.add(this.mistMesh);
+    root.add(this.mistMesh);
 
-    // 3 slow stylized 3D zombies shambling outside the armored vault door in Apocalypse mode!
     const zConfigs = [
-      { x: -11.45, z: 2.55, dir: 1, speed: 0.46, range: 1.45 },
+      { x: -11.45, z: 2.75, dir: 1, speed: 0.46, range: 1.45 },
       { x: -12.05, z: -0.55, dir: -1, speed: 0.52, range: 1.65 },
       { x: -11.38, z: -3.25, dir: 1, speed: 0.42, range: 1.35 },
     ];
@@ -1096,39 +2113,30 @@ export class SafeHouseDiorama {
       const zGroup = createToyZombie();
       zGroup.position.set(cfg.x, -0.04, cfg.z);
       zGroup.rotation.y = Math.PI * 0.45;
-      this.scene.add(zGroup);
+      root.add(zGroup);
       this.streetZombies.push({ group: zGroup, baseZ: cfg.z, dir: cfg.dir, speed: cfg.speed, range: cfg.range });
     }
 
-    // Animated falling rain strictly bounded within x ∈ [-13.1, -10.4], z ∈ [-5.1, +5.1]
     const rainMat = new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.48 });
     const rainGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.58, 4);
     for (let i = 0; i < 54; i++) {
       const mesh = new THREE.Mesh(rainGeo, rainMat);
-      mesh.position.set(-13.05 + Math.random() * 2.6, Math.random() * 4.6, -5.05 + Math.random() * 10.1);
+      mesh.position.set(-13.05 + Math.random() * 2.6, Math.random() * 4.6, -5.2 + Math.random() * 10.4);
       mesh.rotation.z = -0.14;
       this.rainGroup.add(mesh);
       this.rainStreaks.push({ mesh, speed: 6.6 + Math.random() * 3.4 });
     }
-    this.scene.add(this.rainGroup);
+    root.add(this.rainGroup);
   }
 
   private buildPlayerAndCart(): void {
-    // Start in central corridor right between Room 1 (airlock), Room 2 (living_lounge), Room 3 & Room 4!
     this.playerGroup = createToySurvivor();
-    this.playerGroup.position.set(-4.6, 0.04, 0.12);
     this.scene.add(this.playerGroup);
 
     this.cartCtrl = createToyShoppingCart();
-    this.cartCtrl.group.position.set(-5.45, 0.04, 0.25);
     this.scene.add(this.cartCtrl.group);
   }
 
-  /**
-   * Interleaves stocked item copies round-robin per shelf row so EVERY stocked item type
-   * (including freshly harvested greenhouse lettuce & strawberries, medkits, antibiotics, toilet paper & towels)
-   * is guaranteed to shine visually on the 3D shelves!
-   */
   private buildInterleavedVisualList(
     entries: [ItemId, number][],
     maxCopiesPerItem: number
@@ -1145,14 +2153,10 @@ export class SafeHouseDiorama {
     return result;
   }
 
-  /**
-   * Rebuilds actual 3D physical stocked items inside all 9 containers across the 8 rooms
-   * and express delivery parcels in Room 1's Unloading Bay!
-   */
   public syncWithStore(): void {
     const state = gameStore.getState();
 
-    // 1. Rebuild visible 3D stocked goods inside each of the 9 containers
+    // 1. Rebuild visible 3D stocked goods inside all 9 containers across 1F & B1
     for (const [id, c3d] of this.containers3D.entries()) {
       c3d.itemsGroup.clear();
       const stockMap = state.containers[id] ?? {};
@@ -1176,7 +2180,6 @@ export class SafeHouseDiorama {
           c3d.light.intensity = entries.length > 0 ? 2.7 : 1.45;
         }
       } else if (c3d.def.kind === 'water') {
-        // Stack glowing blue water cases & 5L jugs in pyramids right on Room 5's pallet!
         visualList.slice(0, 8).forEach((v, idx) => {
           const layer = Math.floor(idx / 4);
           const posInLayer = idx % 4;
@@ -1188,8 +2191,6 @@ export class SafeHouseDiorama {
           c3d.itemsGroup.add(m);
         });
       } else if (c3d.def.kind === 'med') {
-        // Pearl-white medical cabinet: 3 clean tiers (top glass, mid glass, base deck)
-        // Both medkit & antibiotics have shelfRow 0, so overflow cleanly across all 3 shelves!
         const shelfYs = [1.4, 0.78, 0.26];
         const rowCounters = [0, 0, 0];
         for (const v of visualList) {
@@ -1203,7 +2204,6 @@ export class SafeHouseDiorama {
           c3d.itemsGroup.add(m);
         }
       } else if (c3d.def.kind === 'bath') {
-        // Warm ceramic spa rack: stack crisp white toilet paper packs high on upper tier(s) + shampoo & towels below!
         const shelfYs = [1.5, 0.88, 0.24];
         const rowCounters = [0, 0, 0];
         for (const v of visualList) {
@@ -1217,7 +2217,6 @@ export class SafeHouseDiorama {
           c3d.itemsGroup.add(m);
         }
       } else {
-        // Dry, Snack, Hardware racks
         const shelfYs = c3d.def.kind === 'hardware' ? [1.48, 0.84] : [1.56, 0.89, 0.22];
         const maxPerRow = c3d.def.kind === 'snack' || c3d.def.kind === 'hardware' ? 3 : 4;
         const rowCounters = [0, 0, 0];
@@ -1240,11 +2239,11 @@ export class SafeHouseDiorama {
     const cartCount = gameStore.getCartCount();
     this.cartCtrl.setFillTier(cartCount === 0 ? 0 : cartCount < 10 ? 1 : 2);
 
-    // 3. Porch express delivery cardboard parcels stacked cleanly on Room 1's Unloading Bay (-7.4, 0, +2.35)
+    // 3. Porch express delivery cardboard parcels on 1F Airlock Unloading Bay
     for (const child of [...this.porchGroup.children]) {
       child.traverse((o) => {
-        const idx = this.interactiveMeshes.indexOf(o);
-        if (idx >= 0) this.interactiveMeshes.splice(idx, 1);
+        const idx = this.groundInteractiveMeshes.indexOf(o);
+        if (idx >= 0) this.groundInteractiveMeshes.splice(idx, 1);
         this.targetMap.delete(o);
       });
     }
@@ -1258,17 +2257,17 @@ export class SafeHouseDiorama {
       const row = Math.floor(slot / 2);
       const layer = Math.floor(idx / 4);
       parcel.position.set(
-        this.porchBayPos.x - 0.42 + col * 0.82,
+        this.porchBayPos.x - 0.4 + col * 0.8,
         0.03 + Math.min(layer, 3) * 0.55,
-        this.porchBayPos.z - 0.34 + row * 0.7
+        this.porchBayPos.z - 0.32 + row * 0.64
       );
       parcel.rotation.y = ((idx % 3) - 1) * 0.13;
       this.porchGroup.add(parcel);
       this.porchBoxIds.push(box.id);
-      this.registerInteractive(parcel, { type: 'porch', id: box.id, object: parcel });
+      this.registerInteractive('ground', parcel, { type: 'porch', id: box.id, object: parcel });
     });
 
-    // 4. Pre-Apocalypse vs Apocalypse street atmosphere, rain & 3 zombies!
+    // 4. Pre-Apocalypse vs Apocalypse street atmosphere, rain & 3 zombies
     const isApoc = state.phase === 'apocalypse';
     this.rainGroup.visible = isApoc;
     this.overturnedCart.visible = isApoc;
@@ -1279,6 +2278,9 @@ export class SafeHouseDiorama {
     this.streetLight.color.setHex(isApoc ? 0x5dbbff : 0xffe4b8);
     this.streetLight.intensity = isApoc ? 3.1 : 1.65;
     this.sunDir.intensity = isApoc ? 0.96 : 1.38;
+
+    // 5. Sync 3D decorations for active floor
+    this.decorRenderer.syncWithStore(this.activeFloor);
   }
 
   public handleObjectClick(target: InteractiveTarget): void {
@@ -1317,7 +2319,72 @@ export class SafeHouseDiorama {
       case 'bath':
         this.triggerHotBath();
         break;
+      case 'elevator':
+        this.triggerElevator();
+        break;
     }
+  }
+
+  public handleDecorClick(target: DecorHitTarget): void {
+    if (this.decorRenderer.isDecorMode()) {
+      sfx.playPop(2);
+      gameEvents.emit('select-decor-slot', target.slotId);
+      return;
+    }
+
+    const slot = DECOR_SLOT_MAP[target.slotId];
+    const decorId = target.decorId ?? gameStore.getState().placedDecorations[target.slotId];
+    const decorDef = decorId ? DECORATION_MAP[decorId] : undefined;
+    if (!slot || !decorDef) return;
+
+    const res = gameStore.toggleDecorationInteract(target.slotId);
+    switch (decorDef.interactive) {
+      case 'fireplace':
+        sfx.playFireplaceToggle(res.active);
+        break;
+      case 'vinyl':
+        sfx.playVinylChime();
+        break;
+      case 'arcade':
+        sfx.playArcadeBleep();
+        break;
+      case 'cat_tree':
+        sfx.playMeow();
+        break;
+      case 'telescope':
+        sfx.playFullChime();
+        break;
+      default:
+        sfx.playPop(3);
+        break;
+    }
+
+    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.triggerBounce(target.slotId);
+
+    const floatPos = new THREE.Vector3(slot.x, slot.y + 1.55, slot.z);
+    if (decorDef.interactive === 'fireplace') {
+      this.onFloatMsg(floatPos, res.active ? '🔥 炉火点亮！' : '🕯️ 炉火调暗', '#ffbe6b');
+    } else if (decorDef.interactive === 'vinyl') {
+      this.onFloatMsg(floatPos, res.active ? '🎵 黑胶 Lo-Fi 播放中' : '⏸️ 暂停黑胶', '#d6b4ff');
+    } else if (decorDef.interactive === 'arcade') {
+      this.onFloatMsg(floatPos, `🕹️ 街机高分 +${res.moodGain}%`, '#82f5ff');
+    } else if (decorDef.interactive === 'cat_tree') {
+      this.onFloatMsg(floatPos, `🐾 橘猫撒欢 +${res.moodGain}%`, '#ffadcb');
+    } else if (decorDef.interactive === 'telescope') {
+      this.onFloatMsg(floatPos, `🔭 露台观景 +${res.moodGain}%`, '#b0e8ff');
+    } else {
+      this.onFloatMsg(floatPos, `✨ ${decorDef.name}`, '#ffeb99');
+    }
+
+    gameStore.notifyToast(res.msg);
+  }
+
+  private triggerElevator(): void {
+    const nextFloor: SafeHouseFloor = this.activeFloor === 'ground' ? 'basement' : 'ground';
+    this.setFloor(nextFloor, true);
+    gameStore.setSafeHouseFloor(nextFloor);
+    gameEvents.emit('switch-floor', nextFloor);
   }
 
   public performOneClickStockAll(targetContainerId?: string): void {
@@ -1326,7 +2393,7 @@ export class SafeHouseDiorama {
         this.unboxPorchCrate();
         return;
       }
-      gameStore.notifyToast('推车是空的！点击左侧气闸装甲门去超市扫货，或按 P 手机网购吧');
+      gameStore.notifyToast('推车是空的！点击 1F 气闸装甲门去超市扫货，或按 P 手机网购吧');
       return;
     }
 
@@ -1344,7 +2411,7 @@ export class SafeHouseDiorama {
     const origin = this.cartCtrl.group.position.clone().add(new THREE.Vector3(0, 0.72, 0));
     this.launchFlying3DItems(origin, transfers, prevTiers);
     const totalMoved = transfers.reduce((s, t) => s + t.count, 0);
-    gameStore.notifyToast(`✨ 一键归位 ${totalMoved} 件 3D 物资！全屋 8 室货架与冰柜肉眼可见变满啦`);
+    gameStore.notifyToast(`✨ 一键归位 ${totalMoved} 件 3D 物资！地上与 B1 地下战备库货架肉眼可见变满啦`);
   }
 
   private unboxPorchCrate(boxId?: string): void {
@@ -1359,7 +2426,7 @@ export class SafeHouseDiorama {
     this.launchFlying3DItems(origin, res.transfers);
 
     if (res.transfers.length > 0) {
-      gameStore.notifyToast(`📦 拆开【${res.boxLabel}】，3D 物资正以抛物线横穿全屋自动飞入对应房间货架！`);
+      gameStore.notifyToast(`📦 拆开【${res.boxLabel}】，3D 物资正自动飞入本层货架或经由货梯直运 B1 战备库！`);
     } else if (res.toCart > 0) {
       gameStore.notifyToast(`📦 拆开【${res.boxLabel}】，货架太满啦，剩余 ${res.toCart} 件已装入推车！`);
     }
@@ -1371,16 +2438,28 @@ export class SafeHouseDiorama {
     prevTiers?: Map<string, number>
   ): void {
     let chimePlayed = false;
+    let crossFloorBannerShown = false;
     let popCounter = 0;
+
+    const launchFloor = this.activeFloor;
+    const hostGroup = launchFloor === 'ground' ? this.groundFloorGroup : this.basementFloorGroup;
+    const elevatorShaftPos =
+      launchFloor === 'ground' ? new THREE.Vector3(-1.55, 1.15, -3.45) : new THREE.Vector3(-6.8, 1.15, 2.8);
 
     transfers.forEach((tr, idx) => {
       const target = this.containers3D.get(tr.targetContainerId);
-      if (!target) return;
+      const containerDef = CONTAINER_MAP[tr.targetContainerId];
+      if (!target || !containerDef) return;
 
-      const end = target.basePos.clone().add(new THREE.Vector3(0, 1.35, 0));
+      const targetFloor = ROOM_MAP[containerDef.roomId]?.floor ?? target.floor;
+      const isSameFloor = targetFloor === launchFloor;
+      const end = isSameFloor
+        ? target.basePos.clone().add(new THREE.Vector3(0, 1.35, 0))
+        : elevatorShaftPos.clone();
+
       const dist = origin.distanceTo(end);
       const duration = THREE.MathUtils.clamp(0.42 + dist * 0.024, 0.44, 0.82);
-      const arcHeight = THREE.MathUtils.clamp(2.0 + dist * 0.14, 2.1, 4.1);
+      const arcHeight = THREE.MathUtils.clamp(2.0 + dist * 0.14, 2.1, 4.0);
 
       const countVisual = Math.min(tr.count, 3);
       for (let k = 0; k < countVisual; k++) {
@@ -1388,10 +2467,11 @@ export class SafeHouseDiorama {
         mesh.scale.setScalar(0.75);
         mesh.position.copy(origin);
         mesh.visible = false;
-        this.scene.add(mesh);
+        hostGroup.add(mesh);
 
         this.flyingItems.push({
           mesh,
+          hostGroup,
           start: origin.clone(),
           end: end.clone(),
           delay: idx * 0.08 + k * 0.055,
@@ -1399,20 +2479,42 @@ export class SafeHouseDiorama {
           duration,
           arcHeight,
           targetContainerId: tr.targetContainerId,
+          crossFloor: !isSameFloor,
           started: false,
           popIndex: popCounter++,
         });
       }
 
       window.setTimeout(() => {
+        if (this.activeFloor !== launchFloor) return;
         const item = ITEM_MAP[tr.itemId];
-        this.onFloatMsg(target.basePos.clone().add(new THREE.Vector3(0, 2.55, 0)), `+${tr.count} ${item.name}`, '#ffea94');
+        if (isSameFloor) {
+          this.onFloatMsg(
+            target.basePos.clone().add(new THREE.Vector3(0, 2.55, 0)),
+            `+${tr.count} ${item.name}`,
+            '#ffea94'
+          );
 
-        const newTier = gameStore.getContainerFillTier(tr.targetContainerId);
-        if (prevTiers && (prevTiers.get(tr.targetContainerId) ?? 0) < 3 && newTier >= 3 && !chimePlayed) {
-          chimePlayed = true;
-          sfx.playFullChime();
-          this.onFloatMsg(target.basePos.clone().add(new THREE.Vector3(0, 3.05, 0)), '★ 满溢爆仓！', '#8effb2');
+          const newTier = gameStore.getContainerFillTier(tr.targetContainerId);
+          if (prevTiers && (prevTiers.get(tr.targetContainerId) ?? 0) < 3 && newTier >= 3 && !chimePlayed) {
+            chimePlayed = true;
+            sfx.playFullChime();
+            this.onFloatMsg(target.basePos.clone().add(new THREE.Vector3(0, 3.05, 0)), '★ 满溢爆仓！', '#8effb2');
+          }
+        } else {
+          if (!crossFloorBannerShown) {
+            crossFloorBannerShown = true;
+            this.onFloatMsg(
+              elevatorShaftPos.clone().add(new THREE.Vector3(0, 1.55, 0)),
+              launchFloor === 'ground' ? '📦 货梯直运 B1 战备库' : '📦 货梯直运 1F',
+              '#7eeeff'
+            );
+          }
+          this.onFloatMsg(
+            elevatorShaftPos.clone().add(new THREE.Vector3(0, 1.05 + (idx % 3) * 0.25, 0)),
+            `+${tr.count} ${item.name}`,
+            '#ffea94'
+          );
         }
       }, Math.round(idx * 80 + duration * 820));
     });
@@ -1443,8 +2545,12 @@ export class SafeHouseDiorama {
     if (res.ok) {
       sfx.playFullChime();
       this.greenhouseBounce = 1.0;
-      const origin = new THREE.Vector3(7.52, 1.5, -4.15);
-      this.onFloatMsg(new THREE.Vector3(7.52, 2.65, -4.15), '🌱 现摘脆生菜 & 草莓！', '#f2a8ff');
+      const origin = new THREE.Vector3(5.35, this.loftElevation + 1.5, -4.15);
+      this.onFloatMsg(
+        new THREE.Vector3(5.35, this.loftElevation + 2.65, -4.15),
+        '🌱 现摘脆生菜 & 草莓！',
+        '#f2a8ff'
+      );
       if (res.transfers.length > 0) {
         this.launchFlying3DItems(origin, res.transfers);
       }
@@ -1461,7 +2567,7 @@ export class SafeHouseDiorama {
         gameStore.getState().cartUpgradeLevel >= 2 && res.msg.includes('闹钟')
           ? '🔧 改装闹钟 +2！'
           : `🔧 推车扩容至 ${res.newCapacity} 格！`;
-      this.onFloatMsg(new THREE.Vector3(2.95, 2.1, 2.85), label, '#9effc8');
+      this.onFloatMsg(new THREE.Vector3(-5.25, 2.1, -3.55), label, '#9effc8');
     }
     gameStore.notifyToast(res.msg);
   }
@@ -1471,13 +2577,12 @@ export class SafeHouseDiorama {
     if (res.ok) {
       sfx.playHotpot();
       this.spaBounce = 1.0;
-      this.onFloatMsg(new THREE.Vector3(8.05, 1.85, 3.45), `🛁 恒温泡泡浴 +${res.moodGain}%`, '#ffe0c4');
-      // Extra celebratory warm spa steam burst!
+      this.onFloatMsg(new THREE.Vector3(7.55, 1.85, 3.2), `🛁 恒温泡泡浴 +${res.moodGain}%`, '#ffe0c4');
       for (let i = 0; i < 6; i++) {
         this.spawnSteamPuff(
-          7.89 + (Math.random() - 0.5) * 1.0,
+          7.29 + (Math.random() - 0.5) * 1.0,
           0.66 + Math.random() * 0.2,
-          3.49 + (Math.random() - 0.5) * 0.52,
+          3.34 + (Math.random() - 0.5) * 0.52,
           0xeefcff,
           0.46,
           0.55 + Math.random() * 0.28,
@@ -1502,16 +2607,42 @@ export class SafeHouseDiorama {
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: baseOpacity, depthWrite: false })
     );
     puff.position.set(x, y, z);
-    this.scene.add(puff);
+    this.groundFloorGroup.add(puff);
     this.steamPuffs.push({ mesh: puff, vy, life: 0, maxLife, baseOpacity });
   }
 
+  private getGroundElevation(x: number, z: number): number {
+    if (x >= this.stairMaxX && z <= -0.35) {
+      return this.loftElevation;
+    }
+    if (x >= this.stairMinX && x < this.stairMaxX && z >= this.stairMinZ - 0.08 && z <= this.stairMaxZ + 0.08) {
+      const t = THREE.MathUtils.clamp((x - this.stairMinX) / (this.stairMaxX - this.stairMinX), 0, 1);
+      return t * this.loftElevation;
+    }
+    return 0;
+  }
+
+  private emitCurrentRoomIfChanged(force = false): void {
+    const p = this.playerGroup.position;
+    const roomId = getRoomAtPosition(this.activeFloor, p.x, p.z);
+    if (force || roomId !== this.lastEmittedRoomId) {
+      this.lastEmittedRoomId = roomId;
+      gameEvents.emit('current-room-changed', roomId);
+    }
+  }
+
   public getWorldLabels(): WorldLabelDef[] {
+    // In Decor Mode, display ONLY clean glowing decoration slot chips so the room stays clutter-free!
+    if (this.decorRenderer.isDecorMode()) {
+      return this.decorRenderer.getWorldLabels(this.activeFloor);
+    }
+
     const labels: WorldLabelDef[] = [];
     const state = gameStore.getState();
 
-    // 1. Concise chips for all 9 containers across the 8 rooms
+    // 1. Storage container chips for the active floor ONLY
     for (const [id, c3d] of this.containers3D.entries()) {
+      if (c3d.floor !== this.activeFloor) continue;
       const used = gameStore.getContainerCount(id);
       const tier = gameStore.getContainerFillTier(id);
       const topY =
@@ -1534,134 +2665,421 @@ export class SafeHouseDiorama {
       });
     }
 
-    // 2. Room 1: Vault Door, Peephole Monitor & Express Delivery Bay
-    const isApoc = state.phase === 'apocalypse';
-    labels.push({
-      id: 'lbl_door',
-      position: new THREE.Vector3(-10.1, 3.62, 3.45),
-      text: isApoc ? '⚠️ 外出零元购' : '🛒 外出超市',
-      className: isApoc ? 'chip-apoc' : 'chip-door',
-    });
-
-    labels.push({
-      id: 'lbl_peephole',
-      position: new THREE.Vector3(-8.55, 1.85, 0.95),
-      text: state.peepholeUsedToday ? '👁️ 猫眼已巡' : '👁️ 防盗猫眼',
-      className: state.peepholeUsedToday ? undefined : 'chip-ice',
-    });
-
-    if (state.porchBoxes.length > 0) {
+    if (this.activeFloor === 'ground') {
+      const isApoc = state.phase === 'apocalypse';
       labels.push({
-        id: 'lbl_porch',
-        position: new THREE.Vector3(this.porchBayPos.x, 1.55, this.porchBayPos.z),
-        text: `📦 待拆快递 ×${state.porchBoxes.length}`,
+        id: 'lbl_door',
+        position: new THREE.Vector3(-10.1, 3.85, 4.15),
+        text: isApoc ? '⚠️ 外出零元购' : '🛒 外出超市',
+        className: isApoc ? 'chip-apoc' : 'chip-door',
+      });
+
+      labels.push({
+        id: 'lbl_peephole',
+        position: new THREE.Vector3(-8.35, 2.1, 0.65),
+        text: state.peepholeUsedToday ? '👁️ 猫眼已巡' : '👁️ 防盗猫眼',
+        className: state.peepholeUsedToday ? undefined : 'chip-ice',
+      });
+
+      if (state.porchBoxes.length > 0) {
+        labels.push({
+          id: 'lbl_porch',
+          position: new THREE.Vector3(this.porchBayPos.x, 1.55, this.porchBayPos.z),
+          text: `📦 待拆快递 ×${state.porchBoxes.length}`,
+        });
+      }
+
+      labels.push({
+        id: 'lbl_greenhouse',
+        position: new THREE.Vector3(5.35, this.loftElevation + 2.75, -4.35),
+        text: state.harvestedToday ? '🌱 今日已采摘' : '🌱 2F 采摘鲜蔬',
+        className: state.harvestedToday ? undefined : 'chip-full',
+      });
+
+      labels.push({
+        id: 'lbl_workbench',
+        position: new THREE.Vector3(-5.45, 1.8, -2.95),
+        text: state.cartUpgradeLevel < 2 ? '🔧 扩容工作台' : '🔧 改装闹钟',
+        className: state.cartUpgradeLevel < 2 ? 'chip-full' : undefined,
+      });
+
+      labels.push({
+        id: 'lbl_radio',
+        position: new THREE.Vector3(-4.15, 2.38, -3.55),
+        text: state.radioUsedToday ? '📻 电台已听' : '📻 末日电台',
+        className: state.radioUsedToday ? undefined : 'chip-full',
+      });
+
+      labels.push({
+        id: 'lbl_bath',
+        position: new THREE.Vector3(7.65, 1.98, 3.35),
+        text: state.bathedToday ? '🛁 今日已泡澡' : '🛁 泡热水澡',
+        className: state.bathedToday ? undefined : 'chip-door',
+      });
+
+      labels.push({
+        id: 'lbl_elevator_ground',
+        position: new THREE.Vector3(-1.55, 2.95, -3.45),
+        text: '⬇ B1 地下战备库 [E]',
+        className: 'chip-ice',
+      });
+    } else {
+      labels.push({
+        id: 'lbl_elevator_basement',
+        position: new THREE.Vector3(-6.8, 2.95, 2.8),
+        text: '⬆ 返回 1F 生活层 [E]',
+        className: 'chip-ice',
       });
     }
 
-    // 3. Room 6: Hydroponic Greenhouse Harvest
-    labels.push({
-      id: 'lbl_greenhouse',
-      position: new THREE.Vector3(7.52, 2.75, -4.35),
-      text: state.harvestedToday ? '🌱 今日已采摘' : '🌱 采摘鲜蔬',
-      className: state.harvestedToday ? undefined : 'chip-full',
-    });
-
-    // 4. Room 7: Cart Upgrade Workbench & Shortwave Radio
-    labels.push({
-      id: 'lbl_workbench',
-      position: new THREE.Vector3(2.75, 1.35, 4.35),
-      text: state.cartUpgradeLevel < 2 ? '🔧 扩容工作台' : '🔧 改装闹钟',
-      className: state.cartUpgradeLevel < 2 ? 'chip-full' : undefined,
-    });
-    labels.push({
-      id: 'lbl_radio',
-      position: new THREE.Vector3(4.35, 2.35, 2.85),
-      text: state.radioUsedToday ? '📻 电台已听' : '📻 末日电台',
-      className: state.radioUsedToday ? undefined : 'chip-full',
-    });
-
-    // 5. Room 8: Spa Hot Bath
-    labels.push({
-      id: 'lbl_bath',
-      position: new THREE.Vector3(8.2, 1.98, 3.55),
-      text: state.bathedToday ? '🛁 今日已泡澡' : '🛁 泡热水澡',
-      className: state.bathedToday ? undefined : 'chip-door',
-    });
+    // 2. Append active-floor DecorationRenderer world labels (slot chips in Decor Mode)
+    const decorLabels = this.decorRenderer.getWorldLabels(this.activeFloor);
+    for (const dl of decorLabels) {
+      labels.push(dl);
+    }
 
     return labels;
   }
 
-  public update(dt: number, input: { moveX: number; moveZ: number; interactPressed: boolean; stockAllPressed: boolean }): void {
-    // 1. Move 3D toy survivor & cart seamlessly anywhere inside x ∈ [-9.3, +9.3], z ∈ [-4.6, +4.6]
+  private updateCutawayWalls(dt: number): void {
+    const p = this.playerGroup.position;
+    const isDecor = this.decorRenderer.isDecorMode();
+    const placed = gameStore.getState().placedDecorations;
+    const lerpSpeed = Math.min(1, dt * 8.5);
+
+    for (const w of this.cutawayWalls) {
+      if (w.floor !== this.activeFloor) {
+        w.pivot.scale.y = 1.0;
+        continue;
+      }
+
+      let shouldCut = false;
+
+      // Never lower a wall while player is inspecting/decorating a slot on or in front of it!
+      const inspectingGuardedSlot =
+        isDecor &&
+        this.selectedDecorSlotId !== null &&
+        ((w.mountedSlotId && this.selectedDecorSlotId === w.mountedSlotId) ||
+          (w.guardSlotIds?.includes(this.selectedDecorSlotId) ?? false));
+
+      if (!inspectingGuardedSlot) {
+        if (w.orientation === 'z') {
+          // East-west wall sits BETWEEN SW camera (+Z, -X) and player when player is NORTH of wall (p.z < wall.z - 0.15)
+          // and horizontally in the wall's sightline shadow!
+          const behindWall = p.z < w.coord - 0.15;
+          const horizShadow = p.x >= w.spanMin - 0.6 && p.x <= w.spanMax + 1.4;
+          const standingInFrontWithWallDecor = Boolean(w.mountedSlotId && placed[w.mountedSlotId] && p.z >= w.coord - 0.15);
+          if (behindWall && horizShadow && !standingInFrontWithWallDecor && !isDecor) {
+            shouldCut = true;
+          }
+        } else {
+          // North-south wall sits BETWEEN SW camera (-X, +Z) and player when player is EAST of wall (p.x > wall.x + 0.1)
+          // and within its Z band (shifted slightly north by camera SW azimuth)!
+          const behindWall = p.x > w.coord + 0.1 && p.x < w.coord + 4.8;
+          const vertShadow = p.z >= w.spanMin - 1.2 && p.z <= w.spanMax + 0.55;
+          if (behindWall && vertShadow) {
+            shouldCut = true;
+          }
+        }
+      }
+
+      const targetScaleY = shouldCut ? w.minScaleY : 1.0;
+      w.pivot.scale.y = THREE.MathUtils.lerp(w.pivot.scale.y, targetScaleY, lerpSpeed);
+
+      // Keep any wall-mounted decoration cleanly tucked away while its backing feature wall is cut down
+      if (w.mountedSlotId) {
+        const hostDecorGroup =
+          w.floor === 'ground' ? this.decorRenderer.groundGroup : this.decorRenderer.basementGroup;
+        const mountedAnchor = hostDecorGroup.getObjectByName(`decor_slot_${w.mountedSlotId}`);
+        if (mountedAnchor) {
+          mountedAnchor.visible = isDecor || w.pivot.scale.y > 0.68;
+        }
+      }
+    }
+  }
+
+  private updateOrangeCat(dt: number, t: number): void {
+    const catTreePos = this.decorRenderer.getCatTreeWorldPos('ground');
+    let desiredPos = this.catHomePos.clone();
+    let desiredYaw = 0.78;
+
+    if (catTreePos) {
+      this.catCycleClock += dt;
+      // Smoothly alternate every 12 seconds between curled beside hotpot and playing beside the cat tree!
+      const goToTree = Math.floor(this.catCycleClock / 12) % 2 === 1;
+      if (goToTree) {
+        // Stand slightly south-west of the cat tree looking warmly up at it
+        const tx = THREE.MathUtils.clamp(catTreePos.x - 0.45, -4.6, 1.75);
+        const tz = THREE.MathUtils.clamp(catTreePos.z + 0.65, 0.5, 4.75);
+        desiredPos.set(tx, catTreePos.y + 0.04, tz);
+        desiredYaw = Math.atan2(catTreePos.x - tx, catTreePos.z - tz);
+      }
+    } else {
+      this.catCycleClock = 0;
+    }
+
+    const dx = desiredPos.x - this.catGroup.position.x;
+    const dz = desiredPos.z - this.catGroup.position.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist > 0.08) {
+      const catSpeed = 1.65;
+      const step = Math.min(dist, catSpeed * dt);
+      this.catGroup.position.x += (dx / dist) * step;
+      this.catGroup.position.z += (dz / dist) * step;
+      this.catGroup.position.y = desiredPos.y + Math.abs(Math.sin(t * 5.2)) * 0.09;
+      const moveYaw = Math.atan2(dx, dz);
+      this.catGroup.rotation.y = THREE.MathUtils.lerp(this.catGroup.rotation.y, moveYaw, Math.min(1, dt * 8));
+    } else {
+      this.catGroup.position.x = THREE.MathUtils.lerp(this.catGroup.position.x, desiredPos.x, Math.min(1, dt * 8));
+      this.catGroup.position.z = THREE.MathUtils.lerp(this.catGroup.position.z, desiredPos.z, Math.min(1, dt * 8));
+      this.catGroup.position.y = THREE.MathUtils.lerp(this.catGroup.position.y, desiredPos.y, Math.min(1, dt * 8));
+      this.catGroup.rotation.y = THREE.MathUtils.lerp(this.catGroup.rotation.y, desiredYaw, Math.min(1, dt * 5));
+    }
+
+    this.catGroup.scale.set(1 + Math.sin(t) * 0.025, 1 - Math.sin(t) * 0.025, 1 + Math.sin(t) * 0.025);
+    const tail = this.catGroup.getObjectByName('cat_tail');
+    if (tail) tail.rotation.z = Math.sin(t * (dist > 0.08 ? 3.2 : 1.8)) * 0.28;
+  }
+
+  public update(
+    dt: number,
+    input: { moveX: number; moveZ: number; interactPressed: boolean; stockAllPressed: boolean }
+  ): void {
+    // 1. Move 3D toy survivor & cart smoothly with multi-floor & staircase collision handling
     if (input.moveX !== 0 || input.moveZ !== 0) {
       const speed = 5.4;
       const curX = this.playerGroup.position.x;
       const curZ = this.playerGroup.position.z;
-      let nextX = THREE.MathUtils.clamp(curX + input.moveX * speed * dt, -9.3, 9.3);
-      const nextZ = THREE.MathUtils.clamp(curZ + input.moveZ * speed * dt, -4.6, 4.6);
 
-      // Gently prevent clipping straight through solid room partition planes when outside the open central corridor!
-      if (Math.abs(nextZ) > 0.92) {
-        const partitions = [-4.95, 0.1, 5.1];
-        for (const px of partitions) {
-          if (curX < px && nextX > px - 0.36) nextX = Math.min(curX, px - 0.36);
-          if (curX > px && nextX < px + 0.36) nextX = Math.max(curX, px + 0.36);
+      let nextX = curX + input.moveX * speed * dt;
+      let nextZ = curZ + input.moveZ * speed * dt;
+
+      if (this.activeFloor === 'ground') {
+        nextX = THREE.MathUtils.clamp(nextX, -9.4, 9.3);
+        nextZ = THREE.MathUtils.clamp(nextZ, -4.8, 4.85);
+
+        const on2F = curX >= this.stairMaxX - 0.05 && curZ <= -0.45 && this.playerGroup.position.y > 1.45;
+        const onStairs =
+          !on2F &&
+          curX >= this.stairMinX - 0.05 &&
+          curX <= this.stairMaxX + 0.05 &&
+          curZ >= this.stairMinZ &&
+          curZ <= this.stairMaxZ;
+
+        if (on2F) {
+          // Stay cleanly inside 2F glass balustrade unless descending back through stair doorway gap
+          nextZ = THREE.MathUtils.clamp(nextZ, -4.75, -0.75);
+          nextX = THREE.MathUtils.clamp(nextX, this.stairMinX, 9.35);
+          if (nextX < this.stairMaxX + 0.02) {
+            const inStairGap = nextZ >= this.stairMinZ + 0.12 && nextZ <= this.stairMaxZ - 0.12;
+            if (!inStairGap) {
+              nextX = Math.max(this.stairMaxX + 0.02, curX);
+            }
+          }
+        } else if (onStairs) {
+          // Walk cleanly along stair treads between north/south glass stair handrails
+          nextZ = THREE.MathUtils.clamp(nextZ, this.stairMinZ + 0.14, this.stairMaxZ - 0.14);
+        } else {
+          // 1F ground movement: prevent walking under solid 2F plinth (x > 2.12, z < -0.15)
+          // except through the stair entry mouth!
+          const inStairMouthZ = nextZ >= this.stairMinZ + 0.12 && nextZ <= this.stairMaxZ - 0.12;
+          if (nextX > 2.12 && nextZ < -0.12) {
+            if (curZ >= -0.12) {
+              nextZ = Math.max(-0.12, curZ);
+            } else if (!inStairMouthZ) {
+              nextX = Math.min(2.12, curX);
+            }
+          }
+
+          // Prevent clipping sideways through stair stringers when walking beside the stairs on 1F
+          if (nextX > this.stairMinX + 0.08 && nextX < this.stairMaxX + 0.15) {
+            if (curZ < this.stairMinZ && nextZ > this.stairMinZ - 0.18) {
+              nextZ = Math.min(curZ, this.stairMinZ - 0.18);
+            } else if (curZ > this.stairMaxZ && nextZ < this.stairMaxZ + 0.18) {
+              nextZ = Math.max(curZ, this.stairMaxZ + 0.18);
+            }
+          }
+
+          // 1F Interior Partition Collisions (wide doorways kept 100% open!)
+          // Airlock / Lounge divider at x = -5.2 (z > 1.2)
+          if (nextZ > 1.22) {
+            if (curX < -5.2 && nextX > -5.54) nextX = Math.min(curX, -5.54);
+            if (curX > -5.2 && nextX < -4.86) nextX = Math.max(curX, -4.86);
+          }
+          // Lounge / Spa divider at x = 2.2 (z > 1.88)
+          if (nextZ > 1.88) {
+            if (curX < 2.2 && nextX > 1.86) nextX = Math.min(curX, 1.86);
+            if (curX > 2.2 && nextX < 2.54) nextX = Math.max(curX, 2.54);
+          }
+          // Living North Feature Wall at z = -0.4 (x ∈ [-5.2, -2.2])
+          if (nextX > -5.12 && nextX < -2.28) {
+            if (curZ < -0.4 && nextZ > -0.74) nextZ = Math.min(curZ, -0.74);
+            if (curZ > -0.4 && nextZ < -0.06) nextZ = Math.max(curZ, -0.06);
+          }
+          // Airlock / Medbay divider at z = -0.4 (x < -7.2)
+          if (nextX < -7.22) {
+            if (curZ < -0.4 && nextZ > -0.74) nextZ = Math.min(curZ, -0.74);
+            if (curZ > -0.4 && nextZ < -0.06) nextZ = Math.max(curZ, -0.06);
+          }
+          // Medbay / Central Hub divider at x = -3.2 (z < -2.38)
+          if (nextZ < -2.38) {
+            if (curX < -3.2 && nextX > -3.54) nextX = Math.min(curX, -3.54);
+            if (curX > -3.2 && nextX < -2.86) nextX = Math.max(curX, -2.86);
+          }
+        }
+      } else {
+        // Basement B1 movement
+        nextX = THREE.MathUtils.clamp(nextX, -9.05, 8.95);
+        nextZ = THREE.MathUtils.clamp(nextZ, -4.25, 4.4);
+
+        // dry_vault / cold_storage divider at x = -2.8 (z < -0.92)
+        if (nextZ < -0.92) {
+          if (curX < -2.8 && nextX > -3.14) nextX = Math.min(curX, -3.14);
+          if (curX > -2.8 && nextX < -2.46) nextX = Math.max(curX, -2.46);
+        }
+        // cold_storage / utility_room divider at x = 3.6 (z < -0.92)
+        if (nextZ < -0.92) {
+          if (curX < 3.6 && nextX > 3.26) nextX = Math.min(curX, 3.26);
+          if (curX > 3.6 && nextX < 3.94) nextX = Math.max(curX, 3.94);
+        }
+        // Elevator Landing / vault_lounge divider at x = -3.2 (z > 2.22)
+        if (nextZ > 2.22) {
+          if (curX < -3.2 && nextX > -3.54) nextX = Math.min(curX, -3.54);
+          if (curX > -3.2 && nextX < -2.86) nextX = Math.max(curX, -2.86);
         }
       }
 
       this.playerGroup.position.x = nextX;
       this.playerGroup.position.z = nextZ;
 
+      const baseY = this.activeFloor === 'ground' ? this.getGroundElevation(nextX, nextZ) : 0;
       const targetYaw = Math.atan2(input.moveX, input.moveZ);
       this.playerGroup.rotation.y = targetYaw;
 
       this.walkClock += dt * 12;
-      this.playerGroup.position.y = 0.04 + Math.abs(Math.sin(this.walkClock)) * 0.1;
+      this.playerGroup.position.y = baseY + 0.04 + Math.abs(Math.sin(this.walkClock)) * 0.1;
 
-      // Rolling shopping cart smoothly follows behind survivor
-      const desiredCartX = THREE.MathUtils.clamp(this.playerGroup.position.x - input.moveX * 0.95, -9.2, 9.2);
-      const desiredCartZ = THREE.MathUtils.clamp(this.playerGroup.position.z - input.moveZ * 0.95, -4.5, 4.5);
-      this.cartCtrl.group.position.x = THREE.MathUtils.lerp(this.cartCtrl.group.position.x, desiredCartX, Math.min(1, dt * 6.5));
-      this.cartCtrl.group.position.z = THREE.MathUtils.lerp(this.cartCtrl.group.position.z, desiredCartZ, Math.min(1, dt * 6.5));
+      // Rolling shopping cart follows behind survivor smoothly across 1F, stairs, 2F & B1!
+      const minBoundX = this.activeFloor === 'ground' ? -9.2 : -8.95;
+      const maxBoundX = this.activeFloor === 'ground' ? 9.2 : 8.85;
+      const minBoundZ = this.activeFloor === 'ground' ? -4.7 : -4.15;
+      const maxBoundZ = this.activeFloor === 'ground' ? 4.75 : 4.3;
+
+      let desiredCartX = THREE.MathUtils.clamp(nextX - input.moveX * 0.92, minBoundX, maxBoundX);
+      let desiredCartZ = THREE.MathUtils.clamp(nextZ - input.moveZ * 0.92, minBoundZ, maxBoundZ);
+      if (this.activeFloor === 'ground' && baseY > 0.15 && baseY < this.loftElevation - 0.15) {
+        desiredCartZ = THREE.MathUtils.clamp(desiredCartZ, this.stairMinZ + 0.16, this.stairMaxZ - 0.16);
+      }
+
+      this.cartCtrl.group.position.x = THREE.MathUtils.lerp(
+        this.cartCtrl.group.position.x,
+        desiredCartX,
+        Math.min(1, dt * 6.5)
+      );
+      this.cartCtrl.group.position.z = THREE.MathUtils.lerp(
+        this.cartCtrl.group.position.z,
+        desiredCartZ,
+        Math.min(1, dt * 6.5)
+      );
+      const cartBaseY =
+        this.activeFloor === 'ground'
+          ? this.getGroundElevation(this.cartCtrl.group.position.x, this.cartCtrl.group.position.z)
+          : 0;
+      this.cartCtrl.group.position.y = THREE.MathUtils.lerp(
+        this.cartCtrl.group.position.y,
+        cartBaseY + 0.04,
+        Math.min(1, dt * 10)
+      );
       this.cartCtrl.group.rotation.y = targetYaw - Math.PI / 2;
+
+      this.emitCurrentRoomIfChanged();
     } else {
-      this.playerGroup.position.y = THREE.MathUtils.lerp(this.playerGroup.position.y, 0.04, Math.min(1, dt * 10));
+      const restBaseY =
+        this.activeFloor === 'ground'
+          ? this.getGroundElevation(this.playerGroup.position.x, this.playerGroup.position.z)
+          : 0;
+      this.playerGroup.position.y = THREE.MathUtils.lerp(
+        this.playerGroup.position.y,
+        restBaseY + 0.04,
+        Math.min(1, dt * 10)
+      );
     }
 
-    // 2. Breathing orange cat + rising hotpot & spa bathtub steam puffs!
+    // 2. Dynamic Wall Cutaway (Zero Occlusion!)
+    this.updateCutawayWalls(dt);
+
+    // 3. DecorationRenderer per-frame animations (flames, vinyl spin, arcade glow, lucky cat, slot rings)
+    this.decorRenderer.update(dt, this.activeFloor);
+
+    // 4. Floor-specific living ambient animations
     const t = performance.now() * 0.0025;
-    this.catGroup.scale.set(1 + Math.sin(t) * 0.025, 1 - Math.sin(t) * 0.025, 1 + Math.sin(t) * 0.025);
-    const tail = this.catGroup.getObjectByName('cat_tail');
-    if (tail) tail.rotation.z = Math.sin(t * 1.8) * 0.25;
 
-    this.hotpotSteamTimer += dt;
-    if (this.hotpotSteamTimer > 0.24) {
-      this.hotpotSteamTimer = 0;
-      this.spawnSteamPuff(
-        -2.35 + (Math.random() - 0.5) * 0.34,
-        0.84,
-        3.15 + (Math.random() - 0.5) * 0.34,
-        0xfff5dc,
-        0.42,
-        0.65 + Math.random() * 0.25,
-        1.35
-      );
+    // Subtle elevator pad idle float pulse
+    const padFloat = 0.09 + Math.sin(t * 1.6) * 0.014;
+    this.groundElevatorPad.position.y = padFloat;
+    this.basementElevatorPad.position.y = padFloat;
+
+    if (this.activeFloor === 'ground') {
+      // Orange cat (breathing + cat tree playfulness!)
+      this.updateOrangeCat(dt, t);
+
+      // Rising hotpot & spa bathtub steam puffs
+      this.hotpotSteamTimer += dt;
+      if (this.hotpotSteamTimer > 0.24) {
+        this.hotpotSteamTimer = 0;
+        this.spawnSteamPuff(
+          this.hotpotAnchorPos.x + (Math.random() - 0.5) * 0.34,
+          0.86,
+          this.hotpotAnchorPos.z + (Math.random() - 0.5) * 0.34,
+          0xfff5dc,
+          0.42,
+          0.65 + Math.random() * 0.25,
+          1.35
+        );
+      }
+
+      this.bathSteamTimer += dt;
+      if (this.bathSteamTimer > 0.34) {
+        this.bathSteamTimer = 0;
+        this.spawnSteamPuff(
+          7.29 + (Math.random() - 0.5) * 0.92,
+          0.64,
+          3.34 + (Math.random() - 0.5) * 0.44,
+          0xeaf9ff,
+          0.34,
+          0.46 + Math.random() * 0.2,
+          1.6
+        );
+      }
+
+      // Exterior Apocalypse rain & 3 shambling 3D zombies
+      if (gameStore.getState().phase === 'apocalypse') {
+        for (const r of this.rainStreaks) {
+          r.mesh.position.y -= r.speed * dt;
+          r.mesh.position.x -= r.speed * 0.14 * dt;
+          if (r.mesh.position.y < 0.05 || r.mesh.position.x < -13.1) {
+            r.mesh.position.y = 4.6;
+            r.mesh.position.x = -13.0 + Math.random() * 2.55;
+          }
+        }
+        for (const z of this.streetZombies) {
+          z.group.position.z += z.dir * z.speed * dt;
+          if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
+          if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
+          z.group.position.y = -0.04 + Math.abs(Math.sin(t * 3 + z.baseZ)) * 0.06;
+          z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
+        }
+
+        this.doorThumpClock += dt;
+        if (this.doorThumpClock > 11) {
+          this.doorThumpClock = 0;
+          this.onFloatMsg(new THREE.Vector3(-10.0, 2.6, 2.9), '砰！三级装甲门稳如泰山', '#9ce0ff');
+        }
+      }
     }
 
-    this.bathSteamTimer += dt;
-    if (this.bathSteamTimer > 0.34) {
-      this.bathSteamTimer = 0;
-      this.spawnSteamPuff(
-        7.89 + (Math.random() - 0.5) * 0.92,
-        0.64,
-        3.49 + (Math.random() - 0.5) * 0.44,
-        0xeaf9ff,
-        0.34,
-        0.46 + Math.random() * 0.2,
-        1.6
-      );
-    }
-
+    // Update & clean up steam puffs even if player switched to basement
     for (let i = this.steamPuffs.length - 1; i >= 0; i--) {
       const p = this.steamPuffs[i];
       p.life += dt;
@@ -1669,14 +3087,14 @@ export class SafeHouseDiorama {
       p.mesh.scale.setScalar(1 + p.life * 1.05);
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, p.baseOpacity * (1 - p.life / p.maxLife));
       if (p.life >= p.maxLife) {
-        this.scene.remove(p.mesh);
+        this.groundFloorGroup.remove(p.mesh);
         p.mesh.geometry.dispose();
         (p.mesh.material as THREE.Material).dispose();
         this.steamPuffs.splice(i, 1);
       }
     }
 
-    // 3. Parabolic 3D flying stocking items across all 8 rooms + elastic bounces!
+    // 5. Parabolic 3D flying stocking items (same-floor containers + cross-floor elevator shaft!)
     for (let i = this.flyingItems.length - 1; i >= 0; i--) {
       const f = this.flyingItems[i];
       if (f.delay > 0) {
@@ -1697,9 +3115,13 @@ export class SafeHouseDiorama {
       f.mesh.scale.setScalar(0.76 * (1 - u * 0.26));
 
       if (u >= 1) {
-        this.scene.remove(f.mesh);
-        const c3d = this.containers3D.get(f.targetContainerId);
-        if (c3d) c3d.bouncePhase = 1.0;
+        f.hostGroup.remove(f.mesh);
+        if (f.crossFloor) {
+          this.elevatorBounce = 1.0;
+        } else {
+          const c3d = this.containers3D.get(f.targetContainerId);
+          if (c3d) c3d.bouncePhase = 1.0;
+        }
         this.flyingItems.splice(i, 1);
       }
     }
@@ -1714,7 +3136,6 @@ export class SafeHouseDiorama {
       }
     }
 
-    // Subtle squash-stretch feedback on greenhouse, workshop & spa interactions
     if (this.greenhouseBounce > 0) {
       this.greenhouseBounce = Math.max(0, this.greenhouseBounce - dt * 4.2);
       const s = 1 + Math.sin(this.greenhouseBounce * Math.PI) * 0.06;
@@ -1736,33 +3157,17 @@ export class SafeHouseDiorama {
     } else {
       this.spaGroup.scale.set(1, 1, 1);
     }
-
-    // 4. Exterior Apocalypse rain (strictly x ∈ [-13.1, -10.4]) & 3 shambling 3D zombies
-    if (gameStore.getState().phase === 'apocalypse') {
-      for (const r of this.rainStreaks) {
-        r.mesh.position.y -= r.speed * dt;
-        r.mesh.position.x -= r.speed * 0.14 * dt;
-        if (r.mesh.position.y < 0.05 || r.mesh.position.x < -13.1) {
-          r.mesh.position.y = 4.6;
-          r.mesh.position.x = -13.0 + Math.random() * 2.55;
-        }
-      }
-      for (const z of this.streetZombies) {
-        z.group.position.z += z.dir * z.speed * dt;
-        if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
-        if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
-        z.group.position.y = -0.04 + Math.abs(Math.sin(t * 3 + z.baseZ)) * 0.06;
-        z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
-      }
-
-      this.doorThumpClock += dt;
-      if (this.doorThumpClock > 11) {
-        this.doorThumpClock = 0;
-        this.onFloatMsg(new THREE.Vector3(-10.0, 2.6, 2.6), '砰！三级装甲门稳如泰山', '#9ce0ff');
-      }
+    if (this.elevatorBounce > 0) {
+      this.elevatorBounce = Math.max(0, this.elevatorBounce - dt * 4.0);
+      const s = 1 + Math.sin(this.elevatorBounce * Math.PI) * 0.06;
+      const activeElev = this.activeFloor === 'ground' ? this.groundElevatorGroup : this.basementElevatorGroup;
+      activeElev.scale.set(s, 1 / Math.sqrt(s), s);
+    } else {
+      this.groundElevatorGroup.scale.set(1, 1, 1);
+      this.basementElevatorGroup.scale.set(1, 1, 1);
     }
 
-    // 5. Contextual proximity prompt + E / R actions
+    // 6. Contextual proximity prompt + E / R actions
     const nearest = this.findNearestAction();
     gameEvents.emit('context-hint', nearest.hint);
 
@@ -1778,101 +3183,131 @@ export class SafeHouseDiorama {
     const p = this.playerGroup.position;
     const state = gameStore.getState();
 
-    // Room 1: Armored Vault Door
-    if (p.distanceTo(new THREE.Vector3(-9.1, 0, 2.6)) < 1.5) {
+    if (this.decorRenderer.isDecorMode()) {
       return {
-        hint:
-          state.phase === 'apocalypse'
-            ? '[E / 点击装甲门] 出门前往破败超市“零元购”补货'
-            : '[E / 点击装甲门] 出门推 3D 购物车逛社区大超市扫货',
-        action: () => {
-          sfx.playOpenFridge();
-          gameEvents.emit('travel-scene', 'SupermarketScene');
-        },
+        hint: '🛋️ 装扮模式中：点击房间内的发光点位圆环即可摆放/旋转家具与灯牌 · 按 [B] 或 [Esc] 退出装扮',
       };
     }
 
-    // Room 1: Security Monitor (Peephole)
-    if (p.distanceTo(this.securityAnchorPos) < 1.55) {
-      return {
-        hint: '[E / 点击猫眼终端] 透过防盗猫眼查看门外动静（拒绝白嫖或靠谱邻居易物）',
-        action: () => {
-          sfx.playOpenFridge();
-          gameEvents.emit('open-room-event', { source: 'peephole' });
-        },
-      };
-    }
+    if (this.activeFloor === 'ground') {
+      const isOn2F = p.y >= 1.15;
 
-    // Room 1: Porch Express Unloading Bay
-    if (state.porchBoxes.length > 0 && p.distanceTo(this.porchBayPos) < 1.85) {
-      return {
-        hint: `[E / R / 点击快递箱] 拆开气闸区快递（剩余 ${state.porchBoxes.length} 箱），看 3D 物资横穿全屋自动飞入货架！`,
-        action: () => this.unboxPorchCrate(),
-      };
-    }
+      if (!isOn2F) {
+        // B1 Cargo Elevator on 1F
+        if (p.distanceTo(this.groundElevatorPos) < 1.95) {
+          return {
+            hint: '[E / 点击货梯] 搭乘重型液压货梯前往 B1 地下战备库（干货仓 / 大冷库 / 水电机房 / 地下藏室）',
+            action: () => this.triggerElevator(),
+          };
+        }
 
-    // Room 2: Hotpot Table
-    if (p.distanceTo(this.hotpotGroup.position) < 1.65) {
-      return {
-        hint: '[E / 点击火锅] 开吃热气腾腾的末日牛油火锅配冰可乐（大幅提升幸福度！）',
-        action: () => this.triggerHotpot(),
-      };
-    }
+        // 1F Airlock: Armored Vault Door
+        if (p.distanceTo(new THREE.Vector3(-9.1, 0, 2.9)) < 1.55) {
+          return {
+            hint:
+              state.phase === 'apocalypse'
+                ? '[E / 点击装甲门] 出门前往破败超市“零元购”补货'
+                : '[E / 点击装甲门] 出门推 3D 购物车逛社区大超市扫货',
+            action: () => {
+              sfx.playOpenFridge();
+              gameEvents.emit('travel-scene', 'SupermarketScene');
+            },
+          };
+        }
 
-    // Room 2: Orange Cat
-    if (p.distanceTo(this.catGroup.position) < 1.35) {
-      return {
-        hint: '[E / 点击橘猫] 撸一撸暖灯下的胖橘猫（呼噜噜提升幸福度）',
-        action: () => this.triggerPetCat(),
-      };
-    }
+        // 1F Airlock: Security Monitor (Peephole)
+        if (p.distanceTo(this.securityAnchorPos) < 1.55) {
+          return {
+            hint: '[E / 点击猫眼终端] 透过防盗猫眼查看门外动静（拒绝白嫖或靠谱邻居易物）',
+            action: () => {
+              sfx.playOpenFridge();
+              gameEvents.emit('open-room-event', { source: 'peephole' });
+            },
+          };
+        }
 
-    // Room 6: Hydroponic Greenhouse
-    if (p.distanceTo(this.greenhouseAnchorPos) < 2.2) {
-      return {
-        hint: state.harvestedToday
-          ? '🌱 今日水培脆生菜与红颜草莓已采摘，明天再来现摘吧！'
-          : '[E / 点击水培架] 现摘水培脆生菜 ×2 + 温室红颜草莓 ×2，直飞 4 号大冷库！',
-        action: () => this.triggerHarvestGreenhouse(),
-      };
-    }
+        // 1F Airlock: Porch Express Unloading Bay
+        if (state.porchBoxes.length > 0 && p.distanceTo(this.porchBayPos) < 1.85) {
+          return {
+            hint: `[E / R / 点击快递箱] 拆开气闸区快递（剩余 ${state.porchBoxes.length} 箱），自动飞入本层货架或货梯直运 B1！`,
+            action: () => this.unboxPorchCrate(),
+          };
+        }
 
-    // Room 7: Shortwave Radio vs Cart Upgrade Workbench (pick whichever is closer!)
-    const distRadio = p.distanceTo(this.radioAnchorPos);
-    const distBench = p.distanceTo(this.workbenchAnchorPos);
-    if (Math.min(distRadio, distBench) < 1.65) {
-      if (distRadio < distBench) {
+        // 1F Living Lounge: Hotpot Table
+        if (p.distanceTo(this.hotpotGroup.position) < 1.65) {
+          return {
+            hint: '[E / 点击火锅] 开吃热气腾腾的末日牛油火锅配冰可乐（大幅提升幸福度！）',
+            action: () => this.triggerHotpot(),
+          };
+        }
+
+        // 1F Living Lounge: Orange Cat
+        if (p.distanceTo(this.catGroup.position) < 1.35) {
+          return {
+            hint: '[E / 点击橘猫] 撸一撸暖灯下的胖橘猫（呼噜噜提升幸福度）',
+            action: () => this.triggerPetCat(),
+          };
+        }
+
+        // 1F Medbay & Workshop: Shortwave Radio vs Workbench
+        const distRadio = p.distanceTo(this.radioAnchorPos);
+        const distBench = p.distanceTo(this.workbenchAnchorPos);
+        if (Math.min(distRadio, distBench) < 1.75) {
+          if (distRadio < distBench) {
+            return {
+              hint: '[E / 点击末日电台] 调频收听短波暖心老歌或与商队以物易物！',
+              action: () => {
+                sfx.playOpenFridge();
+                gameEvents.emit('open-room-event', { source: 'radio' });
+              },
+            };
+          }
+          return {
+            hint:
+              state.cartUpgradeLevel < 2
+                ? '[E / 点击工作台] 焊接扩容 3D 购物车（提升单趟扫货容量！）'
+                : '[E / 点击工作台] 购物车已满级，改装制作 +2 个【引怪发条闹钟】！',
+            action: () => this.triggerWorkbenchUpgrade(),
+          };
+        }
+
+        // 1F Spa Bathroom: Luxury Soaking Bathtub
+        if (p.distanceTo(this.spaAnchorPos) < 1.95) {
+          return {
+            hint: state.bathedToday
+              ? '🛁 今天刚泡完恒温泡泡浴，浑身暖烘烘的！'
+              : '[E / 点击泡泡浴缸] 泡个暖光恒温泡泡浴，把末日焦虑全冲走（幸福度飙升！）',
+            action: () => this.triggerHotBath(),
+          };
+        }
+      } else {
+        // 2F Greenhouse Loft: Hydroponic Racks
+        if (p.distanceTo(this.greenhouseAnchorPos) < 2.5) {
+          return {
+            hint: state.harvestedToday
+              ? '🌱 今日水培脆生菜与红颜草莓已采摘，明天再来现摘吧！'
+              : '[E / 点击水培架] 现摘水培脆生菜 ×2 + 温室红颜草莓 ×2，经货梯直运 B1 大冷库！',
+            action: () => this.triggerHarvestGreenhouse(),
+          };
+        }
+      }
+    } else {
+      // Basement B1 Upward Cargo Elevator
+      if (p.distanceTo(this.basementElevatorPos) < 2.0) {
         return {
-          hint: '[E / 点击末日电台] 调频收听短波暖心老歌或与商队以物易物！',
-          action: () => {
-            sfx.playOpenFridge();
-            gameEvents.emit('open-room-event', { source: 'radio' });
-          },
+          hint: '[E / 点击货梯] 搭乘重型液压货梯返回 1F 生活层与 2F 阳光温室',
+          action: () => this.triggerElevator(),
         };
       }
-      return {
-        hint:
-          state.cartUpgradeLevel < 2
-            ? '[E / 点击工作台] 焊接扩容 3D 购物车（提升单趟扫货容量！）'
-            : '[E / 点击工作台] 购物车已满级，改装制作 +2 个【引怪发条闹钟】！',
-        action: () => this.triggerWorkbenchUpgrade(),
-      };
     }
 
-    // Room 8: Luxury Spa Bathtub
-    if (p.distanceTo(this.spaAnchorPos) < 1.9) {
-      return {
-        hint: state.bathedToday
-          ? '🛁 今天刚泡完恒温泡泡浴，浑身暖烘烘的！'
-          : '[E / 点击泡泡浴缸] 泡个暖光恒温泡泡浴，把末日焦虑全冲走（幸福度飙升！）',
-        action: () => this.triggerHotBath(),
-      };
-    }
-
-    // Nearest of the 9 3D storage containers
+    // Nearest storage container on active floor
     let closest: Container3D | null = null;
-    let bestD = 2.05;
+    let bestD = 2.1;
     for (const c3d of this.containers3D.values()) {
+      if (c3d.floor !== this.activeFloor) continue;
+      if (this.activeFloor === 'ground' && p.y >= 1.15) continue;
       const d = p.distanceTo(c3d.basePos);
       if (d < bestD) {
         bestD = d;
@@ -1899,14 +3334,48 @@ export class SafeHouseDiorama {
       };
     }
 
-    if (gameStore.getCartCount() > 0) {
-      return { hint: '推车满载 3D 物资！按 [R] 全屋 8 室一键抛物线自动上架 · 滚轮缩放 · 右键拖拽平移视角' };
+    // Nearest interactive placed decoration on active floor (fireplace, vinyl, arcade, cat tree, telescope)
+    let nearestDecorSlotId: string | null = null;
+    let nearestDecorName = '';
+    let bestDecorD = 1.85;
+    for (const [slotId, decorId] of Object.entries(state.placedDecorations)) {
+      if (!decorId) continue;
+      const slot = DECOR_SLOT_MAP[slotId];
+      const def = DECORATION_MAP[decorId];
+      if (!slot || !def?.interactive || slot.floor !== this.activeFloor) continue;
+      if (Math.abs(p.y - slot.y) > 0.95) continue;
+      const d = Math.hypot(p.x - slot.x, p.z - slot.z);
+      if (d < bestDecorD) {
+        bestDecorD = d;
+        nearestDecorSlotId = slotId;
+        nearestDecorName = def.name;
+      }
     }
-    if (state.porchBoxes.length > 0) {
-      return { hint: `1 号气闸间堆着 ${state.porchBoxes.length} 个快递箱！点击或按 [R] 拆箱直飞全屋货架 · 顶部可切换 8 室特写镜头` };
+    if (nearestDecorSlotId) {
+      const slotId = nearestDecorSlotId;
+      return {
+        hint: `[E / 点击] 与【${nearestDecorName}】互动（提升安全屋治愈氛围！）`,
+        action: () =>
+          this.handleDecorClick({
+            kind: 'decor',
+            slotId,
+            decorId: state.placedDecorations[slotId],
+          }),
+      };
+    }
+
+    if (gameStore.getCartCount() > 0) {
+      return {
+        hint: '推车满载 3D 物资！按 [R] 全屋一键抛物线归位（跨层货梯直运） · [1/2] 切楼层 · [V] 跟随/全景',
+      };
+    }
+    if (state.porchBoxes.length > 0 && this.activeFloor === 'ground') {
+      return {
+        hint: `1F 气闸间堆着 ${state.porchBoxes.length} 个快递箱！按 [R] 或点击拆箱直飞全屋 · [B] 装扮房间 · [1/2] 切换地上/B1`,
+      };
     }
     return {
-      hint: 'WASD 逛 8 室大堡垒 · 滚轮缩放 · 右键拖拽平移 · 点顶部房间胶囊一键特写 · 点任意设施/货架互动',
+      hint: 'WASD 探索多层安全屋（走楼梯直上 2F 温室 / 搭货梯下 B1 战备库） · [1/2] 切楼层 · [V] 跟随/全景 · [B] 装扮房间',
     };
   }
 }

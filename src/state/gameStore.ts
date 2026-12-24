@@ -1,8 +1,18 @@
 import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS } from '../data/containers';
+import {
+  DECORATIONS,
+  DECORATION_MAP,
+  DECOR_CATEGORY_LABELS,
+  DECOR_SLOTS,
+  DECOR_SLOT_MAP,
+  type DecorationId,
+} from '../data/decorations';
 import { ITEM_MAP, ITEMS, type ItemId } from '../data/items';
+import type { SafeHouseFloor } from '../data/rooms';
 
 export type GamePhase = 'pre' | 'apocalypse';
 export type SceneKey = 'SafeHouseScene' | 'SupermarketScene';
+export type CameraMode = 'follow' | 'overview';
 
 export interface DeliveryBox {
   id: string;
@@ -45,6 +55,12 @@ export interface GameState {
   radioUsedToday: boolean;
   peepholeUsedToday: boolean;
   cartUpgradeLevel: number; // 0 -> 36, 1 -> 54, 2 -> 72
+  safeHouseFloor: SafeHouseFloor;
+  cameraMode: CameraMode;
+  unlockedDecorations: DecorationId[];
+  placedDecorations: Partial<Record<string, DecorationId>>;
+  decorRotations: Partial<Record<string, number>>; // quarter-turn steps 0 | 1 | 2 | 3
+  decorActiveToggles: Partial<Record<string, boolean>>; // fireplace lit / vinyl playing
 }
 
 export interface DerivedMetrics {
@@ -56,9 +72,27 @@ export interface DerivedMetrics {
   discoveredCount: number;
   totalItemsCount: number;
   totalStoredUnits: number;
+  cozyScore: number;
+  placedDecorCount: number;
+  unlockedDecorCount: number;
+  totalDecorCount: number;
 }
 
 const STORAGE_KEY = 'safe-and-stocked-p0-save-v1';
+
+function getStarterUnlockedDecorations(): DecorationId[] {
+  return DECORATIONS.filter((d) => d.starterUnlocked).map((d) => d.id);
+}
+
+function getDefaultPlacedDecorations(): Partial<Record<string, DecorationId>> {
+  const placed: Partial<Record<string, DecorationId>> = {};
+  for (const slot of DECOR_SLOTS) {
+    if (slot.defaultDecorId) {
+      placed[slot.id] = slot.defaultDecorId;
+    }
+  }
+  return placed;
+}
 
 function createInitialState(): GameState {
   const containers: Record<string, Partial<Record<ItemId, number>>> = {};
@@ -170,6 +204,12 @@ function createInitialState(): GameState {
     radioUsedToday: false,
     peepholeUsedToday: false,
     cartUpgradeLevel: 0,
+    safeHouseFloor: 'ground',
+    cameraMode: 'follow',
+    unlockedDecorations: getStarterUnlockedDecorations(),
+    placedDecorations: getDefaultPlacedDecorations(),
+    decorRotations: {},
+    decorActiveToggles: { slot_lounge_fireplace: true },
   };
 }
 
@@ -179,6 +219,7 @@ class GameStore {
   private state: GameState;
   private listeners = new Set<Listener>();
   private toastHandler: ((msg: string) => void) | null = null;
+  private decorInteractedToday = new Set<string>();
 
   constructor() {
     this.state = this.loadState();
@@ -235,6 +276,61 @@ class GameStore {
         }
       }
 
+      // Safe migration for Phase 1 multi-floor + follow-cam + decoration fields
+      if (parsed.safeHouseFloor !== 'ground' && parsed.safeHouseFloor !== 'basement') {
+        parsed.safeHouseFloor = 'ground';
+      }
+      if (parsed.cameraMode !== 'follow' && parsed.cameraMode !== 'overview') {
+        parsed.cameraMode = 'follow';
+      }
+
+      const starterUnlocked = getStarterUnlockedDecorations();
+      if (!Array.isArray(parsed.unlockedDecorations)) {
+        parsed.unlockedDecorations = starterUnlocked;
+      } else {
+        const cleanedUnlocked = new Set<DecorationId>();
+        for (const id of starterUnlocked) cleanedUnlocked.add(id);
+        for (const rawId of parsed.unlockedDecorations) {
+          if (DECORATION_MAP[rawId as DecorationId]) {
+            cleanedUnlocked.add(rawId as DecorationId);
+          }
+        }
+        parsed.unlockedDecorations = Array.from(cleanedUnlocked);
+      }
+
+      if (!parsed.placedDecorations || typeof parsed.placedDecorations !== 'object') {
+        parsed.placedDecorations = getDefaultPlacedDecorations();
+      } else {
+        const cleanedPlaced: Partial<Record<string, DecorationId>> = {};
+        for (const [slotId, rawDecorId] of Object.entries(parsed.placedDecorations)) {
+          const slot = DECOR_SLOT_MAP[slotId];
+          const decor = rawDecorId ? DECORATION_MAP[rawDecorId as DecorationId] : undefined;
+          if (slot && decor && decor.category === slot.category) {
+            cleanedPlaced[slotId] = decor.id;
+            if (!parsed.unlockedDecorations.includes(decor.id)) {
+              parsed.unlockedDecorations.push(decor.id);
+            }
+          }
+        }
+        parsed.placedDecorations = cleanedPlaced;
+      }
+
+      if (!parsed.decorRotations || typeof parsed.decorRotations !== 'object') {
+        parsed.decorRotations = {};
+      } else {
+        const cleanedRots: Partial<Record<string, number>> = {};
+        for (const [slotId, step] of Object.entries(parsed.decorRotations)) {
+          if (DECOR_SLOT_MAP[slotId] && typeof step === 'number' && Number.isFinite(step)) {
+            cleanedRots[slotId] = ((Math.trunc(step) % 4) + 4) % 4;
+          }
+        }
+        parsed.decorRotations = cleanedRots;
+      }
+
+      if (!parsed.decorActiveToggles || typeof parsed.decorActiveToggles !== 'object') {
+        parsed.decorActiveToggles = { slot_lounge_fireplace: true };
+      }
+
       return parsed;
     } catch {
       return createInitialState();
@@ -276,12 +372,25 @@ class GameStore {
   }
 
   public resetGame(): void {
+    this.decorInteractedToday.clear();
     this.state = createInitialState();
     this.emit();
   }
 
   public setScene(scene: SceneKey): void {
     this.state.currentScene = scene;
+    this.emit();
+  }
+
+  public setSafeHouseFloor(floor: SafeHouseFloor): void {
+    if (this.state.safeHouseFloor === floor) return;
+    this.state.safeHouseFloor = floor;
+    this.emit();
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    if (this.state.cameraMode === mode) return;
+    this.state.cameraMode = mode;
     this.emit();
   }
 
@@ -337,6 +446,16 @@ class GameStore {
     const comfortableDays =
       foodDays <= 0 ? 0 : Math.round(Math.min(foodDays, Math.max(effectiveWater, foodDays * 0.7)) * 10) / 10;
 
+    let cozyScore = 0;
+    let placedDecorCount = 0;
+    for (const decorId of Object.values(this.state.placedDecorations)) {
+      if (!decorId) continue;
+      const def = DECORATION_MAP[decorId];
+      if (!def) continue;
+      cozyScore += def.cozyBonus;
+      placedDecorCount += 1;
+    }
+
     return {
       comfortableDays,
       foodDays: Math.round(foodDays * 10) / 10,
@@ -346,7 +465,15 @@ class GameStore {
       discoveredCount: this.state.discovered.length,
       totalItemsCount: ITEMS.length,
       totalStoredUnits,
+      cozyScore,
+      placedDecorCount,
+      unlockedDecorCount: this.state.unlockedDecorations.length,
+      totalDecorCount: DECORATIONS.length,
     };
+  }
+
+  private getCozyMoodBonus(): number {
+    return Math.min(8, Math.floor(this.getMetrics().cozyScore / 15));
   }
 
   private markDiscovered(itemId: ItemId): boolean {
@@ -555,15 +682,17 @@ class GameStore {
     }
 
     this.state.hotpotToday = true;
-    const moodGain = consumed ? (hasCola ? 18 : 12) : 6;
+    const cozyBonus = this.getCozyMoodBonus();
+    const moodGain = (consumed ? (hasCola ? 18 : 12) : 6) + cozyBonus;
     this.state.mood = Math.min(100, this.state.mood + moodGain);
     this.emit();
 
+    const cozyNote = cozyBonus > 0 ? `，含装修温馨加成 +${cozyBonus}%` : '';
     const msg = consumed
       ? hasCola
-        ? `🍲 在暖光屋里涮【${usedName}】配冰镇红罐可乐！窗外再乱也岁月静好（幸福度 +${moodGain}%）`
-        : `🍲 在安全屋美滋滋涮了一锅【${usedName}】！热气腾腾太治愈了（幸福度 +${moodGain}%）`
-      : `🍲 煮了一锅清汤热面暖暖身子（幸福度 +${moodGain}%，冰柜囤满肥牛卷更爽！）`;
+        ? `🍲 在暖光屋里涮【${usedName}】配冰镇红罐可乐！窗外再乱也岁月静好（幸福度 +${moodGain}%${cozyNote}）`
+        : `🍲 在安全屋美滋滋涮了一锅【${usedName}】！热气腾腾太治愈了（幸福度 +${moodGain}%${cozyNote}）`
+      : `🍲 煮了一锅清汤热面暖暖身子（幸福度 +${moodGain}%${cozyNote}，冰柜囤满肥牛卷更爽！）`;
 
     return { ok: true, msg, moodGain };
   }
@@ -571,15 +700,17 @@ class GameStore {
   public petCat(): { msg: string; moodGain: number } {
     const hasCatSnack =
       (this.state.containers.snack_1.cat_can ?? 0) > 0 || (this.state.containers.snack_1.cat_food ?? 0) > 0;
-    const gain = this.state.pettedToday ? 2 : hasCatSnack ? 10 : 6;
+    const cozyBonus = this.state.pettedToday ? 0 : this.getCozyMoodBonus();
+    const gain = (this.state.pettedToday ? 2 : hasCatSnack ? 10 : 6) + cozyBonus;
     this.state.pettedToday = true;
     this.state.mood = Math.min(100, this.state.mood + gain);
     this.emit();
+    const cozyNote = cozyBonus > 0 ? `（含温馨加成 +${cozyBonus}%）` : '';
     return {
       moodGain: gain,
       msg: hasCatSnack
-        ? `🐱 小橘猫吃饱金枪鱼罐头翻肚皮呼噜噜～ 幸福度 +${gain}%`
-        : `🐱 撸了撸软乎乎的小橘猫，心情瞬间明朗！幸福度 +${gain}%`,
+        ? `🐱 小橘猫吃饱金枪鱼罐头翻肚皮呼噜噜～ 幸福度 +${gain}%${cozyNote}`
+        : `🐱 撸了撸软乎乎的小橘猫，心情瞬间明朗！幸福度 +${gain}%${cozyNote}`,
     };
   }
 
@@ -726,15 +857,17 @@ class GameStore {
 
     const bathStock = this.state.containers.bath_1 ?? {};
     const hasLuxuryBath = (bathStock.shampoo_set ?? 0) > 0 || (bathStock.fluffy_towel ?? 0) > 0;
-    const moodGain = hasLuxuryBath ? 20 : 14;
+    const cozyBonus = this.getCozyMoodBonus();
+    const moodGain = (hasLuxuryBath ? 20 : 14) + cozyBonus;
 
     this.state.bathedToday = true;
     this.state.mood = Math.min(100, this.state.mood + moodGain);
     this.emit();
 
+    const cozyNote = cozyBonus > 0 ? `，含装修温馨加成 +${cozyBonus}%` : '';
     const msg = hasLuxuryBath
-      ? `🛁 在暖光恒温浴缸泡了个香氛泡泡浴，再裹上纯棉厚浴巾！窗外暴雨彻底与我无关（幸福度 +${moodGain}%）`
-      : `🛁 舒舒服服泡了个恒温热水澡，洗去一整天囤货疲惫！（幸福度 +${moodGain}%，囤齐香氛洗护或厚浴巾更享受）`;
+      ? `🛁 在暖光恒温浴缸泡了个香氛泡泡浴，再裹上纯棉厚浴巾！窗外暴雨彻底与我无关（幸福度 +${moodGain}%${cozyNote}）`
+      : `🛁 舒舒服服泡了个恒温热水澡，洗去一整天囤货疲惫！（幸福度 +${moodGain}%${cozyNote}，囤齐香氛洗护或厚浴巾更享受）`;
 
     return { ok: true, msg, moodGain };
   }
@@ -856,6 +989,242 @@ class GameStore {
     };
   }
 
+  /**
+   * Unlocks a safe-house decoration via pre-apocalypse cash or apocalypse barter
+   * (instant_noodles / iced_cola / toilet_paper).
+   */
+  public unlockDecoration(
+    decorId: DecorationId,
+    method: 'cash' | 'barter'
+  ): { ok: boolean; msg: string } {
+    const def = DECORATION_MAP[decorId];
+    if (!def) {
+      return { ok: false, msg: '未找到该装饰品数据' };
+    }
+    if (this.state.unlockedDecorations.includes(decorId)) {
+      return { ok: false, msg: `【${def.name}】已在你的装饰目录中，随时可免费摆放！` };
+    }
+
+    if (method === 'cash') {
+      if (this.state.phase === 'apocalypse') {
+        return { ok: false, msg: '末日已断网停运！请切换到【以物易物】方式换取装饰品' };
+      }
+      if (this.state.cash < def.price) {
+        return {
+          ok: false,
+          msg: `资金不足！需要 ¥${def.price.toLocaleString()}（可按 P 打开手机变卖闲置套现）`,
+        };
+      }
+      this.state.cash -= def.price;
+      this.state.unlockedDecorations.push(decorId);
+      this.emit();
+      return {
+        ok: true,
+        msg: `✨ 花费 ¥${def.price.toLocaleString()} 解锁【${def.name}】（温馨度 +${def.cozyBonus}），已收入装修目录！`,
+      };
+    }
+
+    const barterPool: ItemId[] = ['instant_noodles', 'iced_cola', 'toilet_paper'];
+    const cost = Math.max(1, def.barterCost);
+    const singlePick = barterPool.find((id) => this.getTotalItemCount(id) >= cost);
+    let paidLabel = '';
+
+    if (singlePick) {
+      this.consumeItemAnywhere(singlePick, cost);
+      paidLabel = `${cost} 份【${ITEM_MAP[singlePick].name}】`;
+    } else {
+      const totalAvailable = barterPool.reduce((sum, id) => sum + this.getTotalItemCount(id), 0);
+      if (totalAvailable < cost) {
+        return {
+          ok: false,
+          msg: `库存不足！需要仓库或推车里有至少 ${cost} 份【红烧泡面 / 冰镇可乐 / 加厚卷纸】才能换取【${def.name}】`,
+        };
+      }
+      let need = cost;
+      const parts: string[] = [];
+      for (const id of barterPool) {
+        if (need <= 0) break;
+        const taken = this.consumeItemAnywhere(id, need);
+        if (taken > 0) {
+          need -= taken;
+          parts.push(`${ITEM_MAP[id].name}×${taken}`);
+        }
+      }
+      paidLabel = parts.join(' + ');
+    }
+
+    this.state.unlockedDecorations.push(decorId);
+    this.emit();
+    return {
+      ok: true,
+      msg: `🤝 用 ${paidLabel} 换回珍藏摆件【${def.name}】（温馨度 +${def.cozyBonus}），随时可装点安全屋！`,
+    };
+  }
+
+  /**
+   * Places an unlocked decoration into a matching slot, or clears the slot when decorId is null.
+   * Unlocked decorations can be reused freely across any matching slots.
+   */
+  public placeDecoration(slotId: string, decorId: DecorationId | null): { ok: boolean; msg: string } {
+    const slot = DECOR_SLOT_MAP[slotId];
+    if (!slot) {
+      return { ok: false, msg: '未找到对应的装修点位' };
+    }
+
+    if (decorId === null) {
+      const prevId = this.state.placedDecorations[slotId];
+      if (!prevId) {
+        return { ok: false, msg: `【${slot.name}】当前已是空位啦` };
+      }
+      const prevName = DECORATION_MAP[prevId]?.name ?? '装饰';
+      delete this.state.placedDecorations[slotId];
+      delete this.state.decorRotations[slotId];
+      delete this.state.decorActiveToggles[slotId];
+      this.emit();
+      return { ok: true, msg: `📦 已收起【${prevName}】，点位已腾空` };
+    }
+
+    const def = DECORATION_MAP[decorId];
+    if (!def) {
+      return { ok: false, msg: '未知装饰品' };
+    }
+    if (def.category !== slot.category) {
+      return {
+        ok: false,
+        msg: `【${slot.name}】仅支持摆放【${DECOR_CATEGORY_LABELS[slot.category]}】类装饰`,
+      };
+    }
+    if (!this.state.unlockedDecorations.includes(decorId)) {
+      return { ok: false, msg: `尚未解锁【${def.name}】，先购买或易物解锁再摆放吧！` };
+    }
+
+    const prevId = this.state.placedDecorations[slotId];
+    this.state.placedDecorations[slotId] = decorId;
+    if (prevId !== decorId) {
+      if (def.interactive === 'fireplace') {
+        this.state.decorActiveToggles[slotId] = true;
+      } else if (def.interactive === 'vinyl') {
+        this.state.decorActiveToggles[slotId] = false;
+      } else {
+        delete this.state.decorActiveToggles[slotId];
+      }
+    }
+
+    this.emit();
+    return {
+      ok: true,
+      msg: `🛋️ 已在【${slot.name}】摆好【${def.name}】（温馨度 +${def.cozyBonus}）！`,
+    };
+  }
+
+  /**
+   * Cycles quarter-turn rotation (0 -> 1 -> 2 -> 3 -> 0) for non-wall slots.
+   */
+  public rotateDecoration(slotId: string): number {
+    const slot = DECOR_SLOT_MAP[slotId];
+    if (!slot || slot.category === 'wall' || !this.state.placedDecorations[slotId]) {
+      return this.state.decorRotations[slotId] ?? 0;
+    }
+    const current = this.state.decorRotations[slotId] ?? 0;
+    const next = (current + 1) % 4;
+    this.state.decorRotations[slotId] = next;
+    this.emit();
+    return next;
+  }
+
+  /**
+   * Triggers interactive behavior on placed furniture decorations:
+   * fireplace toggle, vinyl music toggle, arcade play, cat tree play, and telescope stargaze.
+   */
+  public toggleDecorationInteract(slotId: string): { active: boolean; msg: string; moodGain: number } {
+    const decorId = this.state.placedDecorations[slotId];
+    if (!decorId) {
+      return { active: false, msg: '该位置暂未摆放可互动装饰', moodGain: 0 };
+    }
+    const def = DECORATION_MAP[decorId];
+    if (!def?.interactive) {
+      return { active: false, msg: `【${def?.name ?? '该摆件'}】静静散发着温馨氛围`, moodGain: 0 };
+    }
+
+    const firstToday = !this.decorInteractedToday.has(slotId);
+
+    switch (def.interactive) {
+      case 'fireplace': {
+        const next = !(this.state.decorActiveToggles[slotId] ?? true);
+        this.state.decorActiveToggles[slotId] = next;
+        const moodGain = next ? (firstToday ? 3 : 0) : 0;
+        if (next && firstToday) this.decorInteractedToday.add(slotId);
+        if (moodGain > 0) this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        return {
+          active: next,
+          moodGain,
+          msg: next
+            ? moodGain > 0
+              ? `🔥 点燃复古壁炉，橘红炉火噼啪跳动，满屋暖意融融！（幸福度 +${moodGain}%）`
+              : '🔥 重新点燃复古壁炉，橘红炉火映亮了整个客厅！'
+            : '🕯️ 轻轻调暗壁炉炉火，进入静谧节能模式。',
+        };
+      }
+      case 'vinyl': {
+        const next = !(this.state.decorActiveToggles[slotId] ?? false);
+        this.state.decorActiveToggles[slotId] = next;
+        const moodGain = next ? (firstToday ? 4 : 0) : 0;
+        if (next && firstToday) this.decorInteractedToday.add(slotId);
+        if (moodGain > 0) this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        return {
+          active: next,
+          moodGain,
+          msg: next
+            ? moodGain > 0
+              ? `🎵 放下黑胶唱针，温暖舒缓的末日 Lo-Fi 爵士乐缓缓流淌～（幸福度 +${moodGain}%）`
+              : '🎵 黑胶唱片重新转动，熟悉的温暖旋律充盈房间～'
+            : '⏸️ 轻抬黑胶唱针，房间重归窗外雨滴的温柔白噪音。',
+        };
+      }
+      case 'arcade': {
+        this.state.decorActiveToggles[slotId] = true;
+        const moodGain = firstToday ? 5 : 1;
+        this.decorInteractedToday.add(slotId);
+        this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        return {
+          active: true,
+          moodGain,
+          msg: `🕹️ 在复古像素街机上酣畅连刷三关刷新高分记录！解压拉满（幸福度 +${moodGain}%）`,
+        };
+      }
+      case 'cat_tree': {
+        this.state.decorActiveToggles[slotId] = true;
+        const moodGain = firstToday ? 4 : 1;
+        this.decorInteractedToday.add(slotId);
+        this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        return {
+          active: true,
+          moodGain,
+          msg: `🐾 逗着小橘猫一路蹿上多层猫爬架顶层展望台，毛绒绒超治愈！（幸福度 +${moodGain}%）`,
+        };
+      }
+      case 'telescope': {
+        this.state.decorActiveToggles[slotId] = true;
+        const moodGain = firstToday ? 5 : 1;
+        this.decorInteractedToday.add(slotId);
+        this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        return {
+          active: true,
+          moodGain,
+          msg:
+            this.state.phase === 'pre'
+              ? `🔭 透过黄铜望远镜眺望暮色中的繁华街景，心里盘算明天再多囤几箱好货！（幸福度 +${moodGain}%）`
+              : `🔭 透过黄铜望远镜俯瞰雨幕街区与微光星云，庆幸安全屋满仓灯火通明！（幸福度 +${moodGain}%）`,
+        };
+      }
+    }
+  }
+
   public consumeAlarmClock(): boolean {
     if ((this.state.cart.alarm_clock ?? 0) > 0) {
       this.state.cart.alarm_clock! -= 1;
@@ -888,6 +1257,7 @@ class GameStore {
     this.state.bathedToday = false;
     this.state.radioUsedToday = false;
     this.state.peepholeUsedToday = false;
+    this.decorInteractedToday.clear();
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)
     const deliveredCount = this.state.pendingTomorrowBoxes.length;

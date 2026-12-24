@@ -1,4 +1,5 @@
-import type { RoomId } from '../data/rooms';
+import type { DecorationId } from '../data/decorations';
+import type { RoomId, SafeHouseFloor } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
 
 export interface DayAdvancePayload {
@@ -20,6 +21,12 @@ type EventMap = {
   'textures-ready': void;
   'focus-room': RoomId | 'overview';
   'open-room-event': { source: 'peephole' | 'radio' };
+  'switch-floor': SafeHouseFloor;
+  'camera-mode': 'follow' | 'overview';
+  'toggle-decor-mode': boolean | undefined;
+  'select-decor-slot': string | null;
+  'current-room-changed': RoomId | null;
+  'decor-changed': { slotId: string; decorId: DecorationId | null };
 };
 
 type Handler<T> = (payload: T) => void;
@@ -41,11 +48,15 @@ class TypedEventBus {
 
   public emit<K extends keyof EventMap>(
     event: K,
-    ...args: EventMap[K] extends void ? [] : [EventMap[K]]
+    ...args: EventMap[K] extends void
+      ? []
+      : undefined extends EventMap[K]
+        ? [payload?: EventMap[K]]
+        : [payload: EventMap[K]]
   ): void {
     const set = this.map.get(event);
     if (!set) return;
-    const payload = args[0];
+    const payload = args[0] as EventMap[K];
     for (const h of set) {
       h(payload);
     }

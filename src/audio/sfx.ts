@@ -186,6 +186,194 @@ class CozyAudioEngine {
       osc.stop(now + 0.08);
     }
   }
+
+  public playDecorPlace(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Warm wooden pop thump
+    const popOsc = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    popOsc.type = 'triangle';
+    popOsc.frequency.setValueAtTime(185, now);
+    popOsc.frequency.exponentialRampToValueAtTime(320, now + 0.055);
+    popGain.gain.setValueAtTime(0.001, now);
+    popGain.gain.linearRampToValueAtTime(0.16, now + 0.01);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    popOsc.connect(popGain);
+    popGain.connect(ctx.destination);
+    popOsc.start(now);
+    popOsc.stop(now + 0.1);
+
+    // Sparkly two-note chime
+    [659.25, 987.77].forEach((freq, idx) => {
+      const start = now + 0.045 + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.11, start + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  }
+
+  public playElevatorHum(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Smooth futuristic low-to-mid hydraulic lift whoosh
+    const baseOsc = ctx.createOscillator();
+    const baseGain = ctx.createGain();
+    baseOsc.type = 'sine';
+    baseOsc.frequency.setValueAtTime(108, now);
+    baseOsc.frequency.exponentialRampToValueAtTime(228, now + 0.19);
+    baseOsc.frequency.exponentialRampToValueAtTime(192, now + 0.34);
+
+    baseGain.gain.setValueAtTime(0.001, now);
+    baseGain.gain.linearRampToValueAtTime(0.12, now + 0.06);
+    baseGain.gain.linearRampToValueAtTime(0.09, now + 0.24);
+    baseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    baseOsc.connect(baseGain);
+    baseGain.connect(ctx.destination);
+    baseOsc.start(now);
+    baseOsc.stop(now + 0.38);
+
+    // Gentle air/harmonic shimmer
+    const shimmerOsc = ctx.createOscillator();
+    const shimmerGain = ctx.createGain();
+    shimmerOsc.type = 'triangle';
+    shimmerOsc.frequency.setValueAtTime(320, now);
+    shimmerOsc.frequency.exponentialRampToValueAtTime(580, now + 0.24);
+    shimmerOsc.frequency.exponentialRampToValueAtTime(520, now + 0.34);
+
+    shimmerGain.gain.setValueAtTime(0.001, now);
+    shimmerGain.gain.linearRampToValueAtTime(0.045, now + 0.07);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    shimmerOsc.connect(shimmerGain);
+    shimmerGain.connect(ctx.destination);
+    shimmerOsc.start(now);
+    shimmerOsc.stop(now + 0.37);
+  }
+
+  public playFireplaceToggle(on: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (on) {
+      // Warm whoosh glow
+      const glowOsc = ctx.createOscillator();
+      const glowGain = ctx.createGain();
+      glowOsc.type = 'triangle';
+      glowOsc.frequency.setValueAtTime(150, now);
+      glowOsc.frequency.exponentialRampToValueAtTime(280, now + 0.13);
+      glowGain.gain.setValueAtTime(0.001, now);
+      glowGain.gain.linearRampToValueAtTime(0.1, now + 0.03);
+      glowGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      glowOsc.connect(glowGain);
+      glowGain.connect(ctx.destination);
+      glowOsc.start(now);
+      glowOsc.stop(now + 0.22);
+
+      // Cozy crisp ember crackle pops
+      [0.04, 0.11, 0.17].forEach((offset, idx) => {
+        const start = now + offset;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(1400 + idx * 340, start);
+        osc.frequency.exponentialRampToValueAtTime(420, start + 0.025);
+        gain.gain.setValueAtTime(0.055, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.032);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.035);
+      });
+    } else {
+      // Gentle ember fade-out sigh
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(290, now);
+      osc.frequency.exponentialRampToValueAtTime(125, now + 0.16);
+      gain.gain.setValueAtTime(0.085, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.19);
+    }
+  }
+
+  public playArcadeBleep(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const notes = [523.25, 659.25, 1046.5];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.058;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.07, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.085);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.095);
+    });
+  }
+
+  public playVinylChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const chord = [261.63, 329.63, 392.0, 493.88]; // Warm Cmaj7 Rhodes-like chord
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1450, ctx.currentTime);
+    filter.connect(ctx.destination);
+
+    chord.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.042;
+      const osc = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(freq * 2.002, start);
+
+      const overtoneGain = ctx.createGain();
+      overtoneGain.gain.setValueAtTime(0.18, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.085, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.52);
+
+      osc.connect(gain);
+      overtone.connect(overtoneGain);
+      overtoneGain.connect(gain);
+      gain.connect(filter);
+
+      osc.start(start);
+      overtone.start(start);
+      osc.stop(start + 0.55);
+      overtone.stop(start + 0.55);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();
