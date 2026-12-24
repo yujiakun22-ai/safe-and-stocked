@@ -21,6 +21,7 @@ import {
   createWorkshopStation,
 } from './actors';
 import { DecorationRenderer, type DecorHitTarget } from './DecorationRenderer';
+import { HilltopEnvironment } from './HilltopEnvironment';
 import { createItemModel } from './itemModels';
 import {
   getCobbleStreetTexture,
@@ -108,6 +109,7 @@ interface SteamPuff {
 
 interface StreetZombie3D {
   group: THREE.Group;
+  baseX: number;
   baseZ: number;
   dir: number;
   speed: number;
@@ -240,6 +242,8 @@ export class SafeHouseDiorama {
   private streetPuddles: THREE.Mesh[] = [];
   private overturnedCart!: THREE.Group;
   private weatherCtrl!: WeatherController;
+  private hilltopEnv!: HilltopEnvironment;
+  private lastHilltopPower = true;
   private streetLight!: THREE.PointLight;
   private loungeLight!: THREE.PointLight;
   private airlockLight!: THREE.PointLight;
@@ -258,6 +262,7 @@ export class SafeHouseDiorama {
   private walkClock = 0;
   private doorThumpClock = 0;
   private doorShakeTimer = 0;
+  private fenceZapClock = 0;
   private catCycleClock = 0;
 
   // Per-floor remembered player/cart poses so toggling floor via HUD keeps spatial continuity
@@ -448,6 +453,7 @@ export class SafeHouseDiorama {
     this.activeFloor = 'ground';
     this.doorShakeTimer = 0;
     this.doorThumpClock = 0;
+    this.fenceZapClock = 0;
     this.doorGroup.position.x = this.doorAnchorPos.x;
     this.applyFloorVisibility();
     this.applyFloorAtmosphere();
@@ -1438,6 +1444,66 @@ export class SafeHouseDiorama {
       root.add(rib);
     }
 
+    // ==================== 1B. Mountain Bedrock Cavern Framing (carved deep inside granite mountain core!) ====================
+    const bedrockDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x262d38,
+      roughness: 0.9,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const bedrockMidMat = new THREE.MeshStandardMaterial({
+      color: 0x323b48,
+      roughness: 0.86,
+      metalness: 0.1,
+      flatShading: true,
+    });
+    const bedrockGeo = new THREE.DodecahedronGeometry(1.0, 0);
+    const addRockOutcrop = (
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      rotY: number,
+      alt = false
+    ) => {
+      const rock = new THREE.Mesh(bedrockGeo, alt ? bedrockMidMat : bedrockDarkMat);
+      rock.position.set(x, y, z);
+      rock.scale.set(sx, sy, sz);
+      rock.rotation.set(0.18 * (alt ? 1 : -1), rotY, 0.12 * (alt ? -1 : 1));
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      root.add(rock);
+    };
+
+    // North exterior granite strata behind z = -5.45
+    const northRocks: [number, number, number, number, number, number][] = [
+      [-9.2, 1.35, -5.75, 1.65, 2.3, 0.95],
+      [-6.5, 1.7, -5.85, 2.1, 2.65, 1.05],
+      [-3.4, 1.45, -5.72, 1.9, 2.25, 0.92],
+      [-0.3, 1.85, -5.9, 2.25, 2.85, 1.1],
+      [2.8, 1.5, -5.78, 1.95, 2.4, 0.98],
+      [5.9, 1.75, -5.85, 2.15, 2.7, 1.05],
+      [9.0, 1.4, -5.72, 1.75, 2.35, 0.95],
+    ];
+    northRocks.forEach(([x, y, z, sx, sy, sz], i) => addRockOutcrop(x, y, z, sx, sy, sz, i * 0.72, i % 2 === 0));
+
+    // West & East exterior mountain cavern walls flanking x = ±10.2
+    const sideZs = [-4.4, -2.0, 0.4, 2.8, 4.6];
+    sideZs.forEach((rz, i) => {
+      const isFront = i >= 3;
+      const hWest = isFront ? 1.05 : 2.15 + (i % 2) * 0.45;
+      const hEast = isFront ? 1.25 : 2.3 + ((i + 1) % 2) * 0.5;
+      addRockOutcrop(-10.45, hWest * 0.45 - 0.15, rz, 0.88, hWest, 1.65, 0.4 + i * 0.65, i % 2 === 0);
+      addRockOutcrop(10.42, hEast * 0.45 - 0.15, rz, 0.9, hEast, 1.68, -0.5 + i * 0.58, i % 2 === 1);
+    });
+
+    // Subterranean bedrock base boulders clinging beneath the concrete slab
+    for (let bx = -8.8; bx <= 8.8; bx += 2.95) {
+      addRockOutcrop(bx, -1.02, 5.15, 1.65, 0.58, 0.72, bx * 0.35, Math.abs(Math.round(bx)) % 2 === 0);
+    }
+
     const addFloorZone = (cx: number, cz: number, w: number, d: number, mat: THREE.Material) => {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mat);
       tile.position.set(cx, -0.04, cz);
@@ -2135,14 +2201,14 @@ export class SafeHouseDiorama {
     this.streetLight.position.set(-11.9, 4.2, 0.8);
     root.add(this.streetLight);
 
-    // 3 regular apocalypse zombies + 3 extra Blood Moon horde zombies outside the armored door!
+    // 3 regular apocalypse zombies + 3 extra Blood Moon horde zombies strictly OUTSIDE the west electric fence (x ∈ [-13.4, -11.3])!
     const zConfigs = [
-      { x: -11.45, z: 2.75, dir: 1, speed: 0.46, range: 1.45, hordeOnly: false },
-      { x: -12.05, z: -0.55, dir: -1, speed: 0.52, range: 1.65, hordeOnly: false },
-      { x: -11.38, z: -3.25, dir: 1, speed: 0.42, range: 1.35, hordeOnly: false },
-      { x: -10.85, z: 2.35, dir: -1, speed: 0.56, range: 1.15, hordeOnly: true },
-      { x: -11.15, z: 3.55, dir: 1, speed: 0.5, range: 1.05, hordeOnly: true },
-      { x: -12.45, z: 1.25, dir: -1, speed: 0.54, range: 1.5, hordeOnly: true },
+      { x: -11.55, z: 2.85, dir: 1, speed: 0.46, range: 1.35, hordeOnly: false },
+      { x: -12.35, z: -0.55, dir: -1, speed: 0.52, range: 1.55, hordeOnly: false },
+      { x: -11.65, z: -3.25, dir: 1, speed: 0.42, range: 1.3, hordeOnly: false },
+      { x: -11.35, z: 2.25, dir: -1, speed: 0.56, range: 1.05, hordeOnly: true },
+      { x: -11.45, z: 3.65, dir: 1, speed: 0.5, range: 1.05, hordeOnly: true },
+      { x: -12.85, z: 1.35, dir: -1, speed: 0.54, range: 1.45, hordeOnly: true },
     ];
     for (const cfg of zConfigs) {
       const zGroup = createToyZombie();
@@ -2151,6 +2217,7 @@ export class SafeHouseDiorama {
       root.add(zGroup);
       this.streetZombies.push({
         group: zGroup,
+        baseX: cfg.x,
         baseZ: cfg.z,
         dir: cfg.dir,
         speed: cfg.speed,
@@ -2159,7 +2226,27 @@ export class SafeHouseDiorama {
       });
     }
 
-    // Reusable 3D Disaster Weather VFX bound strictly to the left exterior rainy street!
+    // Phase 4 Option A: Hilltop Granite Summit + 360° Electric Fence + Fortified Gate + Searchlight Watchtower + Miniature Valley Town Below!
+    this.hilltopEnv = new HilltopEnvironment();
+    root.add(this.hilltopEnv.group);
+
+    const gateTarget: InteractiveTarget = {
+      type: 'door',
+      id: 'hilltop_gate',
+      object: this.hilltopEnv.group,
+    };
+    const seenGateMeshes = new Set<THREE.Object3D>();
+    for (const obj of this.hilltopEnv.gateInteractiveMeshes) {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh && !seenGateMeshes.has(child)) {
+          seenGateMeshes.add(child);
+          this.groundInteractiveMeshes.push(child);
+          this.targetMap.set(child, gateTarget);
+        }
+      });
+    }
+
+    // Reusable 3D Disaster Weather VFX bound strictly to the left exterior approach road!
     this.weatherCtrl = new WeatherController({
       scene: this.scene,
       parent: root,
@@ -2315,10 +2402,11 @@ export class SafeHouseDiorama {
       this.registerInteractive('ground', parcel, { type: 'porch', id: box.id, object: parcel });
     });
 
-    // 4. Disaster Weather VFX, Blood Moon Horde & Blackout Self-Power Takeover Drama
+    // 4. Disaster Weather VFX, Hilltop Electric Fence/Valley Sync, Blood Moon Horde & Blackout Drama
     const isApoc = state.phase === 'apocalypse';
     const weatherMode = gameStore.getWeatherVisualMode();
     const isBloodMoon = weatherMode === 'blood_moon';
+    const hasPower = gameStore.getMetrics().powerDays > 0;
 
     this.overturnedCart.visible = isApoc;
     for (const z of this.streetZombies) {
@@ -2326,6 +2414,8 @@ export class SafeHouseDiorama {
     }
 
     this.weatherCtrl.setMode(weatherMode);
+    this.lastHilltopPower = hasPower;
+    this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
     if (this.activeFloor === 'basement') {
       this.applyFloorAtmosphere();
     }
@@ -2752,8 +2842,8 @@ export class SafeHouseDiorama {
       const isApoc = state.phase === 'apocalypse';
       labels.push({
         id: 'lbl_door',
-        position: new THREE.Vector3(-11.15, 3.05, 4.75),
-        text: isApoc ? '⚠️ 街区零元购' : '🛍️ 外出商业街',
+        position: new THREE.Vector3(-11.2, 3.65, 3.15),
+        text: isApoc ? '⚠️ 下山零元购' : '⛰️ 下山进镇',
         className: isApoc ? 'chip-apoc' : 'chip-door',
       });
 
@@ -3101,13 +3191,23 @@ export class SafeHouseDiorama {
     // 3. DecorationRenderer per-frame animations (flames, vinyl spin, arcade glow, lucky cat, slot rings)
     this.decorRenderer.update(dt, this.activeFloor);
 
-    // 4. Floor-specific living ambient animations & 3D Disaster Weather VFX
+    // 4. Floor-specific living ambient animations, Hilltop Electric Perimeter & 3D Disaster Weather VFX
     const t = performance.now() * 0.0025;
     const weatherMode = gameStore.getWeatherVisualMode();
     const isGround = this.activeFloor === 'ground';
+    const metrics = gameStore.getMetrics();
+    const hasPower = metrics.powerDays > 0;
 
-    if (isGround && this.weatherCtrl.getMode() !== weatherMode) {
-      this.weatherCtrl.setMode(weatherMode);
+    if (isGround) {
+      const modeChanged = this.weatherCtrl.getMode() !== weatherMode;
+      if (modeChanged) {
+        this.weatherCtrl.setMode(weatherMode);
+      }
+      if (modeChanged || hasPower !== this.lastHilltopPower) {
+        this.lastHilltopPower = hasPower;
+        this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
+      }
+      this.hilltopEnv.update(dt);
     }
     this.weatherCtrl.update(dt, isGround);
     if (!isGround) {
@@ -3115,7 +3215,7 @@ export class SafeHouseDiorama {
     }
 
     // Blackout Self-Power Takeover Drama: indoor warm sanctuary & B1 generator blaze brightly!
-    const blackoutSelfPowered = weatherMode === 'blackout' && gameStore.getMetrics().powerDays >= 4;
+    const blackoutSelfPowered = weatherMode === 'blackout' && metrics.powerDays >= 4;
     if (this.loungeLight) {
       this.loungeLight.intensity = blackoutSelfPowered ? 4.35 + Math.sin(t * 2.2) * 0.14 : 3.8;
     }
@@ -3164,7 +3264,7 @@ export class SafeHouseDiorama {
         );
       }
 
-      // Exterior Apocalypse shambling zombies & Blood Moon Horde door-banging drama!
+      // Exterior Apocalypse shambling zombies, High-Voltage Electric Fence Zaps & Blood Moon Horde drama!
       if (gameStore.getState().phase === 'apocalypse') {
         const isBloodMoon = weatherMode === 'blood_moon';
         const speedMult = isBloodMoon ? 1.4 : 1.0;
@@ -3174,9 +3274,42 @@ export class SafeHouseDiorama {
           z.group.position.z += z.dir * z.speed * speedMult * dt;
           if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
           if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
+          z.group.position.x = THREE.MathUtils.clamp(
+            THREE.MathUtils.lerp(z.group.position.x, z.baseX, Math.min(1, dt * 0.65)),
+            -13.4,
+            -11.3
+          );
           z.group.position.y =
             -0.04 + Math.abs(Math.sin(t * (isBloodMoon ? 4.4 : 3.0) + z.baseZ)) * (isBloodMoon ? 0.08 : 0.06);
           z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
+        }
+
+        // High-Voltage Electric Fence Zap when a zombie brushes too close to the west perimeter fence!
+        if (hasPower) {
+          this.fenceZapClock += dt;
+          const zapInterval = isBloodMoon ? 3.2 : 6.8;
+          if (this.fenceZapClock >= zapInterval) {
+            this.fenceZapClock = 0;
+            const visibleZombies = this.streetZombies.filter((z) => z.group.visible);
+            if (visibleZombies.length > 0) {
+              visibleZombies.sort((a, b) => b.group.position.x - a.group.position.x);
+              const candidateCount = Math.min(3, visibleZombies.length);
+              const victim = visibleZombies[Math.floor(Math.random() * candidateCount)];
+              const zapPos = new THREE.Vector3(
+                -10.92,
+                1.15,
+                THREE.MathUtils.clamp(victim.group.position.z, -5.4, 5.4)
+              );
+              this.hilltopEnv.triggerFenceZap(zapPos);
+              sfx.playElectricZap();
+              victim.group.position.x = Math.max(-13.4, victim.group.position.x - 0.4);
+              this.onFloatMsg(
+                zapPos.clone().add(new THREE.Vector3(0, 0.9, 0)),
+                '⚡ 高压电网击退丧尸！',
+                '#78f6ff'
+              );
+            }
+          }
         }
 
         this.doorThumpClock += dt;
@@ -3344,8 +3477,8 @@ export class SafeHouseDiorama {
           return {
             hint:
               (state.phase === 'apocalypse'
-                ? '[E / 点击装甲门] 推车步入雨夜商业街零元购（超市 / 24H药房 / 五金建材）'
-                : '[E / 点击装甲门] 推车步入微缩商业街逛店扫货（超市 / 24H药房 / 五金建材）') + repairSuffix,
+                ? '[E / 点击装甲门或山顶铁门] 沿盘山道下山进镇零元购（超市 / 24H药房 / 五金建材）'
+                : '[E / 点击装甲门或山顶铁门] 沿盘山道下山进镇逛店扫货（超市 / 24H药房 / 五金建材）') + repairSuffix,
             action: () => {
               sfx.playOpenFridge();
               gameEvents.emit('travel-scene', 'DistrictScene');

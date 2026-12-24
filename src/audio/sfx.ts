@@ -524,6 +524,80 @@ class CozyAudioEngine {
       osc.stop(chordStart + 0.75);
     });
   }
+
+  public playElectricZap(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1. Crisp bandpass-filtered HV electric arc crackle
+    const duration = 0.16;
+    const sampleCount = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const env = Math.pow(1 - i / sampleCount, 1.45);
+      // Stuttered spark amplitude modulation
+      const stutter = i % 160 < 95 ? 1.0 : 0.25;
+      data[i] = (Math.random() * 2 - 1) * env * stutter;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.setValueAtTime(4.2, now);
+    band.frequency.setValueAtTime(2800, now);
+    band.frequency.exponentialRampToValueAtTime(1050, now + duration);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.16, now + 0.008);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(band);
+    band.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + duration);
+
+    // 2. Rapid high-voltage sawtooth arc buzz
+    const buzz = ctx.createOscillator();
+    const buzzFilter = ctx.createBiquadFilter();
+    const buzzGain = ctx.createGain();
+    buzz.type = 'sawtooth';
+    buzz.frequency.setValueAtTime(210, now);
+    buzz.frequency.linearRampToValueAtTime(440, now + 0.045);
+    buzz.frequency.exponentialRampToValueAtTime(145, now + 0.13);
+
+    buzzFilter.type = 'bandpass';
+    buzzFilter.frequency.setValueAtTime(1100, now);
+    buzzFilter.Q.setValueAtTime(2.4, now);
+
+    buzzGain.gain.setValueAtTime(0.001, now);
+    buzzGain.gain.linearRampToValueAtTime(0.08, now + 0.01);
+    buzzGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    buzz.connect(buzzFilter);
+    buzzFilter.connect(buzzGain);
+    buzzGain.connect(ctx.destination);
+    buzz.start(now);
+    buzz.stop(now + 0.15);
+
+    // 3. Tiny sharp electric spark snap
+    const snap = ctx.createOscillator();
+    const snapGain = ctx.createGain();
+    snap.type = 'square';
+    snap.frequency.setValueAtTime(1920, now);
+    snap.frequency.exponentialRampToValueAtTime(560, now + 0.042);
+    snapGain.gain.setValueAtTime(0.055, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+    snap.connect(snapGain);
+    snapGain.connect(ctx.destination);
+    snap.start(now);
+    snap.stop(now + 0.052);
+  }
 }
 
 export const sfx = new CozyAudioEngine();

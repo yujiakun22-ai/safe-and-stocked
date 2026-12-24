@@ -48,10 +48,11 @@ safe-and-stocked/
     │   ├── decorationModels.ts   # 20 种手办级 3D 家具/地毯/霓虹灯牌/摆件建模工厂
     │   ├── DecorationRenderer.ts # 装饰锚点光环、装扮模式选点、互动家具动画与分层光源管理
     │   ├── WeatherController.ts  # 统一 3D 气象引擎（暴雪/停电双闪雷电/断水沙尘/霓虹酸雨/红月尸潮，零额外点光源）
+    │   ├── HilltopEnvironment.ts # 方案 A 山顶岩崖、360° 发光高压电网、探照灯防护门、盘山路与同步天灾山下微缩小镇
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
-    │   ├── SafeHouseDiorama.ts   # 方案 3A 多层安全屋盒景（1F+2F 错层楼梯、B1 地下地堡、动态切墙与红月 6 丧尸）
-    │   ├── NeighborhoodDiorama.ts# 方案 2A 微缩商业街盒景（自家装甲门 + 超市/药房/五金三栋屋顶掀开实体屋 + 3D 气象）
+    │   ├── SafeHouseDiorama.ts   # 方案 3A+A 山顶多层堡垒（1F+2F 错层、B1 山腹岩层库、高压电网击退丧尸与红月尸潮）
+    │   ├── NeighborhoodDiorama.ts# 方案 2A+A 山下小镇商业街（西侧高崖山顶安全屋远景 + 三栋屋顶掀开实体屋 + 3D 气象）
     │   └── DioramaEngine.ts      # Three.js WebGL + UnrealBloomPass + 双场景跟随/全景相机、平滑过场与射线拾取
     └── ui/
         └── UIController.ts       # 顶部仪表盘、气象站与 5 勋章墙、安全屋/商业街双模导航、3D 陈列橱窗与装扮工坊

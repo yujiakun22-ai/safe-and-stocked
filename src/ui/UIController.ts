@@ -265,7 +265,7 @@ export class UIController {
   private bindEvents(): void {
     this.elBtnStockAll.addEventListener('click', () => {
       if (gameStore.getState().currentScene !== 'SafeHouseScene') {
-        this.showToast('请先推车返回安全屋，再一键分拣上架！');
+        this.showToast('请先推车返回山顶安全屋，再一键分拣上架！');
         return;
       }
       gameEvents.emit('trigger-stock-all');
@@ -273,7 +273,7 @@ export class UIController {
 
     this.elBtnDecor.addEventListener('click', () => {
       if (gameStore.getState().currentScene !== 'SafeHouseScene') {
-        this.showToast('请先返回安全屋，再开启装扮工坊布置房间！');
+        this.showToast('请先返回山顶安全屋，再开启装扮工坊布置房间！');
         return;
       }
       sfx.playOpenFridge();
@@ -436,8 +436,9 @@ export class UIController {
       this.transitionHideTimer = null;
     }
 
-    this.elTransitionIcon.textContent = to === 'SafeHouseScene' ? '🏠' : '🚪';
-    this.elTransitionLabel.textContent = label || (to === 'SafeHouseScene' ? '返回暖光安全屋...' : '步入微缩商业街...');
+    this.elTransitionIcon.textContent = to === 'SafeHouseScene' ? '⛰️' : '🏘️';
+    this.elTransitionLabel.textContent =
+      label || (to === 'SafeHouseScene' ? '沿盘山道上山 · 返回山顶安全屋' : '驶出山顶防护门 · 沿盘山道下山进镇');
 
     this.elTransitionCurtain.classList.remove('hidden', 'fading-out', 'visible');
     void this.elTransitionCurtain.offsetWidth;
@@ -463,17 +464,17 @@ export class UIController {
 
     if (inHome) {
       this.elSceneBadge.textContent = isApoc
-        ? '🏠 暖光安全屋（门外雨夜丧尸）'
-        : '🏠 温馨安全屋（备灾改造中）';
+        ? '⛰️ 山顶堡垒（电网封锁·俯瞰雨夜小镇）'
+        : '⛰️ 山顶独立安全屋（备灾改造中）';
       return;
     }
 
     switch (this.currentDistrictLocation) {
       case 'home_gate':
-        this.elSceneBadge.textContent = '🚪 自家装甲门前（推车回家）';
+        this.elSceneBadge.textContent = '⛰️ 上山盘山道口（返回山顶安全屋）';
         break;
       case 'supermarket':
-        this.elSceneBadge.textContent = '🛒 社区仓储超市 · 室内';
+        this.elSceneBadge.textContent = '🛒 小镇仓储超市 · 室内';
         break;
       case 'pharmacy':
         this.elSceneBadge.textContent = '💊 24H 仁心大药房 · 室内';
@@ -484,8 +485,8 @@ export class UIController {
       case 'street':
       default:
         this.elSceneBadge.textContent = isApoc
-          ? '🌧️ 雨夜商业街（零元购搜刮中）'
-          : '🚶 商业街主路（超市·药房·五金）';
+          ? '🌧️ 雨夜山下小镇（零元购搜刮中）'
+          : '🏘️ 山下小镇商业街（超市·药房·五金）';
         break;
     }
   }
@@ -551,9 +552,9 @@ export class UIController {
     this.updateSceneBadge(state);
     this.elBtnTravel.textContent = inHome
       ? isApoc
-        ? '⚠️ 街区零元购'
-        : '🛍️ 外出商业街'
-      : '🏠 返回安全屋';
+        ? '⚠️ 下山零元购'
+        : '🏘️ 下山进镇'
+      : '⛰️ 返回山顶安全屋';
     this.elBtnStockAll.disabled = !inHome;
     this.elBtnDecor.disabled = !inHome;
     this.elBtnDecor.classList.toggle('active', inHome && this.decorMode);
@@ -590,15 +591,15 @@ export class UIController {
     const floors: { floor: SafeHouseFloor; label: string; key: string; title: string }[] = [
       {
         floor: 'ground',
-        label: '🏠 1F+2F 地上',
+        label: '🏠 1F+2F 山顶',
         key: '1',
-        title: '切换至 1F 生活层 + 2F 阳光水培温室 (快捷键 1)',
+        title: '切换至 1F 山顶生活层 + 2F 阳光水培温室 (快捷键 1)',
       },
       {
         floor: 'basement',
-        label: '🛡️ B1 地下库',
+        label: '🛡️ B1 山腹库',
         key: '2',
-        title: '切换至 B1 战备大冷库、干货仓与地下藏室 (快捷键 2)',
+        title: '切换至 B1 山腹战备大冷库、干货仓与地下藏室 (快捷键 2)',
       },
     ];
 
@@ -642,7 +643,7 @@ export class UIController {
     overviewBtn.type = 'button';
     overviewBtn.className = 'room-nav-pill cam-pill';
     overviewBtn.dataset.camera = 'overview';
-    overviewBtn.title = '全景鸟瞰当前楼层全部房间 (按 V 切换)';
+    overviewBtn.title = '俯瞰山顶堡垒、高压电网与山下小镇全景 (按 V 切换)';
     overviewBtn.innerHTML = '<span>🏰 全景</span><kbd>V</kbd>';
     overviewBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -703,7 +704,7 @@ export class UIController {
     overviewBtn.type = 'button';
     overviewBtn.className = 'room-nav-pill cam-pill';
     overviewBtn.dataset.camera = 'overview';
-    overviewBtn.title = '街区全景：鸟瞰自家装甲门、超市、药房与五金店 (按 V 切换)';
+    overviewBtn.title = '俯瞰山下小镇与山顶堡垒全景 (V)';
     overviewBtn.innerHTML = '<span>🏰 街区全景</span><kbd>V</kbd>';
     overviewBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -742,10 +743,10 @@ export class UIController {
     }[] = [
       {
         id: 'home_gate',
-        icon: '🏠',
-        label: '自家气闸门',
+        icon: '⛰️',
+        label: '上山回堡垒',
         glowHex: '#ffca63',
-        title: '🏠 自家安全屋装甲门 — 推车回到门口按 E 或点击返回安全屋',
+        title: '⛰️ 上山盘山道口 — 推车回到道口按 E 或点击沿盘山道返回山顶安全屋',
         popStep: 1,
       },
       ...SHOP_BUILDINGS.map((shop, idx) => ({
@@ -968,8 +969,8 @@ export class UIController {
     const matBadge = matCount > 0 ? ` · 🔧建材包×${matCount}` : '';
     this.elDecorFloorTag.textContent =
       floor === 'ground'
-        ? `🏠 1F+2F 地上槽位 (${floorSlots.length})${matBadge}`
-        : `🛡️ B1 地下库槽位 (${floorSlots.length})${matBadge}`;
+        ? `🏠 1F+2F 山顶槽位 (${floorSlots.length})${matBadge}`
+        : `🛡️ B1 山腹库槽位 (${floorSlots.length})${matBadge}`;
 
     const activeSlotId = this.ensureValidSelectedSlot();
 
@@ -1293,7 +1294,7 @@ export class UIController {
       this.elPhonePendingInfo.textContent = `已解锁装饰：${metrics.unlockedDecorCount} / ${metrics.totalDecorCount} · 舒适度 ${metrics.cozyScore}${matCount > 0 ? ` · 🔧建材包 ×${matCount}` : ''}`;
     } else {
       this.elPhoneStatusLine.textContent = isApoc
-        ? '⚠️ 信号中断：全城快递已停运，末日后请前往商业街（超市/药房/五金店）免费“零元购”补货！'
+        ? '⚠️ 信号中断：全城快递已停运，末日后请下山进镇（超市/药房/五金店）免费“零元购”补货！'
         : '灾前倒计时极速仓配：可一键“闪电直达门口”立刻拆箱，覆盖超市生鲜、药房防护与五金重工！';
       this.elPhonePendingInfo.textContent = `门口待拆：${state.porchBoxes.length} 箱 · 次日待送：${state.pendingTomorrowBoxes.length} 箱`;
     }
@@ -1369,7 +1370,7 @@ export class UIController {
           const res = gameStore.sellLuxuryAsset(asset.id);
           if (res.ok) {
             sfx.playFullChime();
-            this.showToast(`💰 变卖【${res.name}】到账 +¥${res.amount?.toLocaleString('zh-CN')}！去把商业街买空吧！`);
+            this.showToast(`💰 变卖【${res.name}】到账 +¥${res.amount?.toLocaleString('zh-CN')}！下山进镇把商业街买空吧！`);
           }
         });
         this.elPhoneContent.appendChild(card);

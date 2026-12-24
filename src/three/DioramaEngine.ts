@@ -14,9 +14,9 @@ import { SafeHouseDiorama, type WorldLabelDef } from './SafeHouseDiorama';
 
 type ActiveScene = 'SafeHouseScene' | 'DistrictScene';
 
-const GROUND_OVERVIEW_LOOK = new THREE.Vector3(-0.8, 0.9, 0.1);
+const HOME_OVERVIEW_LOOK = new THREE.Vector3(-1.45, -0.55, 2.05);
 const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
-const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.8, 0.0);
+const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(-1.25, 1.35, -0.35);
 const ZERO_VEC = new THREE.Vector3(0, 0, 0);
 
 function normalizeSceneKey(target: SceneKey): ActiveScene {
@@ -59,8 +59,8 @@ export class DioramaEngine {
   private raycaster = new THREE.Raycaster();
   private mouseNDC = new THREE.Vector2(0, 0);
 
-  private targetLook = GROUND_OVERVIEW_LOOK.clone();
-  private currentLook = GROUND_OVERVIEW_LOOK.clone();
+  private targetLook = HOME_OVERVIEW_LOOK.clone();
+  private currentLook = HOME_OVERVIEW_LOOK.clone();
   private targetZoom = 0.56;
   private currentZoom = 0.56;
   private targetPanOffset = new THREE.Vector3(0, 0, 0);
@@ -98,7 +98,7 @@ export class DioramaEngine {
     container.prepend(this.renderer.domElement);
 
     // 3. Low-FOV isometric perspective camera for genuine glasses-free 3D depth!
-    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 160);
+    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 220);
 
     // 4. Build both glowing 3D dioramas (Multi-Floor Safe House + Seamless Commercial Street)
     this.safeHouse = new SafeHouseDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
@@ -160,7 +160,7 @@ export class DioramaEngine {
   }
 
   private getOverviewLookForSafeHouse(): THREE.Vector3 {
-    return this.safeHouse.getActiveFloor() === 'ground' ? GROUND_OVERVIEW_LOOK : BASEMENT_OVERVIEW_LOOK;
+    return this.safeHouse.getActiveFloor() === 'ground' ? HOME_OVERVIEW_LOOK : BASEMENT_OVERVIEW_LOOK;
   }
 
   private snapCameraForSafeHouse(): void {
@@ -644,10 +644,11 @@ export class DioramaEngine {
     this.targetPanOffset.addScaledVector(forward, dy * panScale);
 
     const isHome = this.activeScene === 'SafeHouseScene';
-    const minX = isHome ? -13.5 : -14.5;
-    const maxX = isHome ? 11.5 : 14.5;
-    const minZ = isHome ? -6.8 : -7.0;
-    const maxZ = isHome ? 6.8 : 6.8;
+    const isGroundHome = isHome && this.safeHouse.getActiveFloor() === 'ground';
+    const minX = isHome ? -14.8 : -18.5;
+    const maxX = isHome ? 12.2 : 14.5;
+    const minZ = isHome ? -7.2 : -7.0;
+    const maxZ = isGroundHome ? 11.8 : 6.8;
 
     const clampedX = THREE.MathUtils.clamp(this.targetLook.x + this.targetPanOffset.x, minX, maxX);
     const clampedZ = THREE.MathUtils.clamp(this.targetLook.z + this.targetPanOffset.z, minZ, maxZ);
@@ -669,8 +670,8 @@ export class DioramaEngine {
     this.isTransitioning = true;
     const label =
       normalized === 'DistrictScene'
-        ? '推开三级装甲门 · 步入微缩商业街'
-        : '推车驶入气闸 · 返回暖光安全屋';
+        ? '驶出山顶防护门 · 沿盘山道下山进镇'
+        : '沿盘山道上山 · 返回山顶安全屋';
     gameEvents.emit('scene-transition', { to: normalized, label });
 
     this.transitionTimer = window.setTimeout(() => {
@@ -755,8 +756,12 @@ export class DioramaEngine {
     const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
 
     const activeFloor = this.safeHouse.getActiveFloor();
-    const baseOverviewRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.0) : 46.5;
-    const overviewRadius = baseOverviewRadius * aspectScale;
+    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full Hilltop-to-Valley postcard framing!
+    const followBaseRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.5) : 46.5;
+    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 48.0 : 36.5) : 51.0;
+    const overviewBlend = THREE.MathUtils.smoothstep(this.currentZoom, 0.82, 0.98);
+    const effectiveBaseRadius = THREE.MathUtils.lerp(followBaseRadius, overviewBaseRadius, overviewBlend);
+    const overviewRadius = effectiveBaseRadius * aspectScale;
     const radius = overviewRadius * this.currentZoom;
     this.lastCameraRadius = radius;
 

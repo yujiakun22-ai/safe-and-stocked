@@ -341,6 +341,34 @@ function getAwningStripeTexture(colorA: string, colorB: string, key: string): TH
   });
 }
 
+function getCheckpointSignTexture(isApoc: boolean): THREE.CanvasTexture {
+  return makeDistrictTex(`checkpoint_sign_${isApoc ? 'apoc' : 'pre'}`, 384, 96, (ctx, w, h) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, isApoc ? '#1a2634' : '#243447');
+    grad.addColorStop(1, '#101720');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(4, 4, w - 8, h - 8, 12);
+    ctx.fill();
+
+    ctx.strokeStyle = isApoc ? '#4ef2ff' : '#ffbe55';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(8, 8, w - 16, h - 16, 10);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff9eb';
+    ctx.font = '900 30px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⛰️ 山顶安全屋盘山道', w * 0.5, h * 0.42);
+
+    ctx.fillStyle = isApoc ? '#78f6ff' : '#ffd275';
+    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+    ctx.fillText('HILLTOP SAFE HOUSE · CHECKPOINT', w * 0.5, h * 0.76);
+  });
+}
+
 function mat(
   color: number,
   roughness = 0.52,
@@ -371,6 +399,13 @@ export class NeighborhoodDiorama {
   private streetLights: THREE.PointLight[] = [];
   private streetBulbMats: THREE.MeshStandardMaterial[] = [];
   private puddleMeshes: THREE.Mesh[] = [];
+  private cliffSnowMeshes: THREE.Mesh[] = [];
+  private hilltopWarmMats: THREE.MeshStandardMaterial[] = [];
+  private hilltopFenceMats: THREE.MeshStandardMaterial[] = [];
+  private hilltopSearchlightPivot: THREE.Group | null = null;
+  private hilltopSearchlightConeMat: THREE.MeshBasicMaterial | null = null;
+  private hilltopFencePulses: { mesh: THREE.Mesh; t: number }[] = [];
+  private lastHilltopWeatherMode: WeatherVisualMode | null = null;
   private weatherCtrl!: WeatherController;
 
   private activeShop: ShopId | null = null;
@@ -411,6 +446,13 @@ export class NeighborhoodDiorama {
     this.streetLights = [];
     this.streetBulbMats = [];
     this.puddleMeshes = [];
+    this.cliffSnowMeshes = [];
+    this.hilltopWarmMats = [];
+    this.hilltopFenceMats = [];
+    this.hilltopSearchlightPivot = null;
+    this.hilltopSearchlightConeMat = null;
+    this.hilltopFencePulses = [];
+    this.lastHilltopWeatherMode = null;
     this.activeAlarm = null;
     this.batCooldown = 0;
     this.playerInvuln = 0;
@@ -424,6 +466,7 @@ export class NeighborhoodDiorama {
     this.buildLighting();
     this.buildStreetPedestal();
     this.buildHomeGateFacade();
+    this.buildWestCliffAndHilltopVista();
     this.buildStreetLampsAndProps();
     this.buildAllShops();
     if (this.isApoc) {
@@ -434,12 +477,12 @@ export class NeighborhoodDiorama {
     this.weatherCtrl = new WeatherController({
       scene: this.scene,
       parent: this.scene,
-      minX: -13.8,
+      minX: -18.8,
       maxX: 13.8,
       minZ: -6.2,
       maxZ: 6.2,
-      maxY: 6.2,
-      particleCount: 120,
+      maxY: 7.8,
+      particleCount: 132,
       ambientHemi: this.ambientHemi,
       sunDir: this.sunDir,
       streetLights: this.streetLights,
@@ -455,8 +498,10 @@ export class NeighborhoodDiorama {
       },
       onLightningFlash: () => sfx.playThunder(),
     });
-    this.weatherCtrl.setMode(gameStore.getWeatherVisualMode());
+    const initialWeather = gameStore.getWeatherVisualMode();
+    this.weatherCtrl.setMode(initialWeather);
     this.syncStreetLampBulbs(0);
+    this.syncHilltopVistaWeather(initialWeather);
 
     gameEvents.emit('district-location-changed', this.currentLocationId);
   }
@@ -518,9 +563,9 @@ export class NeighborhoodDiorama {
     this.sunDir.position.set(12, 22, 16);
     this.sunDir.castShadow = true;
     this.sunDir.shadow.mapSize.set(2048, 2048);
-    this.sunDir.shadow.camera.left = -18;
+    this.sunDir.shadow.camera.left = -22;
     this.sunDir.shadow.camera.right = 18;
-    this.sunDir.shadow.camera.top = 12;
+    this.sunDir.shadow.camera.top = 13;
     this.sunDir.shadow.camera.bottom = -12;
     this.sunDir.shadow.camera.near = 2;
     this.sunDir.shadow.camera.far = 52;
@@ -637,143 +682,119 @@ export class NeighborhoodDiorama {
       this.scene.add(alleyBulb);
     }
 
-    // North-west utility courtyard fence separating Safe House bunker alley from sidewalk (x ∈ [-13.2, -9.65])
-    const fenceMat = mat(0x384554, 0.46, 0.55);
-    const fenceRailTop = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.06, 0.06), fenceMat);
-    fenceRailTop.position.set(-11.45, 1.15, 1.38);
-    const fenceRailBot = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.06, 0.06), fenceMat);
-    fenceRailBot.position.set(-11.45, 0.32, 1.38);
-    this.scene.add(fenceRailTop, fenceRailBot);
-    for (let px = -13.0; px <= -9.85; px += 0.45) {
-      const picket = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 1.24, 8), fenceMat);
-      picket.position.set(px, 0.64, 1.38);
-      picket.castShadow = true;
-      this.scene.add(picket);
-    }
-    // Cozy rooftop-matched rainwater barrels & backup outdoor AC unit in the Safe House courtyard
-    const barrelMat = mat(0x2e648a, 0.42, 0.22);
-    for (const [bx, bz] of [
-      [-12.2, -0.4],
-      [-11.35, -0.55],
-    ]) {
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.86, 14), barrelMat);
-      barrel.position.set(bx, 0.44, bz);
-      barrel.castShadow = true;
-      barrel.receiveShadow = true;
-      this.scene.add(barrel);
-    }
-    const acUnit = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.76, 0.56, 3, 0.04), mat(0xd3dce3, 0.48, 0.32));
-    acUnit.position.set(-10.55, 0.4, -2.2);
-    acUnit.castShadow = true;
-    const acFan = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16), mat(0x28323d, 0.4, 0.6));
-    acFan.rotation.x = Math.PI / 2;
-    acFan.position.set(-10.68, 0.42, -1.9);
-    this.scene.add(acUnit, acFan);
+    // Stone retaining border along north-west foothills (x ∈ [-13.3, -9.65], transitions smoothly into west granite cliff!)
+    const curbWall = new THREE.Mesh(
+      new RoundedBoxGeometry(3.55, 0.34, 0.24, 2, 0.04),
+      mat(0x3a4452, 0.78, 0.12)
+    );
+    curbWall.position.set(-11.45, 0.18, 1.38);
+    curbWall.castShadow = true;
+    curbWall.receiveShadow = true;
+    this.scene.add(curbWall);
   }
 
   /**
-   * West End (x = -13.6, z = 2.9) — Safe House Armored Door Exterior Facade & Return Pad!
+   * West End (HOME_GATE_POS at x = -12.2, z = 2.9) — Mountain-Road Checkpoint Entrance & Return Pad!
    */
   private buildHomeGateFacade(): void {
     const facadeGroup = new THREE.Group();
     const concreteMat = new THREE.MeshStandardMaterial({
       map: getConcreteWallTexture(),
-      color: 0xbac4cf,
+      color: 0xaab5c2,
       roughness: 0.78,
     });
-    const steelDark = mat(0x2a333f, 0.42, 0.72);
-    const steelVault = mat(0x435163, 0.34, 0.78);
-    const brassMat = mat(0xe0aa3e, 0.28, 0.76);
+    const steelDark = mat(0x28313d, 0.44, 0.7);
+    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.48 });
 
-    // Fortified concrete bunker facade wall facing +X along west end
-    const wall = new THREE.Mesh(new RoundedBoxGeometry(0.75, 3.65, 5.2, 3, 0.06), concreteMat);
-    wall.position.set(-13.62, 1.82, 2.35);
-    wall.castShadow = true;
-    wall.receiveShadow = true;
-    facadeGroup.add(wall);
+    // Twin fortified concrete-steel checkpoint gateposts flanking the ascending mountain road mouth
+    const postZList = [HOME_GATE_POS.z - 1.18, HOME_GATE_POS.z + 1.18];
+    for (const pz of postZList) {
+      const plinth = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.56, 0.62, 2, 0.04), hazardMat);
+      plinth.position.set(-13.15, 0.3, pz);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
 
-    // Heavy armored overhang concrete canopy above the vault door
-    const canopy = new THREE.Mesh(new RoundedBoxGeometry(1.35, 0.28, 2.8, 3, 0.05), steelDark);
-    canopy.position.set(-13.12, 3.18, HOME_GATE_POS.z);
-    canopy.castShadow = true;
-    facadeGroup.add(canopy);
+      const pillar = new THREE.Mesh(new RoundedBoxGeometry(0.48, 2.05, 0.48, 3, 0.04), concreteMat);
+      pillar.position.set(-13.15, 1.56, pz);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
 
-    // Steel reinforced doorframe
-    const frame = new THREE.Mesh(new RoundedBoxGeometry(0.28, 2.38, 1.82, 3, 0.04), steelDark);
-    frame.position.set(-13.24, 1.22, HOME_GATE_POS.z);
-    frame.castShadow = true;
-    facadeGroup.add(frame);
+      const cap = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.14, 0.56, 2, 0.03), steelDark);
+      cap.position.set(-13.15, 2.62, pz);
 
-    // Riveted heavy steel vault door slab
-    const doorSlab = new THREE.Mesh(new RoundedBoxGeometry(0.18, 2.16, 1.5, 3, 0.04), steelVault);
-    doorSlab.position.set(-13.15, 1.16, HOME_GATE_POS.z);
-    doorSlab.castShadow = true;
-    facadeGroup.add(doorSlab);
-
-    // Corner metallic bolts/rivets on the vault door
-    const rivetGeo = new THREE.SphereGeometry(0.036, 8, 8);
-    for (const ry of [0.35, 0.9, 1.45, 1.98]) {
-      for (const rz of [-0.62, 0.62]) {
-        const rivet = new THREE.Mesh(rivetGeo, brassMat);
-        rivet.position.set(-13.04, ry, HOME_GATE_POS.z + rz);
-        facadeGroup.add(rivet);
-      }
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.13, 12, 10),
+        new THREE.MeshStandardMaterial({
+          color: 0xfff5d4,
+          emissive: 0xffb338,
+          emissiveIntensity: 3.1,
+          roughness: 0.14,
+        })
+      );
+      beacon.position.set(-13.15, 2.8, pz);
+      facadeGroup.add(plinth, pillar, cap, beacon);
     }
 
-    // Circular vault locking wheel + glowing peephole lens!
-    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.045, 10, 18), brassMat);
-    wheel.rotation.y = Math.PI / 2;
-    wheel.position.set(-13.02, 1.15, HOME_GATE_POS.z + 0.16);
-    const spoke1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.045), brassMat);
-    spoke1.position.copy(wheel.position);
-    const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.44), brassMat);
-    spoke2.position.copy(wheel.position);
-    const peephole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.065, 0.065, 0.08, 14),
+    // Overhead checkpoint gantry beam + illuminated mountain-road sign facing east toward town!
+    const gantry = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.24, 2.95, 2, 0.03), steelDark);
+    gantry.position.set(-13.15, 2.48, HOME_GATE_POS.z);
+    gantry.castShadow = true;
+
+    const signTex = getCheckpointSignTexture(this.isApoc);
+    const signBack = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.68, 2.42, 2, 0.03), steelDark);
+    signBack.position.set(-12.96, 2.52, HOME_GATE_POS.z);
+    const signFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.3, 0.56),
       new THREE.MeshStandardMaterial({
-        color: 0xffefc2,
-        emissive: 0xffba42,
-        emissiveIntensity: 2.2,
+        map: signTex,
+        emissive: 0xffffff,
+        emissiveMap: signTex,
+        emissiveIntensity: 0.85,
+        roughness: 0.2,
       })
     );
-    peephole.rotation.z = Math.PI / 2;
-    peephole.position.set(-13.05, 1.66, HOME_GATE_POS.z);
-    facadeGroup.add(wheel, spoke1, spoke2, peephole);
+    signFace.rotation.y = Math.PI / 2;
+    signFace.position.set(-12.88, 2.52, HOME_GATE_POS.z);
+    facadeGroup.add(gantry, signBack, signFace);
 
-    // Glowing amber bulkhead cage lamp above the armored door (warm beacon home!)
-    const cageBase = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.24, 0.46, 2, 0.04), steelDark);
-    cageBase.position.set(-13.18, 2.72, HOME_GATE_POS.z);
-    const bulkheadGlobe = new THREE.Mesh(
-      new THREE.SphereGeometry(0.15, 14, 12),
-      new THREE.MeshStandardMaterial({
-        color: 0xfff5d4,
-        emissive: 0xffb338,
-        emissiveIntensity: 3.1,
-        roughness: 0.15,
-      })
+    // Yellow-black striped raising barrier arm pivoted cleanly at north gatepost
+    const barrierHousing = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.68, 0.3, 2, 0.03), mat(0xd99026, 0.4, 0.35));
+    barrierHousing.position.set(-13.02, 0.64, HOME_GATE_POS.z - 0.88);
+    const barrierPivot = new THREE.Group();
+    barrierPivot.position.set(-12.98, 0.92, HOME_GATE_POS.z - 0.88);
+    barrierPivot.rotation.x = -0.42; // Raised at a welcoming angle above the mountain road!
+    const barrierArm = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.1, 2.15, 2, 0.02), hazardMat);
+    barrierArm.position.set(0, 0, 1.02);
+    barrierArm.castShadow = true;
+    const armTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xffd275, emissive: 0xff9b38, emissiveIntensity: 2.5 })
     );
-    bulkheadGlobe.scale.set(0.85, 0.9, 1.4);
-    bulkheadGlobe.position.set(-13.08, 2.72, HOME_GATE_POS.z);
-    const gateLight = new THREE.PointLight(0xffbe55, 2.4, 7.2, 1.45);
-    gateLight.position.set(-12.5, 2.55, HOME_GATE_POS.z);
-    facadeGroup.add(cageBase, bulkheadGlobe, gateLight);
+    armTip.position.set(0, 0, 2.08);
+    barrierPivot.add(barrierArm, armTip);
+    facadeGroup.add(barrierHousing, barrierPivot);
 
-    // Yellow-black hazard threshold step
+    // Single warm checkpoint PointLight (reusing existing home-gate slot — ZERO extra PointLights!)
+    const gateLight = new THREE.PointLight(0xffbe55, 2.25, 7.2, 1.45);
+    gateLight.position.set(-12.45, 2.35, HOME_GATE_POS.z);
+    facadeGroup.add(gateLight);
+
+    // Yellow-black hazard threshold strip
     const hazardStep = new THREE.Mesh(
-      new RoundedBoxGeometry(0.46, 0.12, 1.88, 2, 0.025),
-      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.5 })
+      new RoundedBoxGeometry(0.42, 0.09, 2.1, 2, 0.02),
+      hazardMat
     );
-    hazardStep.position.set(-12.95, 0.08, HOME_GATE_POS.z);
+    hazardStep.position.set(-12.92, 0.065, HOME_GATE_POS.z);
     hazardStep.receiveShadow = true;
     facadeGroup.add(hazardStep);
 
-    // Glowing green/amber return doormat pad centered at HOME_GATE_POS (-12.2, 0, 2.9)
+    // Glowing emerald/amber return pad centered at HOME_GATE_POS (-12.2, 0, 2.9)
     const padBase = new THREE.Mesh(
       new RoundedBoxGeometry(1.18, 0.08, 1.72, 3, 0.03),
       new THREE.MeshStandardMaterial({
         color: 0x2da662,
         emissive: 0x35e07d,
-        emissiveIntensity: 0.72,
+        emissiveIntensity: 0.78,
         roughness: 0.34,
       })
     );
@@ -781,11 +802,11 @@ export class NeighborhoodDiorama {
     padBase.receiveShadow = true;
 
     const padTrim = new THREE.Mesh(
-      new RoundedBoxGeometry(1.24, 0.04, 1.78, 2, 0.02),
+      new RoundedBoxGeometry(1.26, 0.04, 1.8, 2, 0.02),
       new THREE.MeshStandardMaterial({
         color: 0xffd275,
         emissive: 0xffae33,
-        emissiveIntensity: 1.25,
+        emissiveIntensity: 1.35,
         roughness: 0.25,
       })
     );
@@ -796,6 +817,502 @@ export class NeighborhoodDiorama {
     const target: DistrictInteractiveTarget = { type: 'home_gate', id: 'home_gate' };
     this.registerInteractive(facadeGroup, target, this.homeGateMeshes);
     this.streetInteractiveMeshes.push(...this.homeGateMeshes);
+  }
+
+  /**
+   * Towering West Granite Cliffside (x ∈ [-19.4, -13.4], y = 0..+4.7), Ascending Switchback Mountain Road,
+   * 7 Stylized Pine Trees with Blizzard Snow Caps, and Glowing Miniature Hilltop Safe House Vista!
+   * ZERO extra PointLights (pure high-emissive Bloom + volumetric searchlight cone for blazing 60fps).
+   */
+  private buildWestCliffAndHilltopVista(): void {
+    const cliffGroup = new THREE.Group();
+    this.scene.add(cliffGroup);
+
+    // Extend dark diorama base pedestal cleanly beneath the west cliff massif
+    const westBase = new THREE.Mesh(
+      new RoundedBoxGeometry(6.3, 0.72, 13.4, 3, 0.09),
+      mat(0x1b232e, 0.86, 0.1)
+    );
+    westBase.position.set(-16.85, -0.38, -0.1);
+    westBase.receiveShadow = true;
+    const westTrim = new THREE.Mesh(
+      new RoundedBoxGeometry(6.46, 0.1, 13.56, 2, 0.03),
+      mat(this.isApoc ? 0x263b52 : 0x3a4659, 0.55, 0.35)
+    );
+    westTrim.position.set(-16.85, -0.07, -0.1);
+    cliffGroup.add(westBase, westTrim);
+
+    const rockDark = mat(0x2d3642, 0.88, 0.08);
+    const rockMid = mat(0x3c4756, 0.84, 0.08);
+    const rockLight = mat(0x4b5666, 0.8, 0.06);
+    const mossMat = mat(this.isApoc ? 0x264b3b : 0x386e4c, 0.82, 0.03);
+    const snowMat = mat(0xeaf7ff, 0.34, 0.04, { emissive: 0x8cc9f0, emissiveIntensity: 0.25 });
+
+    // 1. Multi-tiered Sculpted Granite Cliff Massif (x ∈ [-19.4, -13.4], z ∈ [-6.4, +5.6], y = 0..+4.7)
+    const rockBlocks: [number, number, number, number, number, number, number, THREE.Material, boolean?][] = [
+      // Summit core plateau supporting the miniature Hilltop Safe House (top at y = 4.65)
+      [-16.55, 2.32, -1.75, 5.5, 4.65, 6.2, 0, rockMid, false],
+      [-17.15, 2.34, -4.65, 4.4, 4.68, 3.1, 0.04, rockDark, false],
+      [-14.65, 2.3, -4.35, 2.5, 4.6, 3.4, -0.03, rockLight, false],
+      // Jagged cliff strata buttresses facing east toward Supermarket & south toward town street
+      [-13.9, 1.85, -2.55, 1.85, 3.7, 3.8, 0.06, rockDark, true],
+      [-13.55, 1.35, -4.65, 1.75, 2.7, 2.8, -0.08, rockMid, true],
+      [-12.45, 0.72, -3.55, 2.35, 1.44, 4.3, 0.04, rockLight, true],
+      [-11.35, 0.32, -4.15, 2.15, 0.64, 3.4, -0.05, rockMid, false],
+      [-11.65, 0.38, -0.75, 2.25, 0.76, 3.1, 0.06, rockDark, false],
+      [-13.95, 1.4, 0.55, 1.75, 2.8, 2.1, -0.07, rockMid, true],
+      // South-west stepped cliff crags cradling the ascending switchback road
+      [-17.7, 1.12, 2.05, 3.3, 2.24, 3.4, 0.03, rockDark, false],
+      [-16.2, 1.42, 3.85, 3.8, 2.84, 2.7, -0.06, rockMid, true],
+      [-18.25, 0.78, 4.45, 2.35, 1.56, 2.3, 0.08, rockLight, true],
+      [-14.9, 0.56, 4.55, 2.1, 1.12, 1.85, -0.05, rockDark, false],
+    ];
+
+    for (const [bx, by, bz, bw, bh, bd, ry, bMat, addSnowCap] of rockBlocks) {
+      const block = new THREE.Mesh(new RoundedBoxGeometry(bw, bh, bd, 2, 0.14), bMat);
+      block.position.set(bx, by, bz);
+      block.rotation.y = ry;
+      block.castShadow = true;
+      block.receiveShadow = true;
+      cliffGroup.add(block);
+
+      // Subtle mossy alpine cap on exposed ledges
+      if (addSnowCap) {
+        const moss = new THREE.Mesh(new RoundedBoxGeometry(bw * 0.88, 0.12, bd * 0.88, 2, 0.04), mossMat);
+        moss.position.set(bx, by + bh / 2 + 0.03, bz);
+        moss.rotation.y = ry;
+        moss.receiveShadow = true;
+        cliffGroup.add(moss);
+
+        const snowCap = new THREE.Mesh(new RoundedBoxGeometry(bw * 0.9, 0.14, bd * 0.9, 2, 0.05), snowMat);
+        snowCap.position.set(bx, by + bh / 2 + 0.07, bz);
+        snowCap.rotation.y = ry;
+        snowCap.visible = false;
+        cliffGroup.add(snowCap);
+        this.cliffSnowMeshes.push(snowCap);
+      }
+    }
+
+    // 2. Paved Ascending Switchback Mountain Road Ramp (x = -13.0 -> -17.5, y = 0 -> +4.4)
+    const roadAsphaltMat = mat(this.isApoc ? 0x1c2530 : 0x2d3642, this.isApoc ? 0.34 : 0.72, 0.08);
+    const dashMat = mat(this.isApoc ? 0xb59138 : 0xf2c144, 0.55);
+    const railMat = mat(0xc2d0dc, 0.32, 0.72);
+    const markerGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfff0cc,
+      emissive: 0xffb338,
+      emissiveIntensity: 2.6,
+    });
+
+    const addRoadSegment = (from: THREE.Vector3, to: THREE.Vector3, width: number, markers: number) => {
+      const delta = to.clone().sub(from);
+      const length = delta.length();
+      const horizLen = Math.hypot(delta.x, delta.z);
+      const mid = from.clone().add(to).multiplyScalar(0.5);
+
+      const segGroup = new THREE.Group();
+      segGroup.position.copy(mid);
+      segGroup.rotation.order = 'YXZ';
+      segGroup.rotation.y = Math.atan2(delta.x, delta.z);
+      segGroup.rotation.x = -Math.atan2(delta.y, Math.max(0.01, horizLen));
+
+      const deck = new THREE.Mesh(new RoundedBoxGeometry(width, 0.16, length + 0.25, 2, 0.03), roadAsphaltMat);
+      deck.receiveShadow = true;
+      deck.castShadow = true;
+      segGroup.add(deck);
+
+      // Dashed yellow center road markings
+      const dashCount = Math.max(2, Math.floor(length / 0.78));
+      for (let i = 0; i < dashCount; i++) {
+        const t = (i + 0.5) / dashCount - 0.5;
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.34), dashMat);
+        dash.position.set(0, 0.086, t * length);
+        segGroup.add(dash);
+      }
+
+      // Silver steel guardrails + glowing amber road marker posts along edges
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.07, length + 0.1, 2, 0.015), railMat);
+        rail.position.set(side * (width / 2 - 0.08), 0.26, 0);
+        segGroup.add(rail);
+        for (let m = 0; m < markers; m++) {
+          const mt = markers === 1 ? 0 : m / (markers - 1) - 0.5;
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 8), railMat);
+          post.position.set(side * (width / 2 - 0.08), 0.18, mt * (length - 0.4));
+          segGroup.add(post);
+          if (side === -1) {
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), markerGlowMat);
+            bulb.position.set(side * (width / 2 - 0.08), 0.38, mt * (length - 0.4));
+            segGroup.add(bulb);
+          }
+        }
+      }
+
+      cliffGroup.add(segGroup);
+    };
+
+    // Lower entry apron directly behind checkpoint gate
+    addRoadSegment(new THREE.Vector3(-12.9, 0.04, 2.9), new THREE.Vector3(-14.25, 0.22, 2.88), 1.72, 2);
+    // Lower switchback ramp climbing westward up the cliffside
+    addRoadSegment(new THREE.Vector3(-14.1, 0.2, 2.86), new THREE.Vector3(-17.35, 2.26, 2.42), 1.48, 3);
+
+    // Mid-cliff hairpin turnout landing terrace
+    const hairpinPad = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.24, 0.22, 18), roadAsphaltMat);
+    hairpinPad.position.set(-17.72, 2.22, 1.75);
+    hairpinPad.receiveShadow = true;
+    hairpinPad.castShadow = true;
+    const hairpinBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), markerGlowMat);
+    hairpinBeacon.position.set(-18.52, 2.68, 1.75);
+    const hairpinPost = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.42, 8), railMat);
+    hairpinPost.position.set(-18.52, 2.46, 1.75);
+    cliffGroup.add(hairpinPad, hairpinPost, hairpinBeacon);
+
+    // Upper switchback ramp climbing smoothly from hairpin terrace up to the Hilltop Safe House gate!
+    addRoadSegment(new THREE.Vector3(-17.48, 2.28, 1.22), new THREE.Vector3(-15.3, 4.52, 0.42), 1.38, 3);
+
+    // 3. 7 Stylized Blind-Box Miniature Pine Trees + Blizzard Snow Caps
+    const trunkMat = mat(0x5c3e29, 0.82);
+    const pineDark = mat(0x1f4f38, 0.72);
+    const pineMid = mat(0x286646, 0.68);
+    const pineTop = mat(0x327a52, 0.65);
+
+    const pineSpecs: [number, number, number, number][] = [
+      [-18.85, 4.66, -4.55, 1.08],
+      [-14.15, 4.66, -4.35, 0.96],
+      [-18.75, 4.66, 0.28, 1.02],
+      [-15.85, 2.84, 3.85, 1.12],
+      [-18.35, 1.56, 4.45, 0.95],
+      [-12.25, 1.44, -3.55, 1.05],
+      [-11.05, 0.74, -0.75, 0.92],
+    ];
+
+    for (const [px, py, pz, scale] of pineSpecs) {
+      const tree = new THREE.Group();
+      tree.position.set(px, py, pz);
+      tree.scale.setScalar(scale);
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.46, 8), trunkMat);
+      trunk.position.y = 0.23;
+      const tier1 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.66, 7), pineDark);
+      tier1.position.y = 0.68;
+      const tier2 = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.58, 7), pineMid);
+      tier2.position.y = 1.06;
+      const tier3 = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.48, 7), pineTop);
+      tier3.position.y = 1.4;
+
+      // Blizzard snow cap cone overlay
+      const snowCone = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.36, 7), snowMat);
+      snowCone.position.y = 1.5;
+      snowCone.visible = false;
+      this.cliffSnowMeshes.push(snowCone);
+
+      tree.add(trunk, tier1, tier2, tier3, snowCone);
+      tree.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      cliffGroup.add(tree);
+    }
+
+    // 4. Glowing Miniature Hilltop Safe House Vista perched atop the cliff (x = -16.5, y = +4.65, z = -1.6)
+    this.buildHilltopFortressVista(cliffGroup, mossMat, snowMat);
+  }
+
+  private buildHilltopFortressVista(
+    parent: THREE.Group,
+    mossMat: THREE.MeshStandardMaterial,
+    snowMat: THREE.MeshStandardMaterial
+  ): void {
+    const summit = new THREE.Group();
+    summit.position.set(-16.5, 4.65, -1.6);
+    parent.add(summit);
+
+    // Alpine grassy compound plateau + blizzard snow blanket
+    const grassPad = new THREE.Mesh(new RoundedBoxGeometry(4.85, 0.14, 4.55, 2, 0.04), mossMat);
+    grassPad.position.y = 0.05;
+    grassPad.receiveShadow = true;
+    const summitSnow = new THREE.Mesh(new RoundedBoxGeometry(4.78, 0.09, 4.48, 2, 0.03), snowMat);
+    summitSnow.position.y = 0.11;
+    summitSnow.visible = false;
+    this.cliffSnowMeshes.push(summitSnow);
+    summit.add(grassPad, summitSnow);
+
+    // Compact ~0.42-scale iconic silhouette of YOUR OWN 3A Safe House!
+    const house = new THREE.Group();
+    house.position.set(-0.22, 0.12, -0.22);
+    summit.add(house);
+
+    const concreteBody = mat(0x9ca5b0, 0.72, 0.08);
+    const roofTrim = mat(0x2d3744, 0.48, 0.45);
+    const oakTrim = mat(0x8c5f38, 0.56, 0.05);
+
+    // 1F Living Lounge & Armored Bunker Body
+    const mainBody = new THREE.Mesh(new RoundedBoxGeometry(2.85, 1.05, 1.95, 3, 0.06), concreteBody);
+    mainBody.position.y = 0.52;
+    mainBody.castShadow = true;
+    mainBody.receiveShadow = true;
+    const roofCap = new THREE.Mesh(new RoundedBoxGeometry(2.96, 0.14, 2.06, 2, 0.03), roofTrim);
+    roofCap.position.y = 1.08;
+    const woodBase = new THREE.Mesh(new RoundedBoxGeometry(2.92, 0.18, 2.02, 2, 0.03), oakTrim);
+    woodBase.position.y = 0.12;
+    house.add(mainBody, roofCap, woodBase);
+
+    // Mini armored entrance door on south-east wing
+    const miniDoor = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.74, 0.08, 2, 0.02), mat(0x3a4757, 0.35, 0.72));
+    miniDoor.position.set(0.95, 0.44, 0.98);
+    house.add(miniDoor);
+
+    // Warm Amber Glowing 1F Living Lounge Panoramic Windows (emissive: 0xffba52, blazing in blackout!)
+    const warmWindowMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3d4,
+      emissive: 0xffba52,
+      emissiveIntensity: 2.65,
+      roughness: 0.16,
+    });
+    this.hilltopWarmMats.push(warmWindowMat);
+
+    const southWin = new THREE.Mesh(new RoundedBoxGeometry(1.42, 0.5, 0.06, 2, 0.02), warmWindowMat);
+    southWin.position.set(-0.32, 0.58, 0.98);
+    const eastWin = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.52, 1.24, 2, 0.02), warmWindowMat);
+    eastWin.position.set(1.43, 0.58, -0.05);
+    house.add(southWin, eastWin);
+
+    // Fairy-Light Eaves Rim glowing warmly along the 1F roofline!
+    const fairyMat = new THREE.MeshStandardMaterial({
+      color: 0xfff7dc,
+      emissive: 0xffcf66,
+      emissiveIntensity: 3.1,
+    });
+    this.hilltopWarmMats.push(fairyMat);
+    const bulbGeo = new THREE.SphereGeometry(0.048, 8, 6);
+    for (let i = 0; i < 6; i++) {
+      const fx = -1.25 + i * 0.5;
+      const b = new THREE.Mesh(bulbGeo, fairyMat);
+      b.position.set(fx, 1.0, 1.06);
+      house.add(b);
+    }
+    for (let i = 0; i < 4; i++) {
+      const fz = -0.75 + i * 0.5;
+      const b = new THREE.Mesh(bulbGeo, fairyMat);
+      b.position.set(1.5, 1.0, fz);
+      house.add(b);
+    }
+
+    // Raised 2F Glowing Magenta-Violet Glass Hydroponic Greenhouse!
+    const greenFrame = new THREE.Mesh(new RoundedBoxGeometry(1.58, 0.68, 1.18, 2, 0.04), mat(0xebf3fa, 0.3, 0.35));
+    greenFrame.position.set(-0.46, 1.48, -0.22);
+    const greenGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xf7d4ff,
+      emissive: 0xe066ff,
+      emissiveIntensity: 2.35,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.14,
+    });
+    this.hilltopWarmMats.push(greenGlassMat);
+    const greenGlass = new THREE.Mesh(new RoundedBoxGeometry(1.48, 0.56, 1.08, 2, 0.03), greenGlassMat);
+    greenGlass.position.set(-0.46, 1.48, -0.22);
+    const greenRidge = new THREE.Mesh(new RoundedBoxGeometry(1.62, 0.1, 0.18, 2, 0.02), mat(0xdde8f2, 0.3, 0.4));
+    greenRidge.position.set(-0.46, 1.84, -0.22);
+    // Tiny vivid green hydroponic crops visible inside the glowing greenhouse!
+    const cropMat = mat(0x5ce86e, 0.45, 0, { emissive: 0x2ab847, emissiveIntensity: 0.8 });
+    const cropBed = new THREE.Mesh(new RoundedBoxGeometry(1.15, 0.16, 0.72, 2, 0.02), cropMat);
+    cropBed.position.set(-0.46, 1.32, -0.22);
+    house.add(greenFrame, greenGlass, greenRidge, cropBed);
+
+    // Rooftop Tilted Sapphire Solar Panel Array catching the moonlight
+    const pvFrameMat = mat(0xcfdce8, 0.25, 0.78);
+    const pvCellMat = new THREE.MeshStandardMaterial({
+      color: 0x1a4d8f,
+      emissive: 0x2a8cff,
+      emissiveIntensity: 0.65,
+      roughness: 0.16,
+      metalness: 0.55,
+    });
+    for (let p = 0; p < 2; p++) {
+      const panel = new THREE.Group();
+      panel.position.set(0.72, 1.24, -0.45 + p * 0.68);
+      panel.rotation.x = 0.28;
+      const frame = new THREE.Mesh(new RoundedBoxGeometry(0.78, 0.05, 0.52, 2, 0.015), pvFrameMat);
+      const cell = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.058, 0.44), pvCellMat);
+      panel.add(frame, cell);
+      house.add(panel);
+    }
+
+    // Snow caps on the miniature hilltop safe house roof & greenhouse ridge (blizzard only!)
+    const houseSnow1 = new THREE.Mesh(new RoundedBoxGeometry(2.92, 0.1, 2.02, 2, 0.03), snowMat);
+    houseSnow1.position.set(0, 1.18, 0);
+    houseSnow1.visible = false;
+    const houseSnow2 = new THREE.Mesh(new RoundedBoxGeometry(1.66, 0.12, 1.22, 2, 0.03), snowMat);
+    houseSnow2.position.set(-0.46, 1.88, -0.22);
+    houseSnow2.visible = false;
+    this.cliffSnowMeshes.push(houseSnow1, houseSnow2);
+    house.add(houseSnow1, houseSnow2);
+
+    // 5. Surrounding 360° Glowing Cyan-Blue Electric Perimeter Fence Ring (emissive: 0x4ef2ff)
+    const fencePostMat = mat(0x323d4a, 0.45, 0.68);
+    const fenceGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xd9fcff,
+      emissive: 0x4ef2ff,
+      emissiveIntensity: 2.9,
+      roughness: 0.14,
+    });
+    this.hilltopFenceMats.push(fenceGlowMat);
+
+    const fx = 2.25;
+    const fz = 2.08;
+    const fencePosts: [number, number][] = [
+      [-fx, -fz],
+      [-0.75, -fz],
+      [0.75, -fz],
+      [fx, -fz],
+      [fx, -0.7],
+      [fx, 0.7],
+      [fx, fz],
+      [-fx, -0.7],
+      [-fx, 0.7],
+      [-fx, fz],
+      [-0.75, fz],
+      [0.55, fz],
+    ];
+    for (const [px, pz] of fencePosts) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 8), fencePostMat);
+      post.position.set(px, 0.45, pz);
+      const ins = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), fenceGlowMat);
+      ins.position.set(px, 0.82, pz);
+      summit.add(post, ins);
+    }
+
+    // Twin continuous glowing cyan energized electric wires around all 4 compound sides (gap at summit gate)
+    for (const wy of [0.56, 0.78]) {
+      const northWire = new THREE.Mesh(new THREE.BoxGeometry(fx * 2, 0.035, 0.035), fenceGlowMat);
+      northWire.position.set(0, wy, -fz);
+      const westWire = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, fz * 2), fenceGlowMat);
+      westWire.position.set(-fx, wy, 0);
+      const eastWire = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, fz * 2), fenceGlowMat);
+      eastWire.position.set(fx, wy, 0);
+      const southLeftWire = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.035, 0.035), fenceGlowMat);
+      southLeftWire.position.set(-0.85, wy, fz);
+      summit.add(northWire, westWire, eastWire, southLeftWire);
+    }
+
+    // 2 Tiny animated cyan electric pulse orbs zipping smoothly around the hilltop perimeter wire!
+    const pulseMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x70f8ff,
+      emissiveIntensity: 4.4,
+    });
+    this.hilltopFenceMats.push(pulseMat);
+    for (let i = 0; i < 2; i++) {
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), pulseMat);
+      orb.position.set(-fx, 0.78, -fz);
+      summit.add(orb);
+      this.hilltopFencePulses.push({ mesh: orb, t: i * 0.5 });
+    }
+
+    // 6. Mini Hilltop Guard Watchtower + Gently Sweeping Translucent Amber Searchlight Cone!
+    const tower = new THREE.Group();
+    tower.position.set(1.92, 0.1, 1.62);
+    summit.add(tower);
+
+    for (const lx of [-0.22, 0.22]) {
+      for (const lz of [-0.22, 0.22]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 1.38, 6), fencePostMat);
+        leg.position.set(lx, 0.69, lz);
+        tower.add(leg);
+      }
+    }
+    const booth = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.52, 0.68, 2, 0.04), mat(0x3a4654, 0.52, 0.42));
+    booth.position.y = 1.56;
+    const boothRoof = new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.1, 0.8, 2, 0.03), roofTrim);
+    boothRoof.position.y = 1.86;
+    const boothGlow = new THREE.Mesh(new RoundedBoxGeometry(0.71, 0.18, 0.71, 2, 0.015), warmWindowMat);
+    boothGlow.position.y = 1.58;
+    tower.add(booth, boothRoof, boothGlow);
+
+    // Sweeping Searchlight Pivot mounted under the watchtower eaves, angled down-east over the cliff & road!
+    const pivot = new THREE.Group();
+    pivot.position.set(0.18, 1.46, 0.22);
+    tower.add(pivot);
+    this.hilltopSearchlightPivot = pivot;
+
+    const headGroup = new THREE.Group();
+    headGroup.rotation.order = 'YXZ';
+    headGroup.rotation.y = 0.55; // Facing SE toward the mountain road & town entrance!
+    headGroup.rotation.x = 0.58; // Angled downward toward the switchback road & cliff slope!
+    pivot.add(headGroup);
+
+    const lampHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.22, 10), roofTrim);
+    lampHousing.rotation.x = Math.PI / 2;
+    const lampLens = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 10, 8),
+      new THREE.MeshStandardMaterial({
+        color: 0xfff8dc,
+        emissive: 0xffcc66,
+        emissiveIntensity: 4.0,
+      })
+    );
+    lampLens.position.set(0, 0, 0.11);
+    headGroup.add(lampHousing, lampLens);
+
+    // Translucent volumetric additive searchlight beam cone scanning the mountain slope (soft alpha gradient!)
+    const beamCanvas = document.createElement('canvas');
+    beamCanvas.width = 32;
+    beamCanvas.height = 128;
+    const bctx = beamCanvas.getContext('2d')!;
+    const bgrad = bctx.createLinearGradient(0, 0, 0, 128);
+    bgrad.addColorStop(0.0, '#ffffff');
+    bgrad.addColorStop(0.2, '#c0c0c0');
+    bgrad.addColorStop(0.58, '#424242');
+    bgrad.addColorStop(0.88, '#0f0f0f');
+    bgrad.addColorStop(1.0, '#000000');
+    bctx.fillStyle = bgrad;
+    bctx.fillRect(0, 0, 32, 128);
+    const beamAlphaTex = new THREE.CanvasTexture(beamCanvas);
+    beamAlphaTex.needsUpdate = true;
+
+    const coneLen = 4.8;
+    const coneGeo = new THREE.ConeGeometry(1.12, coneLen, 20, 1, true);
+    coneGeo.translate(0, -coneLen / 2, 0);
+    coneGeo.rotateX(-Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      color: 0xffd57a,
+      alphaMap: beamAlphaTex,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+    this.hilltopSearchlightConeMat = coneMat;
+    const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+    coneMesh.position.set(0, 0, 0.11);
+    headGroup.add(coneMesh);
+  }
+
+  private syncHilltopVistaWeather(mode: WeatherVisualMode): void {
+    this.lastHilltopWeatherMode = mode;
+
+    // 1. Blizzard snow caps across west cliff ledges, 7 pine trees & hilltop roof!
+    const isBlizzard = mode === 'blizzard';
+    for (const m of this.cliffSnowMeshes) {
+      m.visible = isBlizzard;
+    }
+
+    // 2. Blackout dramatic contrast: valley streetlamps go dark while Hilltop Safe House & Cyan Fence blaze!
+    const isBlackout = mode === 'blackout';
+    const isBloodMoon = mode === 'blood_moon';
+    for (const m of this.hilltopWarmMats) {
+      m.emissiveIntensity = isBlackout ? 3.7 : 2.65;
+    }
+    for (const m of this.hilltopFenceMats) {
+      m.emissiveIntensity = isBlackout ? 4.4 : isBloodMoon ? 3.5 : 2.9;
+    }
+    if (this.hilltopSearchlightConeMat) {
+      this.hilltopSearchlightConeMat.color.setHex(isBloodMoon ? 0xff7a66 : 0xffd57a);
+      this.hilltopSearchlightConeMat.opacity = isBlackout ? 0.28 : isBloodMoon ? 0.24 : 0.2;
+    }
   }
 
   private buildStreetLampsAndProps(): void {
@@ -2190,8 +2707,8 @@ export class NeighborhoodDiorama {
       const labels: WorldLabelDef[] = [
         {
           id: 'lbl_home_gate',
-          position: new THREE.Vector3(HOME_GATE_POS.x, 2.55, HOME_GATE_POS.z),
-          text: '🏠 返回安全屋 [E]',
+          position: new THREE.Vector3(HOME_GATE_POS.x - 0.35, 3.08, HOME_GATE_POS.z),
+          text: '⛰️ 返回山顶安全屋 [E]',
           className: 'chip-full',
         },
       ];
@@ -2494,6 +3011,28 @@ export class NeighborhoodDiorama {
 
     // Keep boulevard streetlamp globes visually in sync with WeatherController (e.g. Blackout!)
     this.syncStreetLampBulbs(nowSec);
+
+    // Animate Hilltop Fortress Vista sweeping searchlight cone & cyan electric fence pulse orbs
+    if (this.hilltopSearchlightPivot) {
+      this.hilltopSearchlightPivot.rotation.y = Math.sin(nowSec * 0.62) * 0.52;
+    }
+    if (this.hilltopFencePulses.length > 0) {
+      const fx = 2.25;
+      const fz = 2.08;
+      for (const p of this.hilltopFencePulses) {
+        p.t = (p.t + dt * 0.24) % 1;
+        const u = p.t * 4;
+        if (u < 1) {
+          p.mesh.position.set(THREE.MathUtils.lerp(-fx, fx, u), 0.78, -fz);
+        } else if (u < 2) {
+          p.mesh.position.set(fx, 0.78, THREE.MathUtils.lerp(-fz, fz, u - 1));
+        } else if (u < 3) {
+          p.mesh.position.set(THREE.MathUtils.lerp(fx, -fx, u - 2), 0.78, fz);
+        } else {
+          p.mesh.position.set(-fx, 0.78, THREE.MathUtils.lerp(fz, -fz, u - 3));
+        }
+      }
+    }
   }
 
   public update(
@@ -2506,10 +3045,13 @@ export class NeighborhoodDiorama {
     if (this.batCooldown > 0) this.batCooldown = Math.max(0, this.batCooldown - safeDt);
     if (this.playerInvuln > 0) this.playerInvuln = Math.max(0, this.playerInvuln - safeDt);
 
-    // 0. Live weather mode sync (transforms 3D street weather immediately on day advance!)
+    // 0. Live weather mode sync (transforms 3D street weather & Hilltop Fortress Vista live on day advance!)
     const weatherMode = gameStore.getWeatherVisualMode();
     if (this.weatherCtrl.getMode() !== weatherMode) {
       this.weatherCtrl.setMode(weatherMode);
+    }
+    if (this.lastHilltopWeatherMode !== weatherMode) {
+      this.syncHilltopVistaWeather(weatherMode);
     }
 
     // 1. Move survivor cleanly across the commercial street & through physical shop doorways
@@ -2658,11 +3200,11 @@ export class NeighborhoodDiorama {
         ? '😷 防毒口罩生效中（免疫酸雨毒雾）· '
         : '';
 
-    // 1. Safe House Armored Return Gate
+    // 1. Mountain-Road Checkpoint Return Gate
     const distHome = Math.hypot(p.x - HOME_GATE_POS.x, p.z - HOME_GATE_POS.z);
     if (distHome < 1.85) {
       return {
-        hint: `${outdoorMaskPrefix}[E / 点击装甲门] 推着满车物资返回暖光安全屋（当前推车 ${gameStore.getCartCount()} / ${gameStore.getState().cartCapacity} 件）`,
+        hint: `${outdoorMaskPrefix}[E / 点击盘山道检查站] 沿盘山道推车返回山顶暖光安全屋（当前推车 ${gameStore.getCartCount()} / ${gameStore.getState().cartCapacity} 件）`,
         action: () => {
           sfx.playOpenFridge();
           gameEvents.emit('travel-scene', 'SafeHouseScene');
