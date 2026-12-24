@@ -20,14 +20,22 @@ export type ItemId =
   | 'chocolate_bar'
   | 'cat_food'
   | 'cat_can'
+  | 'pet_care_kit'
   | 'game_cart'
   | 'water_case'
   | 'water_jug'
   | 'gas_can'
   | 'battery_pack'
+  | 'solar_module'
   | 'alarm_clock'
+  | 'armor_plate'
+  | 'repair_toolbox'
+  | 'decor_materials'
   | 'medkit'
   | 'antibiotics'
+  | 'n95_mask'
+  | 'vitamin_pack'
+  | 'disinfectant'
   | 'toilet_paper'
   | 'shampoo_set'
   | 'fluffy_towel';
@@ -331,6 +339,21 @@ export const ITEMS: ItemDef[] = [
     description: '开罐瞬间小橘猫立刻小跑蹭腿，室内治愈值飙升。',
   },
   {
+    id: 'pet_care_kit',
+    name: '橘猫营养驱虫膏',
+    category: 'snack',
+    shelfRow: 1,
+    price: 92,
+    bulkQty: 4,
+    bulkPrice: 330,
+    foodDays: 0.2,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 13,
+    petTreat: true,
+    description: '药房专售宠物营养化毛膏与驱虫滴剂，守护家里小橘猫健健康康！',
+  },
+  {
     id: 'game_cart',
     name: '复古掌机卡带',
     category: 'snack',
@@ -375,7 +398,7 @@ export const ITEMS: ItemDef[] = [
     description: '专门用来煮火锅、焖大米饭和给橘猫换鲜水。',
   },
 
-  // ==================== 能源与应急五金架 (3种，2层) ====================
+  // ==================== 能源与应急五金架 (7种，2层) ====================
   {
     id: 'gas_can',
     name: '95#备用汽油桶',
@@ -405,6 +428,20 @@ export const ITEMS: ItemDef[] = [
     description: '零噪音备用电力，停电夜里照样亮起暖黄氛围灯。',
   },
   {
+    id: 'solar_module',
+    name: '折叠太阳能组件',
+    category: 'hardware',
+    shelfRow: 0,
+    price: 320,
+    bulkQty: 2,
+    bulkPrice: 590,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 9.5,
+    moodBonus: 6,
+    description: '高转化静音光伏发电板，接入水电机房后轻松实现末日绿色电力自由！',
+  },
+  {
     id: 'alarm_clock',
     name: '引怪发条闹钟',
     category: 'hardware',
@@ -418,8 +455,50 @@ export const ITEMS: ItemDef[] = [
     moodBonus: 2,
     description: '外出零元购神器！按 Q 扔向远处，叮铃铃把慢速丧尸引开。',
   },
+  {
+    id: 'armor_plate',
+    name: '装甲门加固钢板',
+    category: 'hardware',
+    shelfRow: 1,
+    price: 145,
+    bulkQty: 3,
+    bulkPrice: 395,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 5,
+    description: '重型合金防爆加固钢板，可在气闸装甲门一键满修耐久、稳挡尸潮拍门！',
+  },
+  {
+    id: 'repair_toolbox',
+    name: '精工五金工具箱',
+    category: 'hardware',
+    shelfRow: 1,
+    price: 130,
+    bulkQty: 2,
+    bulkPrice: 235,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 1.5,
+    moodBonus: 5,
+    description: '扳手电钻绝缘胶带一应俱全，维护安全屋水电设施的可靠帮手。',
+  },
+  {
+    id: 'decor_materials',
+    name: '全屋装潢建材包',
+    category: 'hardware',
+    shelfRow: 1,
+    price: 110,
+    bulkQty: 3,
+    bulkPrice: 298,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 8,
+    description: '实木饰面板、五金支架与暖光灯带套装，可在装扮工坊直接抵扣解锁任意家具装饰！',
+  },
 
-  // ==================== 红十字医药柜 (2种，2层) ====================
+  // ==================== 红十字医药柜 (5种，2层) ====================
   {
     id: 'medkit',
     name: '家庭应急急救箱',
@@ -447,6 +526,48 @@ export const ITEMS: ItemDef[] = [
     powerDays: 0,
     moodBonus: 8,
     description: '恒温避光保存的广谱消炎胶囊，末日硬通货级别的健康护盾。',
+  },
+  {
+    id: 'n95_mask',
+    name: '防毒过滤口罩',
+    category: 'med',
+    shelfRow: 1,
+    price: 68,
+    bulkQty: 5,
+    bulkPrice: 300,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 6,
+    description: '多层活性炭过滤防毒面罩，酸雨与毒雾天外出搜刮的安心护盾。',
+  },
+  {
+    id: 'vitamin_pack',
+    name: '复合维生素罐',
+    category: 'med',
+    shelfRow: 1,
+    price: 75,
+    bulkQty: 4,
+    bulkPrice: 270,
+    foodDays: 0.3,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 7,
+    description: '每日一粒维C+维D营养补剂，阴雨末日照样元气满满。',
+  },
+  {
+    id: 'disinfectant',
+    name: '医用消毒喷雾',
+    category: 'med',
+    shelfRow: 1,
+    price: 54,
+    bulkQty: 5,
+    bulkPrice: 240,
+    foodDays: 0,
+    waterDays: 0,
+    powerDays: 0,
+    moodBonus: 6,
+    description: '75% 医用酒精消毒大喷壶，每次外出满载归来气闸消杀必备。',
   },
 
   // ==================== 洗护纸品满仓墙 (3种，2层) ====================

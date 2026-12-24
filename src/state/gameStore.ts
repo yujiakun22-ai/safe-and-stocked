@@ -8,11 +8,16 @@ import {
   type DecorationId,
 } from '../data/decorations';
 import { ITEM_MAP, ITEMS, type ItemId } from '../data/items';
+import { SHOP_MAP, type ShopId } from '../data/locations';
 import type { SafeHouseFloor } from '../data/rooms';
 
 export type GamePhase = 'pre' | 'apocalypse';
-export type SceneKey = 'SafeHouseScene' | 'SupermarketScene';
+export type SceneKey = 'SafeHouseScene' | 'DistrictScene' | 'SupermarketScene';
 export type CameraMode = 'follow' | 'overview';
+
+function normalizeSceneKey(scene: SceneKey): 'SafeHouseScene' | 'DistrictScene' {
+  return scene === 'SupermarketScene' ? 'DistrictScene' : scene;
+}
 
 export interface DeliveryBox {
   id: string;
@@ -61,6 +66,7 @@ export interface GameState {
   placedDecorations: Partial<Record<string, DecorationId>>;
   decorRotations: Partial<Record<string, number>>; // quarter-turn steps 0 | 1 | 2 | 3
   decorActiveToggles: Partial<Record<string, boolean>>; // fireplace lit / vinyl playing
+  claimedBlueprintsToday: Partial<Record<ShopId, boolean>>;
 }
 
 export interface DerivedMetrics {
@@ -210,6 +216,7 @@ function createInitialState(): GameState {
     placedDecorations: getDefaultPlacedDecorations(),
     decorRotations: {},
     decorActiveToggles: { slot_lounge_fireplace: true },
+    claimedBlueprintsToday: {},
   };
 }
 
@@ -331,6 +338,17 @@ class GameStore {
         parsed.decorActiveToggles = { slot_lounge_fireplace: true };
       }
 
+      // Safe migration for Phase 2 commercial district fields & legacy scene key
+      if (parsed.currentScene === 'SupermarketScene') {
+        parsed.currentScene = 'DistrictScene';
+      } else if (parsed.currentScene !== 'SafeHouseScene' && parsed.currentScene !== 'DistrictScene') {
+        parsed.currentScene = 'SafeHouseScene';
+      }
+
+      if (!parsed.claimedBlueprintsToday || typeof parsed.claimedBlueprintsToday !== 'object') {
+        parsed.claimedBlueprintsToday = {};
+      }
+
       return parsed;
     } catch {
       return createInitialState();
@@ -378,7 +396,7 @@ class GameStore {
   }
 
   public setScene(scene: SceneKey): void {
-    this.state.currentScene = scene;
+    this.state.currentScene = normalizeSceneKey(scene);
     this.emit();
   }
 
@@ -699,7 +717,9 @@ class GameStore {
 
   public petCat(): { msg: string; moodGain: number } {
     const hasCatSnack =
-      (this.state.containers.snack_1.cat_can ?? 0) > 0 || (this.state.containers.snack_1.cat_food ?? 0) > 0;
+      (this.state.containers.snack_1.cat_can ?? 0) > 0 ||
+      (this.state.containers.snack_1.cat_food ?? 0) > 0 ||
+      (this.state.containers.snack_1.pet_care_kit ?? 0) > 0;
     const cozyBonus = this.state.pettedToday ? 0 : this.getCozyMoodBonus();
     const gain = (this.state.pettedToday ? 2 : hasCatSnack ? 10 : 6) + cozyBonus;
     this.state.pettedToday = true;
@@ -990,12 +1010,14 @@ class GameStore {
   }
 
   /**
-   * Unlocks a safe-house decoration via pre-apocalypse cash or apocalypse barter
-   * (instant_noodles / iced_cola / toilet_paper).
+   * Unlocks a safe-house decoration via:
+   * - 'cash': pre-apocalypse cash purchase
+   * - 'barter': instant_noodles / iced_cola / toilet_paper trade
+   * - 'materials': consumes 1× decor_materials (works in both pre-apocalypse & apocalypse)
    */
   public unlockDecoration(
     decorId: DecorationId,
-    method: 'cash' | 'barter'
+    method: 'cash' | 'barter' | 'materials'
   ): { ok: boolean; msg: string } {
     const def = DECORATION_MAP[decorId];
     if (!def) {
@@ -1003,6 +1025,22 @@ class GameStore {
     }
     if (this.state.unlockedDecorations.includes(decorId)) {
       return { ok: false, msg: `【${def.name}】已在你的装饰目录中，随时可免费摆放！` };
+    }
+
+    if (method === 'materials') {
+      if (this.getTotalItemCount('decor_materials') < 1) {
+        return {
+          ok: false,
+          msg: '库存不足！需要至少 1 份【全屋装潢建材包】（可在铁匠铺五金建材搜集）才能直接抵扣解锁',
+        };
+      }
+      this.consumeItemAnywhere('decor_materials', 1);
+      this.state.unlockedDecorations.push(decorId);
+      this.emit();
+      return {
+        ok: true,
+        msg: `🪵 消耗 1 份【全屋装潢建材包】解锁【${def.name}】（温馨度 +${def.cozyBonus}），已收入装修目录！`,
+      };
     }
 
     if (method === 'cash') {
@@ -1225,6 +1263,74 @@ class GameStore {
     }
   }
 
+  /**
+   * Once per shop per day: claims a hidden free decoration blueprint from Pharmacy or Hardware backroom.
+   * If every decoration in that shop's blueprintPool is already unlocked, awards 1× decor_materials instead!
+   */
+  public claimShopBlueprint(shopId: ShopId): { ok: boolean; msg: string; decorId?: DecorationId } {
+    const shop = SHOP_MAP[shopId];
+    if (!shop || !shop.blueprintPool || shop.blueprintPool.length === 0) {
+      return { ok: false, msg: '这家店铺暂无可搜寻的隐藏装修蓝图' };
+    }
+    if (this.state.claimedBlueprintsToday[shopId]) {
+      return {
+        ok: false,
+        msg: `📐 今天已经在【${shop.name}】领取过隐藏设计蓝图啦，明天再来寻宝吧！`,
+      };
+    }
+
+    this.state.claimedBlueprintsToday[shopId] = true;
+    const nextDecorId = shop.blueprintPool.find((id) => !this.state.unlockedDecorations.includes(id));
+
+    if (nextDecorId) {
+      this.state.unlockedDecorations.push(nextDecorId);
+      const def = DECORATION_MAP[nextDecorId];
+      this.state.mood = Math.min(100, this.state.mood + 3);
+      this.emit();
+      return {
+        ok: true,
+        decorId: nextDecorId,
+        msg: `📐 在【${shop.name}】后仓找到绝版装修蓝图！免费解锁【${def?.name ?? nextDecorId}】（温馨度 +${def?.cozyBonus ?? 0}）！`,
+      };
+    }
+
+    // All blueprints from this shop already owned — award 1× decor_materials directly into containers/cart
+    const reward = this.depositItem('decor_materials', 1, true);
+    const destNote =
+      reward.toCart > 0 ? '已装入随身推车' : '已直存安全屋五金架';
+    this.state.mood = Math.min(100, this.state.mood + 2);
+    this.emit();
+    return {
+      ok: true,
+      msg: `📐 【${shop.name}】全部装修蓝图均已集齐！改获 1 份【全屋装潢建材包】（${destNote}）！`,
+    };
+  }
+
+  /**
+   * Consumes 1× armor_plate from containers or cart to restore airlock armored door integrity to 100%.
+   */
+  public repairDoorWithPlate(): { ok: boolean; msg: string } {
+    if (this.state.doorIntegrity >= 100) {
+      return { ok: false, msg: '三级装甲门当前完好无损（100%），无需加固！' };
+    }
+    if (this.getTotalItemCount('armor_plate') < 1) {
+      return {
+        ok: false,
+        msg: '库存不足！需要至少 1 份【装甲门加固钢板】（可在铁匠铺五金建材搜集）才能满修装甲门',
+      };
+    }
+
+    this.consumeItemAnywhere('armor_plate', 1);
+    const prevIntegrity = this.state.doorIntegrity;
+    this.state.doorIntegrity = 100;
+    this.state.mood = Math.min(100, this.state.mood + 4);
+    this.emit();
+    return {
+      ok: true,
+      msg: `🛡️ 焊上【装甲门加固钢板】！三级防盗门耐久从 ${prevIntegrity}% 一键满修至 100%（幸福度 +4%）`,
+    };
+  }
+
   public consumeAlarmClock(): boolean {
     if ((this.state.cart.alarm_clock ?? 0) > 0) {
       this.state.cart.alarm_clock! -= 1;
@@ -1257,6 +1363,7 @@ class GameStore {
     this.state.bathedToday = false;
     this.state.radioUsedToday = false;
     this.state.peepholeUsedToday = false;
+    this.state.claimedBlueprintsToday = {};
     this.decorInteractedToday.clear();
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)

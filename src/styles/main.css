@@ -1311,6 +1311,23 @@ kbd {
   opacity: 0.66;
 }
 
+.decor-btn-materials,
+.px-btn-materials {
+  background: linear-gradient(135deg, #2fb872 0%, #d97a26 100%);
+  border-color: rgba(196, 255, 214, 0.78);
+  color: #fffef8;
+  box-shadow:
+    0 0 16px rgba(82, 232, 152, 0.36),
+    inset 0 1px 0 rgba(255, 252, 230, 0.42);
+}
+
+.decor-btn-materials:hover,
+.px-btn-materials:hover {
+  background: linear-gradient(135deg, #38cf82 0%, #eb8a2e 100%);
+  border-color: rgba(226, 255, 234, 0.94);
+  box-shadow: 0 0 22px rgba(96, 242, 164, 0.54);
+}
+
 .decor-footer {
   padding: 6px 9px;
   background: rgba(12, 18, 28, 0.66);
@@ -1598,6 +1615,17 @@ kbd {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 204, 118, 0.32) transparent;
+}
+
+.codex-grid::-webkit-scrollbar {
+  width: 6px;
+}
+
+.codex-grid::-webkit-scrollbar-thumb {
+  background: rgba(255, 204, 118, 0.32);
+  border-radius: 999px;
 }
 
 .codex-card {
@@ -1884,6 +1912,67 @@ kbd {
   font-size: 14px;
   line-height: 1.65;
   color: #dbe5f2;
+}
+
+/* ==================== Smooth Door Walk-Out / Walk-In Transition Curtain ==================== */
+.scene-transition-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 48%, rgba(18, 28, 44, 0.88) 0%, rgba(7, 11, 18, 0.97) 100%);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  transition: opacity 0.15s ease-out;
+}
+
+.scene-transition-curtain.visible {
+  opacity: 1;
+}
+
+.scene-transition-curtain.fading-out {
+  opacity: 0;
+  transition: opacity 0.22s ease-in;
+}
+
+.scene-transition-curtain.hidden {
+  display: none;
+}
+
+.transition-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 26px;
+  border-radius: 999px;
+  background: linear-gradient(145deg, rgba(34, 46, 66, 0.94) 0%, rgba(15, 22, 35, 0.97) 100%);
+  border: 1.5px solid rgba(255, 212, 138, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 226, 0.32),
+    0 20px 56px rgba(0, 0, 0, 0.72),
+    0 0 36px rgba(255, 192, 92, 0.28);
+  transform: scale(0.94);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.scene-transition-curtain.visible .transition-card {
+  transform: scale(1);
+}
+
+.transition-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.transition-label {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fff4dd;
+  text-shadow: 0 0 14px rgba(255, 206, 114, 0.35);
 }
 
 /* ==================== Compact 1280×720 & 1440×900 Viewport Tuning ==================== */

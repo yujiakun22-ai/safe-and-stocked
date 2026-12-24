@@ -4,17 +4,24 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { DECOR_SLOTS, DECOR_SLOT_MAP } from '../data/decorations';
+import { HOME_GATE_POS, SHOP_MAP, type DistrictLocationId, type ShopId } from '../data/locations';
 import { ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
 import { gameEvents } from '../events/gameEvents';
 import { gameStore, type CameraMode, type SceneKey } from '../state/gameStore';
 import { renderAllItemThumbnails } from './itemThumbnails';
+import { NeighborhoodDiorama } from './NeighborhoodDiorama';
 import { SafeHouseDiorama, type WorldLabelDef } from './SafeHouseDiorama';
-import { SupermarketDiorama } from './SupermarketDiorama';
+
+type ActiveScene = 'SafeHouseScene' | 'DistrictScene';
 
 const GROUND_OVERVIEW_LOOK = new THREE.Vector3(-0.8, 0.9, 0.1);
 const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
-const MARKET_OVERVIEW_LOOK = new THREE.Vector3(1.1, 0.55, 0.05);
+const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.8, 0.0);
 const ZERO_VEC = new THREE.Vector3(0, 0, 0);
+
+function normalizeSceneKey(target: SceneKey): ActiveScene {
+  return target === 'SupermarketScene' ? 'DistrictScene' : target;
+}
 
 function isTextInputElement(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
@@ -33,12 +40,16 @@ export class DioramaEngine {
   private bloomPass: UnrealBloomPass;
 
   private safeHouse: SafeHouseDiorama;
-  private supermarket: SupermarketDiorama;
-  private activeScene: SceneKey = 'SafeHouseScene';
+  private district: NeighborhoodDiorama;
+  private activeScene: ActiveScene = 'SafeHouseScene';
+  private isTransitioning = false;
+  private transitionTimer: number | null = null;
 
-  // Glasses-free 3D parallax + room-aware follow camera + overview + wheel zoom + drag pan rig
+  // Glasses-free 3D parallax + room/shop-aware follow camera + overview + wheel zoom + drag pan rig
   private cameraMode: CameraMode = 'follow';
   private followZoom = 0.56;
+  private districtFollowZoomOverride: number | null = null;
+  private lastDistrictActiveShop: ShopId | null = null;
   private temporaryFocusTarget: THREE.Vector3 | null = null;
   private temporaryFocusZoom: number | null = null;
   private suppressCameraModeEvent = false;
@@ -70,7 +81,7 @@ export class DioramaEngine {
     this.container = container;
     this.labelsLayer = labelsLayer;
 
-    // 1. Pre-render 144x144 studio-lit transparent 3D thumbnails for all items & decorations
+    // 1. Pre-render 144x144 studio-lit transparent 3D thumbnails for all 38 items & 20 decorations
     renderAllItemThumbnails();
 
     // 2. Setup crisp WebGL renderer with cinematic tone mapping & soft shadows
@@ -87,13 +98,13 @@ export class DioramaEngine {
     container.prepend(this.renderer.domElement);
 
     // 3. Low-FOV isometric perspective camera for genuine glasses-free 3D depth!
-    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 140);
+    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 160);
 
-    // 4. Build both glowing 3D dioramas
+    // 4. Build both glowing 3D dioramas (Multi-Floor Safe House + Seamless Commercial Street)
     this.safeHouse = new SafeHouseDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
-    this.supermarket = new SupermarketDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
+    this.district = new NeighborhoodDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
 
-    // Initialize camera state from persisted gameStore cameraMode (defaults to 'follow' for crisp room close-up!)
+    // Initialize camera state from persisted gameStore cameraMode (defaults to 'follow' for crisp close-up!)
     this.cameraMode = gameStore.getState().cameraMode;
     this.snapCameraForSafeHouse();
     this.updateCameraRig(1);
@@ -113,7 +124,7 @@ export class DioramaEngine {
     this.animate();
   }
 
-  private computeFollowLookTarget(): THREE.Vector3 {
+  private computeSafeHouseFollowLook(): THREE.Vector3 {
     const focus = this.safeHouse.getPlayerFocusState();
     const room = focus.roomId ? ROOM_MAP[focus.roomId] : undefined;
     if (room) {
@@ -126,7 +137,29 @@ export class DioramaEngine {
     return new THREE.Vector3(focus.position.x, focus.position.y + 0.85, focus.position.z);
   }
 
-  private getOverviewLookForActiveFloor(): THREE.Vector3 {
+  private computeDistrictFollowTarget(): { look: THREE.Vector3; defaultZoom: number; activeShop: ShopId | null } {
+    const focus = this.district.getPlayerFocusState();
+    if (focus.activeShop !== null) {
+      const shop = SHOP_MAP[focus.activeShop];
+      return {
+        look: new THREE.Vector3(
+          focus.position.x * 0.65 + shop.centerX * 0.35,
+          0.85,
+          focus.position.z * 0.65 + shop.centerZ * 0.35
+        ),
+        defaultZoom: 0.5,
+        activeShop: focus.activeShop,
+      };
+    }
+
+    return {
+      look: new THREE.Vector3(focus.position.x, 0.85, focus.position.z - 0.8),
+      defaultZoom: 0.62,
+      activeShop: null,
+    };
+  }
+
+  private getOverviewLookForSafeHouse(): THREE.Vector3 {
     return this.safeHouse.getActiveFloor() === 'ground' ? GROUND_OVERVIEW_LOOK : BASEMENT_OVERVIEW_LOOK;
   }
 
@@ -137,15 +170,38 @@ export class DioramaEngine {
     this.currentPanOffset.set(0, 0, 0);
 
     if (this.cameraMode === 'follow') {
-      const look = this.computeFollowLookTarget();
+      const look = this.computeSafeHouseFollowLook();
       this.targetLook.copy(look);
       this.currentLook.copy(look);
       this.targetZoom = this.followZoom;
       this.currentZoom = this.followZoom;
     } else {
-      const overview = this.getOverviewLookForActiveFloor();
+      const overview = this.getOverviewLookForSafeHouse();
       this.targetLook.copy(overview);
       this.currentLook.copy(overview);
+      this.targetZoom = 1.0;
+      this.currentZoom = 1.0;
+    }
+  }
+
+  private snapCameraForDistrict(): void {
+    this.temporaryFocusTarget = null;
+    this.temporaryFocusZoom = null;
+    this.districtFollowZoomOverride = null;
+    this.targetPanOffset.set(0, 0, 0);
+    this.currentPanOffset.set(0, 0, 0);
+
+    const { look, defaultZoom, activeShop } = this.computeDistrictFollowTarget();
+    this.lastDistrictActiveShop = activeShop;
+
+    if (this.cameraMode === 'follow') {
+      this.targetLook.copy(look);
+      this.currentLook.copy(look);
+      this.targetZoom = defaultZoom;
+      this.currentZoom = defaultZoom;
+    } else {
+      this.targetLook.copy(DISTRICT_OVERVIEW_LOOK);
+      this.currentLook.copy(DISTRICT_OVERVIEW_LOOK);
       this.targetZoom = 1.0;
       this.currentZoom = 1.0;
     }
@@ -159,15 +215,22 @@ export class DioramaEngine {
     gameStore.setCameraMode(mode);
 
     if (mode === 'follow') {
-      if (resetFollowZoom) this.followZoom = 0.56;
-      this.targetZoom = this.followZoom;
       if (this.activeScene === 'SafeHouseScene') {
-        this.targetLook.copy(this.computeFollowLookTarget());
+        if (resetFollowZoom) this.followZoom = 0.56;
+        this.targetZoom = this.followZoom;
+        this.targetLook.copy(this.computeSafeHouseFollowLook());
+      } else {
+        if (resetFollowZoom) this.districtFollowZoomOverride = null;
+        const { look, defaultZoom } = this.computeDistrictFollowTarget();
+        this.targetLook.copy(look);
+        this.targetZoom = this.districtFollowZoomOverride ?? defaultZoom;
       }
     } else {
       this.targetZoom = 1.0;
       if (this.activeScene === 'SafeHouseScene') {
-        this.targetLook.copy(this.getOverviewLookForActiveFloor());
+        this.targetLook.copy(this.getOverviewLookForSafeHouse());
+      } else {
+        this.targetLook.copy(DISTRICT_OVERVIEW_LOOK);
       }
     }
 
@@ -189,28 +252,26 @@ export class DioramaEngine {
       e.preventDefault();
     });
 
-    // Mouse Wheel Zoom with seamless Follow <-> Overview auto-switching in SafeHouseScene
+    // Mouse Wheel Zoom with seamless Follow <-> Overview auto-switching in BOTH SafeHouse & Commercial Street!
     canvas.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
         const rawDelta = Math.sign(e.deltaY) * Math.min(0.14, Math.max(0.055, Math.abs(e.deltaY) * 0.001));
-
-        if (this.activeScene !== 'SafeHouseScene') {
-          this.targetZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.45, 1.3);
-          return;
-        }
-
         const nextZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.42, 1.3);
 
         if (this.cameraMode === 'follow') {
-          // Scrolling out past 0.90 seamlessly auto-switches into full-floor Overview!
+          // Scrolling out past 0.90 seamlessly auto-switches into full-floor / full-street Overview!
           if (rawDelta > 0 && nextZoom > 0.9) {
             this.applyCameraMode('overview', false, true);
             this.targetZoom = THREE.MathUtils.clamp(nextZoom, 0.92, 1.3);
           } else {
             const clamped = THREE.MathUtils.clamp(nextZoom, 0.42, 0.85);
-            this.followZoom = clamped;
+            if (this.activeScene === 'SafeHouseScene') {
+              this.followZoom = clamped;
+            } else {
+              this.districtFollowZoomOverride = clamped;
+            }
             if (this.temporaryFocusZoom !== null) {
               this.temporaryFocusZoom = clamped;
             }
@@ -219,7 +280,12 @@ export class DioramaEngine {
         } else {
           // Scrolling back in past 0.82 re-engages crisp Follow-Cam!
           if (rawDelta < 0 && nextZoom < 0.82 && !this.temporaryFocusTarget) {
-            this.followZoom = THREE.MathUtils.clamp(nextZoom, 0.42, 0.8);
+            const clamped = THREE.MathUtils.clamp(nextZoom, 0.42, 0.8);
+            if (this.activeScene === 'SafeHouseScene') {
+              this.followZoom = clamped;
+            } else {
+              this.districtFollowZoomOverride = clamped;
+            }
             this.applyCameraMode('follow', false, true);
           } else {
             this.targetZoom = nextZoom;
@@ -293,7 +359,7 @@ export class DioramaEngine {
     });
 
     canvas.addEventListener('click', (e) => {
-      if (e.button !== 0 || this.isPanning) return;
+      if (e.button !== 0 || this.isPanning || this.isTransitioning) return;
       const rect = canvas.getBoundingClientRect();
       this.mouseNDC.set(
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -303,7 +369,6 @@ export class DioramaEngine {
       if (hits.length === 0) return;
 
       if (this.activeScene === 'SafeHouseScene') {
-        // In Decor Mode, prioritize glowing slot targets so rugs beneath furniture remain effortlessly clickable!
         if (this.safeHouse.decorRenderer.isDecorMode()) {
           const decorHit = hits.find((h) => this.safeHouse.decorRenderer.targetMap.has(h.object));
           if (decorHit) {
@@ -327,8 +392,10 @@ export class DioramaEngine {
         }
       } else {
         const hitObj = hits[0].object;
-        const target = this.supermarket.targetMap.get(hitObj);
-        if (target) this.supermarket.handleObjectClick(target);
+        const target = this.district.targetMap.get(hitObj);
+        if (target) {
+          this.district.handleObjectClick(target);
+        }
       }
     });
 
@@ -341,21 +408,26 @@ export class DioramaEngine {
       }
       this.keysDown.add(k);
 
-      // Phase 1 Safe House Hotkeys (V = Follow/Overview, B = Decor Mode, 1 = Ground, 2 = Basement)
-      if (!e.repeat && this.activeScene === 'SafeHouseScene') {
+      if (!e.repeat && !this.isTransitioning) {
+        // Hotkey V works in BOTH SafeHouseScene and DistrictScene!
         if (k === 'v') {
           const next: CameraMode = this.cameraMode === 'follow' ? 'overview' : 'follow';
           gameEvents.emit('camera-mode', next);
-        } else if (k === 'b') {
-          const nextDecor = !this.safeHouse.decorRenderer.isDecorMode();
-          gameEvents.emit('toggle-decor-mode', nextDecor);
-        } else if (k === '1') {
-          if (this.safeHouse.getActiveFloor() !== 'ground') {
-            gameEvents.emit('switch-floor', 'ground');
-          }
-        } else if (k === '2') {
-          if (this.safeHouse.getActiveFloor() !== 'basement') {
-            gameEvents.emit('switch-floor', 'basement');
+          return;
+        }
+
+        if (this.activeScene === 'SafeHouseScene') {
+          if (k === 'b') {
+            const nextDecor = !this.safeHouse.decorRenderer.isDecorMode();
+            gameEvents.emit('toggle-decor-mode', nextDecor);
+          } else if (k === '1') {
+            if (this.safeHouse.getActiveFloor() !== 'ground') {
+              gameEvents.emit('switch-floor', 'ground');
+            }
+          } else if (k === '2') {
+            if (this.safeHouse.getActiveFloor() !== 'basement') {
+              gameEvents.emit('switch-floor', 'basement');
+            }
           }
         }
       }
@@ -373,7 +445,7 @@ export class DioramaEngine {
 
     gameStore.subscribe(() => {
       this.safeHouse.syncWithStore();
-      this.supermarket.syncCartVisual();
+      this.district.syncCartVisual();
     });
 
     gameEvents.on('switch-floor', (floor: SafeHouseFloor) => {
@@ -394,10 +466,10 @@ export class DioramaEngine {
 
       if (this.activeScene === 'SafeHouseScene') {
         if (this.cameraMode === 'overview') {
-          this.targetLook.copy(this.getOverviewLookForActiveFloor());
+          this.targetLook.copy(this.getOverviewLookForSafeHouse());
           this.targetZoom = 1.0;
         } else {
-          this.targetLook.copy(this.computeFollowLookTarget());
+          this.targetLook.copy(this.computeSafeHouseFollowLook());
           this.targetZoom = this.followZoom;
         }
       }
@@ -410,6 +482,10 @@ export class DioramaEngine {
 
     gameEvents.on('focus-room', (target: RoomId | 'overview') => {
       this.applyRoomFocus(target);
+    });
+
+    gameEvents.on('focus-district-shop', (target: DistrictLocationId | 'overview') => {
+      this.applyDistrictShopFocus(target);
     });
 
     gameEvents.on('toggle-decor-mode', (explicit?: boolean) => {
@@ -452,7 +528,6 @@ export class DioramaEngine {
         gameEvents.emit('switch-floor', slot.floor);
       }
 
-      // Smooth close-up focus right on the selected decoration slot so decorating looks crisp & magical!
       const focusY = slot.category === 'wall' ? slot.y : slot.y + 0.72;
       this.temporaryFocusTarget = new THREE.Vector3(slot.x, focusY, slot.z);
       this.temporaryFocusZoom = 0.48;
@@ -472,20 +547,26 @@ export class DioramaEngine {
     });
 
     gameEvents.on('travel-scene', (target) => {
-      this.switchScene(target);
+      this.switchScene(target, false);
     });
 
     gameEvents.on('day-advanced', () => {
       this.safeHouse.syncWithStore();
-      this.supermarket.rebuild();
+      this.district.rebuild();
     });
 
     gameEvents.on('game-reset', () => {
+      if (this.transitionTimer !== null) {
+        window.clearTimeout(this.transitionTimer);
+        this.transitionTimer = null;
+      }
+      this.isTransitioning = false;
       this.cameraMode = gameStore.getState().cameraMode;
       this.followZoom = 0.56;
+      this.districtFollowZoomOverride = null;
       this.safeHouse.resetToDefaultFloor();
-      this.supermarket.rebuild();
-      this.switchScene('SafeHouseScene');
+      this.district.rebuild();
+      this.switchScene('SafeHouseScene', true);
     });
   }
 
@@ -513,6 +594,38 @@ export class DioramaEngine {
     this.targetPanOffset.set(0, 0, 0);
   }
 
+  private applyDistrictShopFocus(target: DistrictLocationId | 'overview'): void {
+    if (this.activeScene !== 'DistrictScene') return;
+
+    if (target === 'overview') {
+      this.applyCameraMode('overview', false, true);
+      return;
+    }
+
+    if (target === 'street') {
+      this.applyCameraMode('follow', true, true);
+      return;
+    }
+
+    if (target === 'home_gate') {
+      this.temporaryFocusTarget = new THREE.Vector3(HOME_GATE_POS.x, 0.9, HOME_GATE_POS.z);
+      this.temporaryFocusZoom = 0.58;
+      this.targetLook.copy(this.temporaryFocusTarget);
+      this.targetZoom = 0.58;
+      this.targetPanOffset.set(0, 0, 0);
+      return;
+    }
+
+    const shop = SHOP_MAP[target];
+    if (!shop) return;
+
+    this.temporaryFocusTarget = new THREE.Vector3(shop.centerX, 1.0, shop.centerZ + 0.6);
+    this.temporaryFocusZoom = 0.54;
+    this.targetLook.copy(this.temporaryFocusTarget);
+    this.targetZoom = 0.54;
+    this.targetPanOffset.set(0, 0, 0);
+  }
+
   private applyFloorPan(dx: number, dy: number): void {
     const forward = new THREE.Vector3();
     this.camera.getWorldDirection(forward);
@@ -531,10 +644,10 @@ export class DioramaEngine {
     this.targetPanOffset.addScaledVector(forward, dy * panScale);
 
     const isHome = this.activeScene === 'SafeHouseScene';
-    const minX = isHome ? -13.5 : -6.5;
-    const maxX = isHome ? 11.5 : 8.5;
-    const minZ = isHome ? -6.8 : -5.5;
-    const maxZ = isHome ? 6.8 : 5.5;
+    const minX = isHome ? -13.5 : -14.5;
+    const maxX = isHome ? 11.5 : 14.5;
+    const minZ = isHome ? -6.8 : -7.0;
+    const maxZ = isHome ? 6.8 : 6.8;
 
     const clampedX = THREE.MathUtils.clamp(this.targetLook.x + this.targetPanOffset.x, minX, maxX);
     const clampedZ = THREE.MathUtils.clamp(this.targetLook.z + this.targetPanOffset.z, minZ, maxZ);
@@ -543,23 +656,50 @@ export class DioramaEngine {
     this.targetPanOffset.y = 0;
   }
 
-  private switchScene(target: SceneKey): void {
-    this.activeScene = target;
-    gameStore.setScene(target);
+  private switchScene(target: SceneKey, immediate = false): void {
+    const normalized = normalizeSceneKey(target);
+
+    if (immediate) {
+      this.commitSceneSwitch(normalized);
+      return;
+    }
+
+    if (normalized === this.activeScene || this.isTransitioning) return;
+
+    this.isTransitioning = true;
+    const label =
+      normalized === 'DistrictScene'
+        ? '推开三级装甲门 · 步入微缩商业街'
+        : '推车驶入气闸 · 返回暖光安全屋';
+    gameEvents.emit('scene-transition', { to: normalized, label });
+
+    this.transitionTimer = window.setTimeout(() => {
+      this.transitionTimer = null;
+      this.commitSceneSwitch(normalized);
+      this.isTransitioning = false;
+    }, 160);
+  }
+
+  private commitSceneSwitch(normalized: ActiveScene): void {
+    this.activeScene = normalized;
+    gameStore.setScene(normalized);
     this.clearWorldLabels();
     this.targetPanOffset.set(0, 0, 0);
     this.currentPanOffset.set(0, 0, 0);
     this.temporaryFocusTarget = null;
     this.temporaryFocusZoom = null;
 
-    if (target === 'SafeHouseScene') {
+    if (normalized === 'SafeHouseScene') {
       this.cameraMode = gameStore.getState().cameraMode;
       this.safeHouse.syncWithStore();
       this.snapCameraForSafeHouse();
       this.renderPass.scene = this.safeHouse.scene;
+
       this.suppressCameraModeEvent = true;
       gameEvents.emit('camera-mode', this.cameraMode);
       this.suppressCameraModeEvent = false;
+      gameEvents.emit('current-room-changed', this.safeHouse.getPlayerFocusState().roomId);
+
       if (window.innerWidth >= 1060 && !this.safeHouse.decorRenderer.isDecorMode()) {
         gameEvents.emit('open-inspector', 'freezer_1');
       }
@@ -567,14 +707,19 @@ export class DioramaEngine {
       if (this.safeHouse.decorRenderer.isDecorMode()) {
         gameEvents.emit('toggle-decor-mode', false);
       }
-      this.targetLook.copy(MARKET_OVERVIEW_LOOK);
-      this.currentLook.copy(MARKET_OVERVIEW_LOOK);
-      this.targetZoom = 1.0;
-      this.currentZoom = 1.0;
       gameEvents.emit('close-inspector');
-      this.supermarket.rebuild();
-      this.renderPass.scene = this.supermarket.scene;
+      this.cameraMode = gameStore.getState().cameraMode;
+      this.district.rebuild();
+      this.snapCameraForDistrict();
+      this.renderPass.scene = this.district.scene;
+
+      this.suppressCameraModeEvent = true;
+      gameEvents.emit('camera-mode', this.cameraMode);
+      this.suppressCameraModeEvent = false;
+      gameEvents.emit('district-location-changed', this.district.getPlayerFocusState().locationId);
     }
+
+    this.updateCameraRig(1);
     this.handleResize();
   }
 
@@ -583,7 +728,7 @@ export class DioramaEngine {
     const list =
       this.activeScene === 'SafeHouseScene'
         ? this.safeHouse.getInteractiveMeshes()
-        : this.supermarket.interactiveMeshes;
+        : this.district.getInteractiveMeshes();
     return this.raycaster.intersectObjects(list, false);
   }
 
@@ -606,18 +751,19 @@ export class DioramaEngine {
 
     const aspect = Math.max(0.75, this.camera.aspect || 1.38);
     const isHome = this.activeScene === 'SafeHouseScene';
-    const refAspect = isHome ? 1.46 : 1.38;
+    const refAspect = isHome ? 1.46 : 1.52;
     const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
 
     const activeFloor = this.safeHouse.getActiveFloor();
-    const baseOverviewRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.0) : 28.4;
+    const baseOverviewRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.0) : 46.5;
     const overviewRadius = baseOverviewRadius * aspectScale;
     const radius = overviewRadius * this.currentZoom;
     this.lastCameraRadius = radius;
 
-    // Front-left isometric view: clearly reveals exterior street + vault door + 1F/2F split-level & B1 bunker!
-    const baseAzimuth = isHome ? -Math.PI * 0.14 : -Math.PI * 0.18;
-    const baseElevation = isHome ? 0.63 : 0.68;
+    // Safe House: front-left isometric view revealing exterior street + armored door + 1F/2F/B1 rooms
+    // Commercial Street: subtle front-right 3/4 view revealing east-facing Home Gate facade + all 3 north storefronts!
+    const baseAzimuth = isHome ? -Math.PI * 0.14 : Math.PI * 0.09;
+    const baseElevation = isHome ? 0.63 : 0.66;
 
     const parallaxDamp = 0.62 + 0.38 * Math.min(1, this.currentZoom);
     const az = baseAzimuth + this.smoothPointer.x * 0.095 * parallaxDamp;
@@ -634,6 +780,8 @@ export class DioramaEngine {
   }
 
   private computeScreenAlignedMovement(): { moveX: number; moveZ: number } {
+    if (this.isTransitioning) return { moveX: 0, moveZ: 0 };
+
     let sx = 0;
     let sy = 0;
     if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) sx -= 1;
@@ -717,16 +865,22 @@ export class DioramaEngine {
     this.lastTime = now;
 
     const { moveX, moveZ } = this.computeScreenAlignedMovement();
-    const interactPressed = this.queuedPress.has('e');
-    const stockAllPressed = this.queuedPress.has('r');
-    const alarmPressed = this.queuedPress.has('q');
-    const batPressed = this.queuedPress.has('f');
+    const interactPressed = !this.isTransitioning && this.queuedPress.has('e');
+    const stockAllPressed = !this.isTransitioning && this.queuedPress.has('r');
+    const alarmPressed = !this.isTransitioning && this.queuedPress.has('q');
+    const batPressed = !this.isTransitioning && this.queuedPress.has('f');
     this.queuedPress.clear();
 
     if (this.activeScene === 'SafeHouseScene') {
-      this.safeHouse.update(dt, { moveX, moveZ, interactPressed, stockAllPressed });
+      this.safeHouse.update(dt, {
+        moveX,
+        moveZ,
+        interactPressed,
+        stockAllPressed,
+        repairDoorPressed: batPressed,
+      });
 
-      // Room-aware Follow Camera & smooth WASD pan recovery!
+      // Room-aware Follow Camera & smooth WASD pan recovery
       if (this.cameraMode === 'follow') {
         if (moveX !== 0 || moveZ !== 0) {
           this.temporaryFocusTarget = null;
@@ -738,19 +892,45 @@ export class DioramaEngine {
           this.targetLook.copy(this.temporaryFocusTarget);
           this.targetZoom = this.temporaryFocusZoom ?? this.followZoom;
         } else {
-          this.targetLook.copy(this.computeFollowLookTarget());
+          this.targetLook.copy(this.computeSafeHouseFollowLook());
           this.targetZoom = this.followZoom;
         }
       } else if (!this.temporaryFocusTarget) {
-        this.targetLook.copy(this.getOverviewLookForActiveFloor());
+        this.targetLook.copy(this.getOverviewLookForSafeHouse());
       }
 
       this.updateCameraRig(Math.min(1, dt * 6.5));
       this.syncWorldLabels(this.safeHouse.getWorldLabels());
     } else {
+      this.district.update(dt, { moveX, moveZ, interactPressed, alarmPressed, batPressed });
+
+      // Shop-aware Follow Camera & Street Overview in DistrictScene!
+      if (this.cameraMode === 'follow') {
+        if (moveX !== 0 || moveZ !== 0) {
+          this.temporaryFocusTarget = null;
+          this.temporaryFocusZoom = null;
+          this.targetPanOffset.lerp(ZERO_VEC, Math.min(1, dt * 4.5));
+        }
+
+        const { look, defaultZoom, activeShop } = this.computeDistrictFollowTarget();
+        if (activeShop !== this.lastDistrictActiveShop) {
+          this.lastDistrictActiveShop = activeShop;
+          this.districtFollowZoomOverride = null;
+        }
+
+        if (this.temporaryFocusTarget) {
+          this.targetLook.copy(this.temporaryFocusTarget);
+          this.targetZoom = this.temporaryFocusZoom ?? defaultZoom;
+        } else {
+          this.targetLook.copy(look);
+          this.targetZoom = this.districtFollowZoomOverride ?? defaultZoom;
+        }
+      } else if (!this.temporaryFocusTarget) {
+        this.targetLook.copy(DISTRICT_OVERVIEW_LOOK);
+      }
+
       this.updateCameraRig(Math.min(1, dt * 6.5));
-      this.supermarket.update(dt, { moveX, moveZ, interactPressed, alarmPressed, batPressed });
-      this.syncWorldLabels(this.supermarket.getWorldLabels());
+      this.syncWorldLabels(this.district.getWorldLabels());
     }
 
     this.composer.render();

@@ -35,23 +35,24 @@ safe-and-stocked/
     │   └── main.css              # 暖调像素边框、大像素陈列面板与 HUD 样式
     ├── data/
     │   ├── rooms.ts              # 方案 3A 多层安全屋 9 间房坐标、楼层归属（1F/2F/B1）、高度与包围盒配置
+    │   ├── locations.ts          # 方案 2A 商业街与三栋实体屋（超市/24H药房/五金建材）坐标、货架与蓝图池
     │   ├── decorations.ts        # 20 件手办级 3D 装饰品目录与 17 个全屋可视化装扮锚点槽位
-    │   ├── items.ts              # 30 种核心囤货物资定义（7 大专类、价格、卡路里天数、幸福度、保鲜属性）
-    │   └── containers.ts         # 9 组专类储物容器规格（分布于 1F 与 B1，含红十字医药柜与洗护纸品满仓墙）
+    │   ├── items.ts              # 38 种核心囤货物资定义（含药房防护保健与五金光伏建材，7 大专类）
+    │   └── containers.ts         # 9 组专类储物容器规格（分布于 1F 与 B1，含扩容后的医药柜与五金架）
     ├── state/
-    │   └── gameStore.ts          # 核心状态管理、躺平天数与舒适度算法、楼层/视角/装饰持久化与老存档迁移
+    │   └── gameStore.ts          # 核心状态管理、躺平天数与舒适度算法、楼层/视角/装饰/蓝图持久化与老存档迁移
     ├── three/
     │   ├── materials.ts          # 高精 PBR 表面纹理（木地板、混凝土、雨夜石砖、肥牛纹理、可乐罐身等）
-    │   ├── itemModels.ts         # 30 种手办级 3D 微缩物资建模工厂
+    │   ├── itemModels.ts         # 38 种手办级 3D 微缩物资建模工厂
     │   ├── decorationModels.ts   # 20 种手办级 3D 家具/地毯/霓虹灯牌/摆件建模工厂
     │   ├── DecorationRenderer.ts # 装饰锚点光环、装扮模式选点、互动家具动画与分层光源管理
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
     │   ├── SafeHouseDiorama.ts   # 方案 3A 多层安全屋盒景（1F+2F 错层楼梯、B1 地下地堡、动态切墙与跨层货梯入库）
-    │   ├── SupermarketDiorama.ts # 3D 社区大超市盒景（灾前扫货 ↔ 灾后零元购 + 3D 丧尸红视野与闹钟/球棒）
-    │   └── DioramaEngine.ts      # Three.js WebGL + UnrealBloomPass + 跟随/全景双视角相机与射线拾取引擎
+    │   ├── NeighborhoodDiorama.ts# 方案 2A 微缩商业街盒景（自家装甲门 + 超市/药房/五金三栋屋顶掀开实体屋）
+    │   └── DioramaEngine.ts      # Three.js WebGL + UnrealBloomPass + 双场景跟随/全景相机、平滑过场与射线拾取
     └── ui/
-        └── UIController.ts       # 顶部仪表盘、楼层与视角导航、3D 陈列橱窗、装扮工坊抽屉、手机网购与图鉴
+        └── UIController.ts       # 顶部仪表盘、安全屋/商业街双模导航、3D 陈列橱窗、装扮工坊抽屉、手机网购与图鉴
 ```
 
 ---

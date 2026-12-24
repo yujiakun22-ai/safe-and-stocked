@@ -1,4 +1,5 @@
 import type { DecorationId } from '../data/decorations';
+import type { DistrictLocationId } from '../data/locations';
 import type { RoomId, SafeHouseFloor } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
 
@@ -27,6 +28,9 @@ type EventMap = {
   'select-decor-slot': string | null;
   'current-room-changed': RoomId | null;
   'decor-changed': { slotId: string; decorId: DecorationId | null };
+  'district-location-changed': DistrictLocationId;
+  'focus-district-shop': DistrictLocationId | 'overview';
+  'scene-transition': { to: SceneKey; label: string };
 };
 
 type Handler<T> = (payload: T) => void;

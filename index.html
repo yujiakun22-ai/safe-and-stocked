@@ -48,7 +48,7 @@
 
           <div class="stat-pill" title="已收集解锁的物资种类">
             <span class="stat-icon">📖</span>
-            <span id="stat-codex" class="stat-value">0/30</span>
+            <span id="stat-codex" class="stat-value">0/38</span>
           </div>
 
           <div id="cash-pill" class="stat-pill stat-cash" title="灾前采购资金">
@@ -171,7 +171,7 @@
         </div>
         <div class="bottom-right-controls">
           <span id="scene-badge" class="scene-badge">🏠 温馨安全屋</span>
-          <button id="btn-travel" class="px-btn px-btn-sm">🛒 前往超市</button>
+          <button id="btn-travel" class="px-btn px-btn-sm">🛍️ 外出商业街</button>
           <button id="btn-reset" class="px-btn px-btn-sm px-btn-subtle" title="重置存档重新开局">↺ 重开</button>
         </div>
       </footer>
@@ -214,7 +214,7 @@
             <span class="modal-emoji">📖</span>
             <div>
               <h2>全物资囤货图鉴 &amp; 满仓总账</h2>
-              <p id="codex-summary-line" class="modal-sub">点亮全部 30 种末日生活物资，打造终极爆仓安全屋！</p>
+              <p id="codex-summary-line" class="modal-sub">点亮全部 38 种末日生活物资，打造终极爆仓安全屋！</p>
             </div>
           </div>
           <button id="btn-close-codex" class="px-btn px-btn-icon">✕</button>
@@ -259,6 +259,14 @@
 
     <!-- Toast Notifications Stack -->
     <div id="toast-stack" class="toast-stack"></div>
+
+    <!-- Smooth Door Walk-Out / Walk-In Transition Curtain -->
+    <div id="scene-transition-curtain" class="scene-transition-curtain hidden">
+      <div class="transition-card">
+        <span id="transition-icon" class="transition-icon">🚪</span>
+        <span id="transition-label" class="transition-label">步入微缩商业街...</span>
+      </div>
+    </div>
 
     <!-- Dramatic Day / Apocalypse Transition Banner -->
     <div id="day-banner" class="day-banner hidden">

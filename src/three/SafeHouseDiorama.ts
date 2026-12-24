@@ -2291,7 +2291,7 @@ export class SafeHouseDiorama {
         break;
       case 'door':
         sfx.playOpenFridge();
-        gameEvents.emit('travel-scene', 'SupermarketScene');
+        gameEvents.emit('travel-scene', 'DistrictScene');
         break;
       case 'peephole':
         sfx.playOpenFridge();
@@ -2393,7 +2393,7 @@ export class SafeHouseDiorama {
         this.unboxPorchCrate();
         return;
       }
-      gameStore.notifyToast('推车是空的！点击 1F 气闸装甲门去超市扫货，或按 P 手机网购吧');
+      gameStore.notifyToast('推车是空的！点击 1F 气闸装甲门去商业街（超市/药房/五金店）扫货，或按 P 手机网购吧');
       return;
     }
 
@@ -2572,6 +2572,17 @@ export class SafeHouseDiorama {
     gameStore.notifyToast(res.msg);
   }
 
+  private triggerRepairDoor(): void {
+    const res = gameStore.repairDoorWithPlate();
+    if (res.ok) {
+      sfx.playFullChime();
+      this.onFloatMsg(new THREE.Vector3(-10.0, 2.65, 2.9), '🛡️ 装甲门加固至 100%！', '#8effb2');
+    } else {
+      sfx.playBonk();
+    }
+    gameStore.notifyToast(res.msg);
+  }
+
   private triggerHotBath(): void {
     const res = gameStore.takeHotBath();
     if (res.ok) {
@@ -2670,7 +2681,7 @@ export class SafeHouseDiorama {
       labels.push({
         id: 'lbl_door',
         position: new THREE.Vector3(-10.1, 3.85, 4.15),
-        text: isApoc ? '⚠️ 外出零元购' : '🛒 外出超市',
+        text: isApoc ? '⚠️ 街区零元购' : '🛍️ 外出商业街',
         className: isApoc ? 'chip-apoc' : 'chip-door',
       });
 
@@ -2844,7 +2855,13 @@ export class SafeHouseDiorama {
 
   public update(
     dt: number,
-    input: { moveX: number; moveZ: number; interactPressed: boolean; stockAllPressed: boolean }
+    input: {
+      moveX: number;
+      moveZ: number;
+      interactPressed: boolean;
+      stockAllPressed: boolean;
+      repairDoorPressed?: boolean;
+    }
   ): void {
     // 1. Move 3D toy survivor & cart smoothly with multi-floor & staircase collision handling
     if (input.moveX !== 0 || input.moveZ !== 0) {
@@ -3174,6 +3191,11 @@ export class SafeHouseDiorama {
     if (input.stockAllPressed) {
       this.performOneClickStockAll();
     }
+    if (input.repairDoorPressed && this.activeFloor === 'ground' && this.playerGroup.position.y < 1.15) {
+      if (this.playerGroup.position.distanceTo(new THREE.Vector3(-9.1, 0, 2.9)) < 1.95) {
+        this.triggerRepairDoor();
+      }
+    }
     if (input.interactPressed) {
       nearest.action?.();
     }
@@ -3202,15 +3224,21 @@ export class SafeHouseDiorama {
         }
 
         // 1F Airlock: Armored Vault Door
-        if (p.distanceTo(new THREE.Vector3(-9.1, 0, 2.9)) < 1.55) {
+        if (p.distanceTo(new THREE.Vector3(-9.1, 0, 2.9)) < 1.65) {
+          const canRepair = state.doorIntegrity < 100 && gameStore.getTotalItemCount('armor_plate') > 0;
+          const repairSuffix = canRepair
+            ? ' · [F] 用钢板加固装甲门'
+            : state.doorIntegrity < 100
+              ? `（耐久 ${state.doorIntegrity}% · 五金店可搜加固钢板）`
+              : '';
           return {
             hint:
-              state.phase === 'apocalypse'
-                ? '[E / 点击装甲门] 出门前往破败超市“零元购”补货'
-                : '[E / 点击装甲门] 出门推 3D 购物车逛社区大超市扫货',
+              (state.phase === 'apocalypse'
+                ? '[E / 点击装甲门] 推车步入雨夜商业街零元购（超市 / 24H药房 / 五金建材）'
+                : '[E / 点击装甲门] 推车步入微缩商业街逛店扫货（超市 / 24H药房 / 五金建材）') + repairSuffix,
             action: () => {
               sfx.playOpenFridge();
-              gameEvents.emit('travel-scene', 'SupermarketScene');
+              gameEvents.emit('travel-scene', 'DistrictScene');
             },
           };
         }

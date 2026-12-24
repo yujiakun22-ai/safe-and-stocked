@@ -9,9 +9,10 @@ import {
   type DecorInteractionKind,
 } from '../data/decorations';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
+import { SHOP_BUILDINGS, type DistrictLocationId } from '../data/locations';
 import { getRoomsByFloor, ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
 import { gameEvents } from '../events/gameEvents';
-import { gameStore, type CameraMode, type DerivedMetrics, type GameState } from '../state/gameStore';
+import { gameStore, type CameraMode, type DerivedMetrics, type GameState, type SceneKey } from '../state/gameStore';
 
 type RoomEventSource = 'peephole' | 'radio';
 type PhoneTab = 'shop' | 'sell' | 'decor';
@@ -33,11 +34,18 @@ export class UIController {
   private currentPlayerRoom: RoomId | null = null;
   private activeRoomEventSource: RoomEventSource | null = null;
 
+  private navSceneMode: 'SafeHouseScene' | 'DistrictScene' | null = null;
+  private currentDistrictLocation: DistrictLocationId = 'home_gate';
+  private activeDistrictFocus: DistrictLocationId | 'overview' = 'overview';
+
   private decorMode = false;
   private selectedDecorSlotId: string | null = null;
 
   private lastSafeDays = -1;
   private lastCozyScore = -1;
+
+  private transitionHoldTimer: number | null = null;
+  private transitionHideTimer: number | null = null;
 
   private elPhasePill = document.getElementById('phase-pill')!;
   private elSafeDaysCard = document.getElementById('safe-days-card')!;
@@ -54,7 +62,8 @@ export class UIController {
   private elStatCart = document.getElementById('stat-cart')!;
 
   private elRoomNavBar = document.getElementById('room-nav-bar')!;
-  private elNavRoomsGroup!: HTMLElement;
+  private elNavRoomsGroup: HTMLElement | null = null;
+  private elNavDistrictGroup: HTMLElement | null = null;
 
   private elInspectorPanel = document.getElementById('inspector-panel')!;
   private elInspectorTabs = document.getElementById('inspector-tabs')!;
@@ -109,13 +118,16 @@ export class UIController {
   private elBtnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 
   private elToastStack = document.getElementById('toast-stack')!;
+  private elTransitionCurtain = document.getElementById('scene-transition-curtain')!;
+  private elTransitionIcon = document.getElementById('transition-icon')!;
+  private elTransitionLabel = document.getElementById('transition-label')!;
   private elDayBanner = document.getElementById('day-banner')!;
   private elDayBannerTag = document.getElementById('day-banner-tag')!;
   private elDayBannerTitle = document.getElementById('day-banner-title')!;
   private elDayBannerDesc = document.getElementById('day-banner-desc')!;
 
   constructor() {
-    this.buildRoomNavBar();
+    this.rebuildNavBarForScene(gameStore.getState().currentScene === 'SafeHouseScene');
     this.bindEvents();
     gameStore.setToastHandler((msg) => this.showToast(msg));
 
@@ -143,7 +155,7 @@ export class UIController {
 
     gameEvents.on('textures-ready', () => {
       this.buildInspectorTabs();
-      if (!this.decorMode && window.innerWidth >= 1060) {
+      if (!this.decorMode && gameStore.getState().currentScene === 'SafeHouseScene' && window.innerWidth >= 1060) {
         this.openInspector('freezer_1');
       }
       if (this.decorMode) {
@@ -180,6 +192,21 @@ export class UIController {
 
     gameEvents.on('current-room-changed', (roomId) => {
       this.setCurrentPlayerRoom(roomId);
+    });
+
+    gameEvents.on('district-location-changed', (locationId) => {
+      this.currentDistrictLocation = locationId;
+      this.updateDistrictPillHighlights();
+      this.updateSceneBadge(gameStore.getState());
+    });
+
+    gameEvents.on('focus-district-shop', (target) => {
+      this.activeDistrictFocus = target;
+      this.updateDistrictPillHighlights();
+    });
+
+    gameEvents.on('scene-transition', ({ to, label }) => {
+      this.playSceneTransition(to, label);
     });
 
     gameEvents.on('toggle-decor-mode', (explicit) => {
@@ -308,8 +335,8 @@ export class UIController {
       if (this.decorMode) {
         gameEvents.emit('toggle-decor-mode', false);
       }
-      const target =
-        gameStore.getState().currentScene === 'SafeHouseScene' ? 'SupermarketScene' : 'SafeHouseScene';
+      const target: SceneKey =
+        gameStore.getState().currentScene === 'SafeHouseScene' ? 'DistrictScene' : 'SafeHouseScene';
       gameEvents.emit('travel-scene', target);
     });
 
@@ -325,6 +352,8 @@ export class UIController {
       }
       this.selectedDecorSlotId = null;
       this.currentPlayerRoom = null;
+      this.currentDistrictLocation = 'home_gate';
+      this.activeDistrictFocus = 'overview';
       this.setActiveRoomPill('overview');
       gameStore.resetGame();
       this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
@@ -372,6 +401,70 @@ export class UIController {
     });
   }
 
+  private playSceneTransition(to: SceneKey, label: string): void {
+    if (this.transitionHoldTimer !== null) {
+      window.clearTimeout(this.transitionHoldTimer);
+      this.transitionHoldTimer = null;
+    }
+    if (this.transitionHideTimer !== null) {
+      window.clearTimeout(this.transitionHideTimer);
+      this.transitionHideTimer = null;
+    }
+
+    this.elTransitionIcon.textContent = to === 'SafeHouseScene' ? '🏠' : '🚪';
+    this.elTransitionLabel.textContent = label || (to === 'SafeHouseScene' ? '返回暖光安全屋...' : '步入微缩商业街...');
+
+    this.elTransitionCurtain.classList.remove('hidden', 'fading-out', 'visible');
+    void this.elTransitionCurtain.offsetWidth;
+    this.elTransitionCurtain.classList.add('visible');
+
+    // Fade-in (150ms) + hold across midpoint (170ms) -> smooth fade-out (220ms)
+    this.transitionHoldTimer = window.setTimeout(() => {
+      this.elTransitionCurtain.classList.remove('visible');
+      this.elTransitionCurtain.classList.add('fading-out');
+      this.transitionHoldTimer = null;
+
+      this.transitionHideTimer = window.setTimeout(() => {
+        this.elTransitionCurtain.classList.add('hidden');
+        this.elTransitionCurtain.classList.remove('fading-out');
+        this.transitionHideTimer = null;
+      }, 230);
+    }, 320);
+  }
+
+  private updateSceneBadge(state: GameState): void {
+    const isApoc = state.phase === 'apocalypse';
+    const inHome = state.currentScene === 'SafeHouseScene';
+
+    if (inHome) {
+      this.elSceneBadge.textContent = isApoc
+        ? '🏠 暖光安全屋（门外雨夜丧尸）'
+        : '🏠 温馨安全屋（备灾改造中）';
+      return;
+    }
+
+    switch (this.currentDistrictLocation) {
+      case 'home_gate':
+        this.elSceneBadge.textContent = '🚪 自家装甲门前（推车回家）';
+        break;
+      case 'supermarket':
+        this.elSceneBadge.textContent = '🛒 社区仓储超市 · 室内';
+        break;
+      case 'pharmacy':
+        this.elSceneBadge.textContent = '💊 24H 仁心大药房 · 室内';
+        break;
+      case 'hardware':
+        this.elSceneBadge.textContent = '🔧 铁匠铺五金建材 · 室内';
+        break;
+      case 'street':
+      default:
+        this.elSceneBadge.textContent = isApoc
+          ? '🌧️ 雨夜商业街（零元购搜刮中）'
+          : '🚶 商业街主路（超市·药房·五金）';
+        break;
+    }
+  }
+
   private renderHUD(state: GameState, metrics: DerivedMetrics): void {
     const isApoc = state.phase === 'apocalypse';
     this.elPhasePill.textContent = isApoc ? `Day ${state.day} · 末日降临` : `Day ${state.day} · 灾前疯抢`;
@@ -405,22 +498,25 @@ export class UIController {
     this.elCartPill.classList.toggle('cart-has-items', metrics.cartCount > 0);
 
     const inHome = state.currentScene === 'SafeHouseScene';
-    this.elSceneBadge.textContent = inHome
-      ? isApoc
-        ? '🏠 暖光安全屋（门外雨夜丧尸）'
-        : '🏠 温馨安全屋（备灾改造中）'
-      : isApoc
-        ? '⚠️ 破败超市（零元购模式）'
-        : '🛒 社区仓储大超市（扫货中）';
+    const nextNavMode = inHome ? 'SafeHouseScene' : 'DistrictScene';
+    if (nextNavMode !== this.navSceneMode) {
+      if (inHome) {
+        this.currentDistrictLocation = 'home_gate';
+        this.activeDistrictFocus = 'overview';
+      }
+      this.rebuildNavBarForScene(inHome);
+    }
+
+    this.updateSceneBadge(state);
     this.elBtnTravel.textContent = inHome
       ? isApoc
-        ? '⚠️ 外出零元购'
-        : '🛒 前往超市'
+        ? '⚠️ 街区零元购'
+        : '🛍️ 外出商业街'
       : '🏠 返回安全屋';
     this.elBtnStockAll.disabled = !inHome;
     this.elBtnDecor.disabled = !inHome;
     this.elBtnDecor.classList.toggle('active', inHome && this.decorMode);
-    this.elRoomNavBar.classList.toggle('hidden', !inHome);
+    this.elRoomNavBar.classList.remove('hidden');
 
     if (!inHome && this.decorMode) {
       gameEvents.emit('toggle-decor-mode', false);
@@ -430,9 +526,22 @@ export class UIController {
     }
   }
 
-  private buildRoomNavBar(): void {
+  private rebuildNavBarForScene(inHome: boolean): void {
+    this.navSceneMode = inHome ? 'SafeHouseScene' : 'DistrictScene';
     this.elRoomNavBar.innerHTML = '';
+    this.elNavRoomsGroup = null;
+    this.elNavDistrictGroup = null;
 
+    if (inHome) {
+      this.elRoomNavBar.setAttribute('aria-label', '安全屋多层视角与房间导航');
+      this.buildSafeHouseNavBar();
+    } else {
+      this.elRoomNavBar.setAttribute('aria-label', '商业街视角与门店快速导航');
+      this.buildDistrictNavBar();
+    }
+  }
+
+  private buildSafeHouseNavBar(): void {
     // Group 1: Floor Switcher (Ground 1F+2F / Basement B1)
     const floorGroup = document.createElement('div');
     floorGroup.className = 'nav-group nav-group-floors';
@@ -508,8 +617,7 @@ export class UIController {
       gameEvents.emit('camera-mode', 'overview');
     });
 
-    camGroup.appendChild(followBtn);
-    camGroup.appendChild(overviewBtn);
+    camGroup.append(followBtn, overviewBtn);
 
     const div2 = document.createElement('span');
     div2.className = 'nav-divider';
@@ -524,7 +632,125 @@ export class UIController {
     this.syncCameraModeUI(this.activeCameraMode);
   }
 
+  private buildDistrictNavBar(): void {
+    // Group 1: Camera Mode Toggle (Follow / Street Overview)
+    const camGroup = document.createElement('div');
+    camGroup.className = 'nav-group nav-group-camera';
+
+    const followBtn = document.createElement('button');
+    followBtn.type = 'button';
+    followBtn.className = 'room-nav-pill cam-pill';
+    followBtn.dataset.camera = 'follow';
+    followBtn.title = '跟随镜头：紧贴角色自动放大商业街与商店内部 (按 V 切换)';
+    followBtn.innerHTML = '<span>🎯 跟随</span>';
+    followBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (
+        this.activeCameraMode === 'follow' &&
+        gameStore.getState().cameraMode === 'follow' &&
+        this.activeDistrictFocus === 'overview'
+      ) {
+        return;
+      }
+      sfx.playOpenFridge();
+      this.activeDistrictFocus = 'overview';
+      this.updateDistrictPillHighlights();
+      gameEvents.emit('camera-mode', 'follow');
+    });
+
+    const overviewBtn = document.createElement('button');
+    overviewBtn.type = 'button';
+    overviewBtn.className = 'room-nav-pill cam-pill';
+    overviewBtn.dataset.camera = 'overview';
+    overviewBtn.title = '街区全景：鸟瞰自家装甲门、超市、药房与五金店 (按 V 切换)';
+    overviewBtn.innerHTML = '<span>🏰 街区全景</span><kbd>V</kbd>';
+    overviewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (
+        this.activeCameraMode === 'overview' &&
+        gameStore.getState().cameraMode === 'overview' &&
+        this.activeDistrictFocus === 'overview'
+      ) {
+        return;
+      }
+      sfx.playOpenFridge();
+      this.activeDistrictFocus = 'overview';
+      this.updateDistrictPillHighlights();
+      gameEvents.emit('focus-district-shop', 'overview');
+      if (this.activeCameraMode !== 'overview' || gameStore.getState().cameraMode !== 'overview') {
+        gameEvents.emit('camera-mode', 'overview');
+      }
+    });
+
+    camGroup.append(followBtn, overviewBtn);
+
+    const div = document.createElement('span');
+    div.className = 'nav-divider';
+
+    // Group 2: Commercial Street Location Pills (Home Gate + 3 Shops)
+    this.elNavDistrictGroup = document.createElement('div');
+    this.elNavDistrictGroup.className = 'nav-group nav-group-rooms';
+
+    const locations: {
+      id: DistrictLocationId;
+      icon: string;
+      label: string;
+      glowHex: string;
+      title: string;
+      popStep: number;
+    }[] = [
+      {
+        id: 'home_gate',
+        icon: '🏠',
+        label: '自家气闸门',
+        glowHex: '#ffca63',
+        title: '🏠 自家安全屋装甲门 — 推车回到门口按 E 或点击返回安全屋',
+        popStep: 1,
+      },
+      ...SHOP_BUILDINGS.map((shop, idx) => ({
+        id: shop.id as DistrictLocationId,
+        icon: shop.icon,
+        label: shop.shortName,
+        glowHex: shop.accentHex,
+        title: `${shop.icon} ${shop.name} — ${shop.description}`,
+        popStep: idx + 2,
+      })),
+    ];
+
+    for (const loc of locations) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'room-nav-pill';
+      btn.dataset.shop = loc.id;
+      btn.style.setProperty('--room-glow', loc.glowHex);
+      btn.title = loc.title;
+
+      const dot = document.createElement('span');
+      dot.className = 'room-glow-dot';
+      dot.style.background = loc.glowHex;
+      dot.style.boxShadow = `0 0 8px ${loc.glowHex}`;
+
+      const label = document.createElement('span');
+      label.textContent = `${loc.icon} ${loc.label}`;
+
+      btn.append(dot, label);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(loc.popStep);
+        gameEvents.emit('focus-district-shop', loc.id);
+      });
+
+      this.elNavDistrictGroup.appendChild(btn);
+    }
+
+    this.elRoomNavBar.append(camGroup, div, this.elNavDistrictGroup);
+
+    this.syncCameraModeUI(this.activeCameraMode);
+    this.updateDistrictPillHighlights();
+  }
+
   private renderFloorRoomPills(floor: SafeHouseFloor): void {
+    if (!this.elNavRoomsGroup) return;
     this.elNavRoomsGroup.innerHTML = '';
     const rooms = getRoomsByFloor(floor);
 
@@ -587,9 +813,15 @@ export class UIController {
     this.elRoomNavBar.querySelectorAll('.cam-pill').forEach((el) => {
       el.classList.toggle('active', (el as HTMLElement).dataset.camera === mode);
     });
-    if (mode === 'follow' && this.activeRoomFocus !== 'overview') {
-      this.activeRoomFocus = 'overview';
-      this.updateRoomPillHighlights();
+    if (mode === 'follow') {
+      if (this.activeRoomFocus !== 'overview') {
+        this.activeRoomFocus = 'overview';
+        this.updateRoomPillHighlights();
+      }
+      if (this.activeDistrictFocus !== 'overview') {
+        this.activeDistrictFocus = 'overview';
+        this.updateDistrictPillHighlights();
+      }
     }
   }
 
@@ -604,10 +836,20 @@ export class UIController {
   }
 
   private updateRoomPillHighlights(): void {
+    if (!this.elNavRoomsGroup) return;
     this.elNavRoomsGroup.querySelectorAll('.room-nav-pill').forEach((el) => {
       const id = (el as HTMLElement).dataset.room as RoomId | undefined;
       el.classList.toggle('active', Boolean(id && id === this.activeRoomFocus));
       el.classList.toggle('current-room', Boolean(id && id === this.currentPlayerRoom));
+    });
+  }
+
+  private updateDistrictPillHighlights(): void {
+    if (!this.elNavDistrictGroup) return;
+    this.elNavDistrictGroup.querySelectorAll('.room-nav-pill').forEach((el) => {
+      const id = (el as HTMLElement).dataset.shop as DistrictLocationId | undefined;
+      el.classList.toggle('active', Boolean(id && id === this.activeDistrictFocus));
+      el.classList.toggle('current-room', Boolean(id && id === this.currentDistrictLocation));
     });
   }
 
@@ -675,15 +917,17 @@ export class UIController {
     const state = gameStore.getState();
     const metrics = gameStore.getMetrics();
     const moodBonus = Math.min(8, Math.floor(metrics.cozyScore / 15));
+    const matCount = gameStore.getTotalItemCount('decor_materials');
 
     this.elDecorSubtitle.textContent = `舒适度 ${metrics.cozyScore} · 已摆 ${metrics.placedDecorCount}/${DECOR_SLOTS.length} 槽位 · 心情加成 +${moodBonus}%`;
 
     const floor = this.activeFloor;
     const floorSlots = DECOR_SLOTS.filter((s) => s.floor === floor);
+    const matBadge = matCount > 0 ? ` · 🔧建材包×${matCount}` : '';
     this.elDecorFloorTag.textContent =
       floor === 'ground'
-        ? `🏠 1F+2F 地上槽位 (${floorSlots.length})`
-        : `🛡️ B1 地下库槽位 (${floorSlots.length})`;
+        ? `🏠 1F+2F 地上槽位 (${floorSlots.length})${matBadge}`
+        : `🛡️ B1 地下库槽位 (${floorSlots.length})${matBadge}`;
 
     const activeSlotId = this.ensureValidSelectedSlot();
 
@@ -749,7 +993,12 @@ export class UIController {
     for (const decor of catalog) {
       const unlocked = state.unlockedDecorations.includes(decor.id);
       const equippedHere = placedDecorId === decor.id;
-      const canAfford = isApoc ? barterPool >= decor.barterCost : state.cash >= decor.price;
+      const useMaterials = !unlocked && matCount > 0;
+      const canAfford = useMaterials
+        ? true
+        : isApoc
+          ? barterPool >= decor.barterCost
+          : state.cash >= decor.price;
 
       const card = document.createElement('div');
       card.className = `decor-card${equippedHere ? ' is-equipped' : ''}${!unlocked ? ' is-locked' : ''}`;
@@ -762,6 +1011,7 @@ export class UIController {
       let btnClass = 'px-btn decor-card-btn ';
       let btnLabel = '';
       let btnDisabled = false;
+      let btnTitle = '';
 
       if (equippedHere) {
         btnClass += 'decor-btn-equipped';
@@ -770,6 +1020,10 @@ export class UIController {
       } else if (unlocked) {
         btnClass += 'decor-btn-place';
         btnLabel = '✨ 摆放';
+      } else if (useMaterials) {
+        btnClass += 'decor-btn-materials';
+        btnLabel = `🔧 用建材包解锁 (余${matCount})`;
+        btnTitle = `消耗 1 份五金店【全屋装潢建材包】直接解锁并摆放，免花 ¥${decor.price}`;
       } else {
         btnClass += `decor-btn-unlock${canAfford ? '' : ' unaffordable'}`;
         btnLabel = isApoc ? `易物 ×${decor.barterCost} 解锁` : `¥${decor.price} 解锁`;
@@ -782,7 +1036,7 @@ export class UIController {
           ${interactBadge}
         </div>
         <div class="decor-card-name">${decor.name}</div>
-        <button type="button" class="${btnClass}" ${btnDisabled ? 'disabled' : ''}>${btnLabel}</button>
+        <button type="button" class="${btnClass}" ${btnDisabled ? 'disabled' : ''} ${btnTitle ? `title="${btnTitle}"` : ''}>${btnLabel}</button>
       `;
 
       const actionBtn = card.querySelector('button')!;
@@ -799,7 +1053,12 @@ export class UIController {
               this.showToast(res.msg);
             }
           } else {
-            const method = gameStore.getState().phase === 'apocalypse' ? 'barter' : 'cash';
+            const method =
+              gameStore.getTotalItemCount('decor_materials') > 0
+                ? 'materials'
+                : gameStore.getState().phase === 'apocalypse'
+                  ? 'barter'
+                  : 'cash';
             const unlockRes = gameStore.unlockDecoration(decor.id, method);
             if (!unlockRes.ok) {
               sfx.playBonk();
@@ -810,7 +1069,8 @@ export class UIController {
             sfx.playFullChime();
             if (placeRes.ok) {
               gameEvents.emit('decor-changed', { slotId: selectedSlot.id, decorId: decor.id });
-              this.showToast(`✨ 已解锁并摆好【${decor.name}】（舒适度 +${decor.cozyBonus}）！`);
+              const prefix = method === 'materials' ? '🔧 用建材包解锁并摆好' : '✨ 已解锁并摆好';
+              this.showToast(`${prefix}【${decor.name}】（舒适度 +${decor.cozyBonus}）！`);
             } else {
               this.showToast(unlockRes.msg);
             }
@@ -981,16 +1241,17 @@ export class UIController {
     const state = gameStore.getState();
     const metrics = gameStore.getMetrics();
     const isApoc = state.phase === 'apocalypse';
+    const matCount = gameStore.getTotalItemCount('decor_materials');
 
     if (this.activePhoneTab === 'decor') {
       this.elPhoneStatusLine.textContent = isApoc
-        ? '🛋️ 末日以物易物家居专场：可用泡面 / 冰镇可乐 / 加厚卷纸置换稀有装饰，提升舒适度与心情加成！'
-        : '🛋️ 末日前家居好物直购：解锁一次即可在安全屋任意对应槽位无限免费摆放，按 B 开启装扮工坊！';
-      this.elPhonePendingInfo.textContent = `已解锁装饰：${metrics.unlockedDecorCount} / ${metrics.totalDecorCount} · 舒适度 ${metrics.cozyScore}`;
+        ? '🛋️ 末日家居专场：优先使用五金店【装潢建材包】直接解锁，或用泡面 / 可乐 / 卷纸以物易物！'
+        : '🛋️ 末日前家居好物直购：支持资金购买或五金店【装潢建材包】抵扣，解锁后可无限免费摆放！';
+      this.elPhonePendingInfo.textContent = `已解锁装饰：${metrics.unlockedDecorCount} / ${metrics.totalDecorCount} · 舒适度 ${metrics.cozyScore}${matCount > 0 ? ` · 🔧建材包 ×${matCount}` : ''}`;
     } else {
       this.elPhoneStatusLine.textContent = isApoc
-        ? '⚠️ 信号中断：全城快递已停运，末日后请前往破败超市免费“零元购”补货！'
-        : '灾前倒计时极速仓配：可一键“闪电直达门口”立刻拆箱，也可选普通次日达！';
+        ? '⚠️ 信号中断：全城快递已停运，末日后请前往商业街（超市/药房/五金店）免费“零元购”补货！'
+        : '灾前倒计时极速仓配：可一键“闪电直达门口”立刻拆箱，覆盖超市生鲜、药房防护与五金重工！';
       this.elPhonePendingInfo.textContent = `门口待拆：${state.porchBoxes.length} 箱 · 次日待送：${state.pendingTomorrowBoxes.length} 箱`;
     }
     this.elPhoneCashInfo.textContent = `可用资金：¥${state.cash.toLocaleString('zh-CN')}`;
@@ -1008,13 +1269,15 @@ export class UIController {
         'water_case',
         'water_jug',
         'cat_food',
-        'cat_can',
+        'pet_care_kit',
         'gas_can',
-        'battery_pack',
-        'toilet_paper',
-        'shampoo_set',
+        'solar_module',
+        'armor_plate',
+        'decor_materials',
+        'n95_mask',
+        'vitamin_pack',
         'antibiotics',
-        'fluffy_towel',
+        'toilet_paper',
       ];
 
       for (const id of featured) {
@@ -1063,7 +1326,7 @@ export class UIController {
           const res = gameStore.sellLuxuryAsset(asset.id);
           if (res.ok) {
             sfx.playFullChime();
-            this.showToast(`💰 变卖【${res.name}】到账 +¥${res.amount?.toLocaleString('zh-CN')}！去把超市买空吧！`);
+            this.showToast(`💰 变卖【${res.name}】到账 +¥${res.amount?.toLocaleString('zh-CN')}！去把商业街买空吧！`);
           }
         });
         this.elPhoneContent.appendChild(card);
@@ -1072,22 +1335,31 @@ export class UIController {
       const barterPool = this.getBarterUnitsAvailable();
       for (const decor of DECORATIONS) {
         const unlocked = state.unlockedDecorations.includes(decor.id);
-        const canAfford = isApoc ? barterPool >= decor.barterCost : state.cash >= decor.price;
+        const useMaterials = !unlocked && matCount > 0;
+        const canAfford = useMaterials
+          ? true
+          : isApoc
+            ? barterPool >= decor.barterCost
+            : state.cash >= decor.price;
         const interactTag = decor.interactive
           ? `<span class="shop-tag shop-tag-interact">${INTERACT_LABELS[decor.interactive]}</span>`
           : '';
 
         const btnLabel = unlocked
           ? '已拥有'
-          : isApoc
-            ? `末日易物 ×${decor.barterCost}`
-            : `立即购买 ¥${decor.price}`;
+          : useMaterials
+            ? `🔧 用建材包解锁 (余${matCount})`
+            : isApoc
+              ? `末日易物 ×${decor.barterCost}`
+              : `立即购买 ¥${decor.price}`;
 
         const btnClass = unlocked
           ? 'px-btn px-btn-sm shop-btn-owned'
-          : isApoc
-            ? `px-btn px-btn-warm px-btn-sm${canAfford ? '' : ' unaffordable'}`
-            : `px-btn px-btn-gold px-btn-sm${canAfford ? '' : ' unaffordable'}`;
+          : useMaterials
+            ? 'px-btn px-btn-materials px-btn-sm'
+            : isApoc
+              ? `px-btn px-btn-warm px-btn-sm${canAfford ? '' : ' unaffordable'}`
+              : `px-btn px-btn-gold px-btn-sm${canAfford ? '' : ' unaffordable'}`;
 
         const card = document.createElement('div');
         card.className = 'shop-card';
@@ -1109,7 +1381,12 @@ export class UIController {
 
         if (!unlocked) {
           card.querySelector('button')!.addEventListener('click', () => {
-            const method = gameStore.getState().phase === 'apocalypse' ? 'barter' : 'cash';
+            const method =
+              gameStore.getTotalItemCount('decor_materials') > 0
+                ? 'materials'
+                : gameStore.getState().phase === 'apocalypse'
+                  ? 'barter'
+                  : 'cash';
             const res = gameStore.unlockDecoration(decor.id, method);
             if (res.ok) {
               sfx.playFullChime();
