@@ -1,12 +1,12 @@
 # Safe & Stocked（《末日满仓计划》）
 
+🎮 **在线立即体验（GitHub Pages）**：[https://yujiakun22-ai.github.io/safe-and-stocked/](https://yujiakun22-ai.github.io/safe-and-stocked/)
+
 > 一款 **裸眼 3D / 2.5D 发光手办微缩盒景风** 的末日囤物资生活模拟游戏（TypeScript + Vite + Three.js WebGL + `UnrealBloomPass` 实时光晕）。
 > 现已升级为 **山顶独立堡垒与山下小镇双视角呼应 + 多层装扮 + 五大天灾完整版**：
 > - **山顶堡垒与 360° 电网防线（方案 A + 方案 3A）**：安全屋坐落于花岗岩山崖之巅，环绕 **360° 青蓝发光高压电网**（前缘低剖切零遮挡、灾后自动电击弹退丧尸）、**探照灯哨塔与重型防护大门**；地上层采用 **1F 错落生活层 + 2F 抬高阳光水培温室露台（实木楼梯直达）**，地下层为 **B1 山腹花岗岩超级战备地堡**（液压货梯往返与跨层一键入库）；默认开启**智能房间跟随近景视角 + 动态切墙**，内置 **20 件手办级 3D 装饰与 17 个可视化锚点**。
 > - **山下小镇双向呼应与三栋实体屋（方案 2A）**：山顶全景下方通过 **S 形盘山公路** 直连**同屏山下微缩小镇**（同步暴雪覆雪、停电全镇熄灯、酸雨毒雾与红月）；下山进入 28 格小镇实景商业街可仰望山崖顶亮灯的自家安全屋，沿街矗立 **🛒 社区仓储超市、💊 24H 仁心大药房、🔧 铁匠铺五金建材** 三栋完整实体建筑，推车进店自动**屋顶平滑掀开**，含 38 种 3D 物资、后仓零元购、稀有蓝图箱与建材包解锁装扮闭环。
 > - **五大天灾事件与 3D 气象引擎**：极寒暴雪、全城大停电、市政断水荒、酸雨毒雾、红月尸潮采用 **提前 1 天预警 → 2 天爆发 → 满仓认证结算** 三段式循环；天灾绝不破门拆家，达标即可解锁 5 枚满仓认证勋章、免费限定家具与断水高溢价易物。
-
-- **在线试玩（GitHub Pages）**：https://yujiakun22-ai.github.io/safe-and-stocked/
 
 ![视觉标杆：裸眼 3D 发光手办微缩屋](./docs/concept-art/v2_style_b_diorama3d.jpg)
 
@@ -25,9 +25,11 @@ npm run build     # 生产构建输出至 dist/
 npm run rebuild   # 全量清理重建并生成静态发布产物
 ```
 
-## 在线演示自动构建
+## 在线体验与自动构建
 
-推送至 `main` 分支后，[.github/workflows/deploy-pages.yml](./.github/workflows/deploy-pages.yml) 会自动执行 `npm ci` + `npm run build` 并更新 GitHub Pages 在线体验版。
+- **GitHub Pages 在线体验地址**：[https://yujiakun22-ai.github.io/safe-and-stocked/](https://yujiakun22-ai.github.io/safe-and-stocked/)
+- **仓库主页**：[https://github.com/yujiakun22-ai/safe-and-stocked](https://github.com/yujiakun22-ai/safe-and-stocked)
+- 推送至 `main` 分支后，[.github/workflows/deploy-pages.yml](./.github/workflows/deploy-pages.yml) 会自动执行 `npm ci` + `npm run build` 并发布最新在线体验版。
 
 ## 基础操作
 
