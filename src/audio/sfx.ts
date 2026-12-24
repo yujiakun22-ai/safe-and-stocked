@@ -374,6 +374,156 @@ class CozyAudioEngine {
       overtone.stop(start + 0.55);
     });
   }
+
+  public playThunder(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Low rumbling filtered noise
+    const duration = 1.15;
+    const sampleCount = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / sampleCount, 1.35);
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(68, now + duration);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.22, now + 0.04);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + duration);
+
+    // Deep sub-bass thunder boom
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(92, now);
+    subOsc.frequency.exponentialRampToValueAtTime(34, now + 0.85);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.18, now + 0.03);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.88);
+    subOsc.connect(subGain);
+    subGain.connect(ctx.destination);
+    subOsc.start(now);
+    subOsc.stop(now + 0.9);
+  }
+
+  public playWeatherAlert(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const notes = [880, 1046.5, 880];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.13;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.095, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.12);
+    });
+  }
+
+  public playDoorThud(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Twin heavy muffled metallic armored-door thuds
+    [0, 0.22].forEach((offset, idx) => {
+      const start = now + offset;
+      const thump = ctx.createOscillator();
+      const thumpGain = ctx.createGain();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(idx === 0 ? 128 : 112, start);
+      thump.frequency.exponentialRampToValueAtTime(38, start + 0.18);
+
+      thumpGain.gain.setValueAtTime(0.001, start);
+      thumpGain.gain.linearRampToValueAtTime(idx === 0 ? 0.22 : 0.18, start + 0.012);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, start + 0.21);
+
+      thump.connect(thumpGain);
+      thumpGain.connect(ctx.destination);
+      thump.start(start);
+      thump.stop(start + 0.22);
+
+      // Subtle damped steel door resonance
+      const steel = ctx.createOscillator();
+      const steelFilter = ctx.createBiquadFilter();
+      const steelGain = ctx.createGain();
+      steel.type = 'sawtooth';
+      steel.frequency.setValueAtTime(240, start);
+      steel.frequency.exponentialRampToValueAtTime(165, start + 0.12);
+      steelFilter.type = 'lowpass';
+      steelFilter.frequency.setValueAtTime(420, start);
+      steelGain.gain.setValueAtTime(0.055, start);
+      steelGain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
+
+      steel.connect(steelFilter);
+      steelFilter.connect(steelGain);
+      steelGain.connect(ctx.destination);
+      steel.start(start);
+      steel.stop(start + 0.14);
+    });
+  }
+
+  public playDisasterVictory(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Triumphant warm ascending arpeggio (C5 -> E5 -> G5 -> C6)
+    const arpeggio = [523.25, 659.25, 783.99, 1046.5];
+    arpeggio.forEach((freq, idx) => {
+      const start = now + idx * 0.085;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.115, start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
+
+    // Warm sustained major-chord fanfare bloom
+    const chordStart = now + 0.32;
+    [261.63, 329.63, 392.0, 523.25, 659.25].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, chordStart);
+      gain.gain.setValueAtTime(0.001, chordStart);
+      gain.gain.linearRampToValueAtTime(0.068, chordStart + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, chordStart + 0.72);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(chordStart);
+      osc.stop(chordStart + 0.75);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();

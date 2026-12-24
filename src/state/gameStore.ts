@@ -7,13 +7,35 @@ import {
   DECOR_SLOT_MAP,
   type DecorationId,
 } from '../data/decorations';
+import {
+  DISASTER_MAP,
+  DISASTER_ORDER,
+  type DisasterId,
+  type DisasterSettlement,
+  type ReadinessCheckItem,
+  type WeatherVisualMode,
+} from '../data/disasters';
 import { ITEM_MAP, ITEMS, type ItemId } from '../data/items';
 import { SHOP_MAP, type ShopId } from '../data/locations';
 import type { SafeHouseFloor } from '../data/rooms';
+import type { DayAdvancePayload } from '../events/gameEvents';
 
 export type GamePhase = 'pre' | 'apocalypse';
 export type SceneKey = 'SafeHouseScene' | 'DistrictScene' | 'SupermarketScene';
 export type CameraMode = 'follow' | 'overview';
+
+export interface WeatherState {
+  activeDisaster: DisasterId | null;
+  daysRemaining: number;
+  forecastDisaster: DisasterId | null;
+  survivedDisasters: DisasterId[];
+  disasterCycleIndex: number; // 0..4 rotating through DISASTER_ORDER
+  lastSettlement: DisasterSettlement | null;
+}
+
+function isValidDisasterId(val: unknown): val is DisasterId {
+  return typeof val === 'string' && val in DISASTER_MAP;
+}
 
 function normalizeSceneKey(scene: SceneKey): 'SafeHouseScene' | 'DistrictScene' {
   return scene === 'SupermarketScene' ? 'DistrictScene' : scene;
@@ -67,6 +89,7 @@ export interface GameState {
   decorRotations: Partial<Record<string, number>>; // quarter-turn steps 0 | 1 | 2 | 3
   decorActiveToggles: Partial<Record<string, boolean>>; // fireplace lit / vinyl playing
   claimedBlueprintsToday: Partial<Record<ShopId, boolean>>;
+  weather: WeatherState;
 }
 
 export interface DerivedMetrics {
@@ -217,6 +240,14 @@ function createInitialState(): GameState {
     decorRotations: {},
     decorActiveToggles: { slot_lounge_fireplace: true },
     claimedBlueprintsToday: {},
+    weather: {
+      activeDisaster: null,
+      daysRemaining: 0,
+      forecastDisaster: null,
+      survivedDisasters: [],
+      disasterCycleIndex: 0,
+      lastSettlement: null,
+    },
   };
 }
 
@@ -347,6 +378,50 @@ class GameStore {
 
       if (!parsed.claimedBlueprintsToday || typeof parsed.claimedBlueprintsToday !== 'object') {
         parsed.claimedBlueprintsToday = {};
+      }
+
+      // Safe migration for Phase 3 disaster weather state
+      if (!parsed.weather || typeof parsed.weather !== 'object') {
+        parsed.weather = {
+          activeDisaster: null,
+          daysRemaining: 0,
+          forecastDisaster: parsed.phase === 'apocalypse' ? DISASTER_ORDER[0] : null,
+          survivedDisasters: [],
+          disasterCycleIndex: 0,
+          lastSettlement: null,
+        };
+      } else {
+        const w = parsed.weather;
+        const activeDisaster = isValidDisasterId(w.activeDisaster) ? w.activeDisaster : null;
+        const daysRemaining =
+          activeDisaster && typeof w.daysRemaining === 'number' && w.daysRemaining > 0
+            ? Math.trunc(w.daysRemaining)
+            : activeDisaster
+              ? DISASTER_MAP[activeDisaster].durationDays
+              : 0;
+        const cycleLen = DISASTER_ORDER.length;
+        const disasterCycleIndex =
+          typeof w.disasterCycleIndex === 'number' && Number.isFinite(w.disasterCycleIndex)
+            ? ((Math.trunc(w.disasterCycleIndex) % cycleLen) + cycleLen) % cycleLen
+            : 0;
+        const forecastDisaster = isValidDisasterId(w.forecastDisaster)
+          ? w.forecastDisaster
+          : parsed.phase === 'apocalypse' && !activeDisaster
+            ? DISASTER_ORDER[disasterCycleIndex]
+            : null;
+        const survivedDisasters = Array.isArray(w.survivedDisasters)
+          ? Array.from(new Set(w.survivedDisasters.filter(isValidDisasterId)))
+          : [];
+        const lastSettlement =
+          w.lastSettlement && isValidDisasterId(w.lastSettlement.disasterId) ? w.lastSettlement : null;
+        parsed.weather = {
+          activeDisaster,
+          daysRemaining,
+          forecastDisaster,
+          survivedDisasters,
+          disasterCycleIndex,
+          lastSettlement,
+        };
       }
 
       return parsed;
@@ -492,6 +567,127 @@ class GameStore {
 
   private getCozyMoodBonus(): number {
     return Math.min(8, Math.floor(this.getMetrics().cozyScore / 15));
+  }
+
+  public getWeatherVisualMode(): WeatherVisualMode {
+    if (this.state.phase === 'pre') return 'clear_pre';
+    if (this.state.weather.activeDisaster) return this.state.weather.activeDisaster;
+    return 'rain_calm';
+  }
+
+  public evaluateDisasterReadiness(id: DisasterId): { ready: boolean; checks: ReadinessCheckItem[] } {
+    const metrics = this.getMetrics();
+    switch (id) {
+      case 'blizzard': {
+        const powerOk = metrics.powerDays >= 3;
+        const hotpotFoodIds: ItemId[] = [
+          'beef_rolls',
+          'shrimp_paste',
+          'hydro_veggies',
+          'luncheon_meat',
+          'self_hotpot',
+          'hotpot_base',
+        ];
+        const hotpotCount = hotpotFoodIds.reduce((sum, itemId) => sum + this.getTotalItemCount(itemId), 0);
+        const fireplacePlaced = Object.values(this.state.placedDecorations).includes('furn_fireplace');
+        const warmthOk = hotpotCount >= 1 || fireplacePlaced;
+        return {
+          ready: powerOk && warmthOk,
+          checks: [
+            { label: '电力储备 ≥ 3 天', ok: powerOk, detail: `当前 ${metrics.powerDays} 天` },
+            {
+              label: '火锅食材或壁炉',
+              ok: warmthOk,
+              detail: fireplacePlaced
+                ? '暖光模拟壁炉已点亮'
+                : hotpotCount > 0
+                  ? `已囤火锅食材 ${hotpotCount} 份`
+                  : '建议囤肥牛卷或摆放壁炉',
+            },
+          ],
+        };
+      }
+      case 'blackout': {
+        const powerOk = metrics.powerDays >= 4;
+        const storedFreezerItems = this.getContainerCount('freezer_1') + this.getContainerCount('freezer_2');
+        const freezerOk = storedFreezerItems >= 1;
+        return {
+          ready: powerOk,
+          checks: [
+            { label: '备用电力 ≥ 4 天', ok: powerOk, detail: `当前 ${metrics.powerDays} 天` },
+            {
+              label: '冷库恒温保鲜',
+              ok: freezerOk,
+              detail: `双门冰柜已存 ${storedFreezerItems} 件`,
+            },
+          ],
+        };
+      }
+      case 'drought': {
+        const waterOk = metrics.waterDays >= 5;
+        const waterUnits = this.getTotalItemCount('water_case') + this.getTotalItemCount('water_jug');
+        const waterWallOk = waterUnits >= 2;
+        return {
+          ready: waterOk,
+          checks: [
+            { label: '净水储备 ≥ 5 天', ok: waterOk, detail: `当前 ${metrics.waterDays} 天` },
+            {
+              label: '整箱矿泉水墙',
+              ok: waterWallOk,
+              detail: `整箱水/大桶水 ${waterUnits} 件`,
+            },
+          ],
+        };
+      }
+      case 'acid_rain': {
+        const maskCount = this.getTotalItemCount('n95_mask');
+        const disinfectCount = this.getTotalItemCount('disinfectant');
+        const maskOk = maskCount >= 1;
+        const ready = maskCount >= 1 || disinfectCount >= 1 || metrics.comfortableDays >= 18;
+        return {
+          ready,
+          checks: [
+            {
+              label: '防毒过滤口罩 ≥ 1',
+              ok: maskOk || disinfectCount >= 1,
+              detail:
+                maskCount >= 1
+                  ? `已备防毒口罩 ${maskCount} 份`
+                  : disinfectCount >= 1
+                    ? `已备消毒喷雾 ${disinfectCount} 份`
+                    : metrics.comfortableDays >= 18
+                      ? `全屋满仓足不出户（${metrics.comfortableDays} 天）`
+                      : '可去 24H 药房备齐口罩/消毒喷雾',
+            },
+            {
+              label: '2F 温室净土自给',
+              ok: true,
+              detail: '密封水培温室常亮运转中',
+            },
+          ],
+        };
+      }
+      case 'blood_moon': {
+        const doorOk = this.state.doorIntegrity >= 70;
+        const plates = this.getTotalItemCount('armor_plate');
+        const armorOk = plates >= 1 || this.state.doorIntegrity >= 85;
+        return {
+          ready: doorOk,
+          checks: [
+            {
+              label: '三级装甲门耐久 ≥ 70%',
+              ok: doorOk,
+              detail: `当前耐久 ${this.state.doorIntegrity}%`,
+            },
+            {
+              label: '加固钢板或高耐久防盗门',
+              ok: armorOk,
+              detail: plates >= 1 ? `库存钢板 ${plates} 块` : `门体耐久 ${this.state.doorIntegrity}%`,
+            },
+          ],
+        };
+      }
+    }
   }
 
   private markDiscovered(itemId: ItemId): boolean {
@@ -701,16 +897,19 @@ class GameStore {
 
     this.state.hotpotToday = true;
     const cozyBonus = this.getCozyMoodBonus();
-    const moodGain = (consumed ? (hasCola ? 18 : 12) : 6) + cozyBonus;
+    const isBlizzard = this.state.weather.activeDisaster === 'blizzard';
+    const baseMoodGain = (consumed ? (hasCola ? 18 : 12) : 6) + cozyBonus;
+    const moodGain = isBlizzard ? Math.round(baseMoodGain * 1.6) : baseMoodGain;
     this.state.mood = Math.min(100, this.state.mood + moodGain);
     this.emit();
 
     const cozyNote = cozyBonus > 0 ? `，含装修温馨加成 +${cozyBonus}%` : '';
+    const blizzardPrefix = isBlizzard ? '❄️ 屋外暴雪肆虐，屋里热气腾腾涮火锅幸福感翻倍！' : '';
     const msg = consumed
       ? hasCola
-        ? `🍲 在暖光屋里涮【${usedName}】配冰镇红罐可乐！窗外再乱也岁月静好（幸福度 +${moodGain}%${cozyNote}）`
-        : `🍲 在安全屋美滋滋涮了一锅【${usedName}】！热气腾腾太治愈了（幸福度 +${moodGain}%${cozyNote}）`
-      : `🍲 煮了一锅清汤热面暖暖身子（幸福度 +${moodGain}%${cozyNote}，冰柜囤满肥牛卷更爽！）`;
+        ? `${blizzardPrefix}🍲 在暖光屋里涮【${usedName}】配冰镇红罐可乐！窗外再乱也岁月静好（幸福度 +${moodGain}%${cozyNote}）`
+        : `${blizzardPrefix}🍲 在安全屋美滋滋涮了一锅【${usedName}】！热气腾腾太治愈了（幸福度 +${moodGain}%${cozyNote}）`
+      : `${blizzardPrefix}🍲 煮了一锅清汤热面暖暖身子（幸福度 +${moodGain}%${cozyNote}，冰柜囤满肥牛卷更爽！）`;
 
     return { ok: true, msg, moodGain };
   }
@@ -839,13 +1038,15 @@ class GameStore {
       };
     }
 
-    const r1 = this.depositItem('hydro_veggies', 2);
-    const r2 = this.depositItem('fresh_strawberry', 2);
+    const isAcidRain = this.state.weather.activeDisaster === 'acid_rain';
+    const harvestQty = isAcidRain ? 3 : 2;
+    const r1 = this.depositItem('hydro_veggies', harvestQty);
+    const r2 = this.depositItem('fresh_strawberry', harvestQty);
     const transfers = [...r1.transfers, ...r2.transfers];
     const toCart = r1.toCart + r2.toCart;
 
     this.state.harvestedToday = true;
-    this.state.mood = Math.min(100, this.state.mood + 4);
+    this.state.mood = Math.min(100, this.state.mood + (isAcidRain ? 7 : 4));
     this.emit();
 
     const destHint =
@@ -857,7 +1058,9 @@ class GameStore {
 
     return {
       ok: true,
-      msg: `🌱 水培温室大丰收！现摘【水培脆嫩生菜 ×2 + 温室红颜草莓 ×2】，${destHint}`,
+      msg: isAcidRain
+        ? `☣️ 屋外酸雨毒雾，2F 净土温室照常大丰收！现摘【水培脆嫩生菜 ×${harvestQty} + 温室红颜草莓 ×${harvestQty}】，${destHint}`
+        : `🌱 水培温室大丰收！现摘【水培脆嫩生菜 ×${harvestQty} + 温室红颜草莓 ×${harvestQty}】，${destHint}`,
       transfers,
     };
   }
@@ -878,16 +1081,25 @@ class GameStore {
     const bathStock = this.state.containers.bath_1 ?? {};
     const hasLuxuryBath = (bathStock.shampoo_set ?? 0) > 0 || (bathStock.fluffy_towel ?? 0) > 0;
     const cozyBonus = this.getCozyMoodBonus();
-    const moodGain = (hasLuxuryBath ? 20 : 14) + cozyBonus;
+    const activeDisaster = this.state.weather.activeDisaster;
+    const isBathContrast = activeDisaster === 'blizzard' || activeDisaster === 'drought';
+    const baseMoodGain = (hasLuxuryBath ? 20 : 14) + cozyBonus;
+    const moodGain = isBathContrast ? Math.round(baseMoodGain * 1.5) : baseMoodGain;
 
     this.state.bathedToday = true;
     this.state.mood = Math.min(100, this.state.mood + moodGain);
     this.emit();
 
     const cozyNote = cozyBonus > 0 ? `，含装修温馨加成 +${cozyBonus}%` : '';
+    const contrastPrefix =
+      activeDisaster === 'drought'
+        ? '💧 全城断水一滴难求，自家照常泡白桃香氛泡泡浴！'
+        : activeDisaster === 'blizzard'
+          ? '❄️ 屋外暴雪冰封，自家恒温浴缸照常泡白桃香氛泡泡浴！'
+          : '';
     const msg = hasLuxuryBath
-      ? `🛁 在暖光恒温浴缸泡了个香氛泡泡浴，再裹上纯棉厚浴巾！窗外暴雨彻底与我无关（幸福度 +${moodGain}%${cozyNote}）`
-      : `🛁 舒舒服服泡了个恒温热水澡，洗去一整天囤货疲惫！（幸福度 +${moodGain}%${cozyNote}，囤齐香氛洗护或厚浴巾更享受）`;
+      ? `${contrastPrefix}🛁 在暖光恒温浴缸泡了个香氛泡泡浴，再裹上纯棉厚浴巾！窗外风雨彻底与我无关（幸福度 +${moodGain}%${cozyNote}）`
+      : `${contrastPrefix}🛁 舒舒服服泡了个恒温热水澡，洗去一整天囤货疲惫！（幸福度 +${moodGain}%${cozyNote}，囤齐香氛洗护或厚浴巾更享受）`;
 
     return { ok: true, msg, moodGain };
   }
@@ -956,6 +1168,38 @@ class GameStore {
             ? '🧊 隔着三级防盗门高冷回绝了蹭吃邻居，听着脚步声悻悻离开，安全感爆棚！（心情 +6%）'
             : '🎵 调到末日深夜电台静静听完一首复古暖心老歌，屋里灯火格外温柔（心情 +6%）',
       };
+    }
+
+    // High-Premium Drought Water Barter: during 'drought', 1× water_case or water_jug trades for ultra-rare loot!
+    if (this.state.weather.activeDisaster === 'drought') {
+      const waterPick: ItemId | undefined =
+        this.getTotalItemCount('water_case') >= 1
+          ? 'water_case'
+          : this.getTotalItemCount('water_jug') >= 1
+            ? 'water_jug'
+            : undefined;
+      if (waterPick) {
+        this.consumeItemAnywhere(waterPick, 1);
+        this.depositItem('solar_module', 1, true);
+        this.depositItem('decor_materials', 1, true);
+        this.depositItem('antibiotics', 1, true);
+
+        if (source === 'peephole') {
+          this.state.peepholeUsedToday = true;
+        } else {
+          this.state.radioUsedToday = true;
+        }
+        this.state.mood = Math.min(100, this.state.mood + 8);
+        this.emit();
+
+        return {
+          ok: true,
+          msg:
+            source === 'peephole'
+              ? `💧 断水荒高溢价易物！隔门递出 1 份【${ITEM_MAP[waterPick].name}】，邻居激动换回【折叠太阳能组件 + 全屋装潢建材包 + 广谱消炎药】各 1 件！（幸福度 +8%）`
+              : `💧 断水荒短波高溢价交易！仅用 1 份【${ITEM_MAP[waterPick].name}】就从商队换回【折叠太阳能组件 + 全屋装潢建材包 + 广谱消炎药】各 1 件！（幸福度 +8%）`,
+        };
+      }
     }
 
     // Barter requires 2 units of instant_noodles / iced_cola / toilet_paper (prefer 2 of a single item, or 2 combined)
@@ -1347,7 +1591,7 @@ class GameStore {
     return false;
   }
 
-  public advanceDay(): { day: number; phase: GamePhase; headline: string; description: string; deliveredCount: number } {
+  public advanceDay(): DayAdvancePayload {
     if (this.state.day < -1) {
       this.state.day += 1;
     } else if (this.state.day === -1) {
@@ -1373,8 +1617,43 @@ class GameStore {
       this.state.pendingTomorrowBoxes = [];
     }
 
-    // Light post-apocalypse daily flavor (low anxiety, reinforces hoarding satisfaction)
-    if (this.state.phase === 'apocalypse') {
+    // Pre-apocalypse days (-2, -1)
+    if (this.state.day === -2) {
+      this.emit();
+      return {
+        day: -2,
+        phase: 'pre',
+        headline: 'Day -2 · 城市传言四起，快递大箱已堆满门口',
+        description:
+          deliveredCount > 0
+            ? `昨日网购的 ${deliveredCount} 个大宗快递箱已送到门口！快拆箱一键飞入冰柜和货架，再去商业街扫一轮吧！`
+            : '商业街开始出现抢购风潮，趁现在货源充足，推购物车去超市、药房、五金店多囤点肥牛、口罩和太阳能板！',
+        deliveredCount,
+        activeDisaster: null,
+        forecastDisaster: null,
+        settlement: null,
+      };
+    }
+
+    if (this.state.day === -1) {
+      this.emit();
+      return {
+        day: -1,
+        phase: 'pre',
+        headline: 'Day -1 · 末日前最后 24 小时！终极扫货冲刺',
+        description:
+          '天空逐渐阴沉，明天全城就将断网封控。把剩下资金全部花光，用手机变卖闲置把大冰柜、医药柜和五金架塞到爆仓！',
+        deliveredCount,
+        activeDisaster: null,
+        forecastDisaster: null,
+        settlement: null,
+      };
+    }
+
+    const weather = this.state.weather;
+
+    // Day 1: Apocalypse arrival + immediate Day-2 Blizzard forecast!
+    if (this.state.day === 1) {
       this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 4);
       const metrics = this.getMetrics();
       if (metrics.powerDays <= 0) {
@@ -1382,50 +1661,196 @@ class GameStore {
       } else {
         this.state.mood = Math.min(100, this.state.mood + 2);
       }
-    }
 
-    this.emit();
+      const firstForecast = DISASTER_ORDER[0];
+      weather.activeDisaster = null;
+      weather.daysRemaining = 0;
+      weather.disasterCycleIndex = 0;
+      weather.forecastDisaster = firstForecast;
+      weather.lastSettlement = null;
 
-    if (this.state.day === -2) {
-      return {
-        day: -2,
-        phase: 'pre',
-        headline: 'Day -2 · 城市传言四起，快递大箱已堆满门口',
-        description:
-          deliveredCount > 0
-            ? `昨日网购的 ${deliveredCount} 个大宗快递箱已送到门口！快拆箱一键飞入冰柜和货架，再去超市扫一轮吧！`
-            : '超市里开始出现抢购风潮，趁现在货源充足，推购物车多囤点肥牛、可乐和矿泉水！',
-        deliveredCount,
-      };
-    }
-    if (this.state.day === -1) {
-      return {
-        day: -1,
-        phase: 'pre',
-        headline: 'Day -1 · 末日前最后 24 小时！终极扫货冲刺',
-        description:
-          '天空逐渐阴沉，明天全城就将断网封控。把剩下资金全部花光，用手机变卖闲置把大冰柜和货架塞到爆仓！',
-        deliveredCount,
-      };
-    }
-    if (this.state.day === 1) {
+      this.emit();
       return {
         day: 1,
         phase: 'apocalypse',
-        headline: 'Day 1 · 末日降临！暴风雨与游荡丧尸',
-        description:
-          '防盗门外冷雨倾盆、丧尸在街道游荡，超市已切换为破败“零元购”态！还好你屋里灯火通明、货架爆满，快煮顿火锅撸猫压压惊吧！',
+        headline: 'Day 1 · 末日降临！明日极寒暴雪气象预警',
+        description: `防盗门外冷雨倾盆、商业街已切换为破败“零元购”态！气象电台同步发出预警：明日【${DISASTER_MAP[firstForecast].icon} ${DISASTER_MAP[firstForecast].name}】将至，今天抓紧补齐电力与火锅食材，宅家涮锅撸猫压压惊吧！`,
         deliveredCount,
+        activeDisaster: null,
+        forecastDisaster: firstForecast,
+        settlement: null,
       };
     }
+
+    // ==================== APOCALYPSE DAY 2+ DISASTER CADENCE ====================
+    // Case A: Active disaster continues (daysRemaining > 1)
+    if (weather.activeDisaster && weather.daysRemaining > 1) {
+      const activeId = weather.activeDisaster;
+      const def = DISASTER_MAP[activeId];
+      weather.daysRemaining -= 1;
+      weather.lastSettlement = null;
+
+      if (activeId === 'blood_moon') {
+        this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+      } else {
+        this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
+      }
+      const metrics = this.getMetrics();
+      if (metrics.powerDays <= 0) {
+        this.state.mood = Math.max(55, this.state.mood - 3);
+      } else {
+        this.state.mood = Math.min(100, this.state.mood + 2);
+      }
+
+      this.emit();
+      return {
+        day: this.state.day,
+        phase: 'apocalypse',
+        headline: `Day ${this.state.day} · ${def.icon} ${def.name}持续中（剩余 ${weather.daysRemaining} 天）`,
+        description: def.activeDesc,
+        deliveredCount,
+        activeDisaster: activeId,
+        forecastDisaster: null,
+        settlement: null,
+      };
+    }
+
+    // Case B: Active disaster finishes -> SETTLE DISASTER & schedule next forecast after 1 peaceful day!
+    if (weather.activeDisaster && weather.daysRemaining <= 1) {
+      const activeId = weather.activeDisaster;
+      const def = DISASTER_MAP[activeId];
+      const { ready } = this.evaluateDisasterReadiness(activeId);
+
+      weather.activeDisaster = null;
+      weather.daysRemaining = 0;
+
+      let settlement: DisasterSettlement;
+      if (ready) {
+        const newlyEarnedBadge = !weather.survivedDisasters.includes(activeId);
+        if (newlyEarnedBadge) {
+          weather.survivedDisasters.push(activeId);
+        }
+
+        const rewardParts: string[] = [];
+        if (!this.state.unlockedDecorations.includes(def.rewardDecorId)) {
+          this.state.unlockedDecorations.push(def.rewardDecorId);
+          const decorName = DECORATION_MAP[def.rewardDecorId]?.name ?? def.rewardDecorId;
+          rewardParts.push(`免费解锁限定装饰【${decorName}】`);
+        } else {
+          const itemLabels: string[] = [];
+          for (const [rawId, rawQty] of Object.entries(def.fallbackRewardItems)) {
+            const qty = rawQty ?? 0;
+            if (qty <= 0) continue;
+            const itemId = rawId as ItemId;
+            this.depositItem(itemId, qty, true);
+            itemLabels.push(`${ITEM_MAP[itemId]?.name ?? itemId}×${qty}`);
+          }
+          if (itemLabels.length > 0) {
+            rewardParts.push(`满仓奖励【${itemLabels.join(' + ')}】`);
+          }
+        }
+
+        if (activeId === 'blood_moon') {
+          this.state.porchBoxes.push({
+            id: `blood-moon-loot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            label: '🎁 尸潮退去遗落补给箱',
+            items: { beef_rolls: 2, iced_cola: 2, armor_plate: 1, decor_materials: 1 },
+          });
+          rewardParts.push('玄关新增【🎁 尸潮退去遗落补给箱】');
+        }
+
+        this.state.mood = Math.min(100, this.state.mood + 10);
+        rewardParts.push('幸福度 +10%');
+
+        settlement = {
+          disasterId: activeId,
+          passed: true,
+          headline: def.passedHeadline,
+          summary: def.passedStory,
+          rewardText: rewardParts.join(' · '),
+          newlyEarnedBadge,
+        };
+      } else {
+        this.state.mood = Math.max(55, this.state.mood - 3);
+        settlement = {
+          disasterId: activeId,
+          passed: false,
+          headline: `${def.icon} ${def.name}已过境 · 满仓物资完好无损`,
+          summary: def.fallbackStory,
+          rewardText: '安全屋货架零损失，补齐对应物资下次即可赢取满仓勋章与限定家具！',
+          newlyEarnedBadge: false,
+        };
+      }
+
+      weather.disasterCycleIndex = (weather.disasterCycleIndex + 1) % DISASTER_ORDER.length;
+      const nextForecast = DISASTER_ORDER[weather.disasterCycleIndex];
+      const nextDef = DISASTER_MAP[nextForecast];
+      weather.forecastDisaster = nextForecast;
+      weather.lastSettlement = settlement;
+
+      this.emit();
+      return {
+        day: this.state.day,
+        phase: 'apocalypse',
+        headline: `Day ${this.state.day} · ${settlement.headline}`,
+        description: `${settlement.summary} 明日预警：${nextDef.icon} ${nextDef.name}，今天趁平稳去商业街补齐储备吧！`,
+        deliveredCount,
+        activeDisaster: null,
+        forecastDisaster: nextForecast,
+        settlement,
+      };
+    }
+
+    // Case C: Forecasted disaster erupts today!
+    if (weather.forecastDisaster) {
+      const id = weather.forecastDisaster;
+      const def = DISASTER_MAP[id];
+      weather.activeDisaster = id;
+      weather.daysRemaining = def.durationDays;
+      weather.forecastDisaster = null;
+      weather.lastSettlement = null;
+
+      const metrics = this.getMetrics();
+      if (id === 'blackout' && metrics.powerDays >= 4) {
+        this.state.mood = Math.min(100, this.state.mood + 6);
+      } else if (id === 'blood_moon') {
+        this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+      } else if (metrics.powerDays <= 0) {
+        this.state.mood = Math.max(55, this.state.mood - 3);
+      } else {
+        this.state.mood = Math.min(100, this.state.mood + 2);
+      }
+
+      this.emit();
+      return {
+        day: this.state.day,
+        phase: 'apocalypse',
+        headline: `Day ${this.state.day} · ${def.activeHeadline}`,
+        description: def.activeDesc,
+        deliveredCount,
+        activeDisaster: id,
+        forecastDisaster: null,
+        settlement: null,
+      };
+    }
+
+    // Case D: Safety fallback (ensures apocalypse always carries a forecast)
+    const fallbackForecast = DISASTER_ORDER[weather.disasterCycleIndex % DISASTER_ORDER.length];
+    const fallbackDef = DISASTER_MAP[fallbackForecast];
+    weather.forecastDisaster = fallbackForecast;
+    weather.lastSettlement = null;
+    this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
+    this.emit();
 
     return {
       day: this.state.day,
       phase: 'apocalypse',
-      headline: `Day ${this.state.day} · 末日安稳躺平日`,
-      description:
-        '昨晚几只丧尸拍了会儿三级防盗门就悻悻走开了，屋里货架纹丝不动。今天可以宅家吃火锅，或趁白天去超市免费“零元购”补货！',
+      headline: `Day ${this.state.day} · 末日安稳躺平日（明日预警：${fallbackDef.icon} ${fallbackDef.name}）`,
+      description: `昨晚街区相对平静，货架纹丝不动。气象电台播报明日将迎来【${fallbackDef.icon} ${fallbackDef.name}】，${fallbackDef.forecastTip}`,
       deliveredCount,
+      activeDisaster: null,
+      forecastDisaster: fallbackForecast,
+      settlement: null,
     };
   }
 }

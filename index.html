@@ -14,6 +14,14 @@
           <div class="brand-badge">
             <span class="brand-title">SAFE &amp; STOCKED</span>
             <span id="phase-pill" class="phase-pill phase-pre">Day -3 · 灾前疯抢</span>
+            <button
+              id="weather-pill"
+              class="weather-pill weather-clear"
+              type="button"
+              title="查看末日气象站、天灾预警与满仓认证勋章"
+            >
+              🌤️ 灾前晴朗
+            </button>
           </div>
 
           <div id="safe-days-card" class="stat-pill stat-hero" title="根据安全屋现有食物与饮水动态计算">
@@ -223,6 +231,31 @@
       </div>
     </div>
 
+    <!-- Meteorological Station & Disaster Certification Modal -->
+    <div id="weather-modal" class="modal-backdrop hidden">
+      <div class="pixel-modal weather-modal-box">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-emoji">📡</span>
+            <div>
+              <h2>末日气象站 &amp; 天灾备灾档案</h2>
+              <p id="weather-summary-line" class="modal-sub">已通过满仓认证：0 / 5 场天灾</p>
+            </div>
+          </div>
+          <button id="btn-close-weather" class="px-btn px-btn-icon" title="关闭 (Esc)">✕</button>
+        </div>
+
+        <div class="weather-modal-body">
+          <div id="weather-current-card" class="weather-current-card"></div>
+
+          <div class="weather-medals-section">
+            <div class="weather-section-title">🏆 五大天灾满仓认证勋章墙</div>
+            <div id="weather-badges-grid" class="weather-badges-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Peephole & Shortwave Radio Room Event Modal -->
     <div id="room-event-modal" class="modal-backdrop hidden">
       <div id="room-event-box" class="pixel-modal room-event-modal-box event-peephole">
@@ -270,10 +303,11 @@
 
     <!-- Dramatic Day / Apocalypse Transition Banner -->
     <div id="day-banner" class="day-banner hidden">
-      <div class="day-banner-card">
+      <div id="day-banner-card" class="day-banner-card">
         <div id="day-banner-tag" class="day-banner-tag">DAY 1</div>
         <h1 id="day-banner-title">末日降临 · 暴风雨之夜</h1>
         <p id="day-banner-desc">窗外警报四起，雨夜街道出现游荡丧尸。还好你的三级防盗门稳如泰山，大冰柜和货架早已满满当当！</p>
+        <div id="day-banner-extra" class="day-banner-extra hidden"></div>
       </div>
     </div>
 

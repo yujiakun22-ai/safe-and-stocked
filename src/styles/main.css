@@ -103,6 +103,92 @@ img.thumb-3d {
   box-shadow: 0 0 16px rgba(100, 200, 255, 0.35);
 }
 
+.weather-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 31, 46, 0.8);
+  color: #e2eefb;
+  transition: transform 0.14s ease, box-shadow 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.weather-pill:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.1);
+}
+
+.weather-pill.weather-clear {
+  background: linear-gradient(135deg, rgba(46, 74, 102, 0.82) 0%, rgba(28, 46, 68, 0.88) 100%);
+  border-color: rgba(154, 218, 255, 0.42);
+  color: #e4f5ff;
+}
+
+.weather-pill.weather-rain {
+  background: linear-gradient(135deg, rgba(36, 64, 96, 0.86) 0%, rgba(20, 38, 60, 0.92) 100%);
+  border-color: rgba(126, 204, 255, 0.5);
+  color: #cdeeff;
+}
+
+.weather-pill.weather-forecast {
+  background: linear-gradient(135deg, rgba(114, 72, 24, 0.88) 0%, rgba(68, 42, 16, 0.92) 100%);
+  border-color: rgba(255, 204, 102, 0.82);
+  color: #ffefbd;
+  animation: weatherForecastPulse 2s ease-in-out infinite;
+}
+
+@keyframes weatherForecastPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(255, 204, 102, 0.3), 0 0 12px rgba(255, 190, 74, 0.34);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(255, 224, 144, 0.72), 0 0 20px rgba(255, 194, 82, 0.65);
+  }
+}
+
+.weather-pill.weather-blizzard {
+  background: linear-gradient(135deg, rgba(32, 92, 130, 0.9) 0%, rgba(18, 56, 86, 0.94) 100%);
+  border-color: rgba(140, 232, 255, 0.85);
+  color: #e4faff;
+  box-shadow: 0 0 16px rgba(140, 232, 255, 0.45);
+}
+
+.weather-pill.weather-blackout {
+  background: linear-gradient(135deg, rgba(98, 76, 22, 0.92) 0%, rgba(36, 30, 18, 0.96) 100%);
+  border-color: rgba(255, 217, 94, 0.88);
+  color: #fff3c2;
+  box-shadow: 0 0 16px rgba(255, 217, 94, 0.45);
+}
+
+.weather-pill.weather-drought {
+  background: linear-gradient(135deg, rgba(132, 74, 30, 0.92) 0%, rgba(74, 40, 18, 0.94) 100%);
+  border-color: rgba(255, 174, 92, 0.88);
+  color: #ffebd4;
+  box-shadow: 0 0 16px rgba(255, 174, 92, 0.45);
+}
+
+.weather-pill.weather-acid_rain {
+  background: linear-gradient(135deg, rgba(34, 102, 48, 0.92) 0%, rgba(18, 56, 30, 0.94) 100%);
+  border-color: rgba(125, 255, 89, 0.86);
+  color: #e2ffd8;
+  box-shadow: 0 0 16px rgba(125, 255, 89, 0.42);
+}
+
+.weather-pill.weather-blood_moon {
+  background: linear-gradient(135deg, rgba(134, 28, 46, 0.92) 0%, rgba(72, 16, 28, 0.95) 100%);
+  border-color: rgba(255, 94, 108, 0.9);
+  color: #ffe2e6;
+  box-shadow: 0 0 18px rgba(255, 94, 108, 0.5);
+}
+
 .stat-pill {
   display: inline-flex;
   align-items: center;
@@ -1827,6 +1913,303 @@ kbd {
   box-shadow: 0 0 22px rgba(255, 190, 82, 0.42);
 }
 
+.room-event-btn-barter.drought-deal {
+  background: linear-gradient(135deg, rgba(38, 128, 168, 0.92) 0%, rgba(188, 122, 34, 0.94) 100%);
+  border-color: rgba(154, 236, 255, 0.86);
+  box-shadow:
+    inset 0 1px 0 rgba(235, 252, 255, 0.4),
+    0 0 22px rgba(114, 218, 255, 0.42);
+}
+
+/* ==================== Meteorological Station & Disaster Certification Modal ==================== */
+.weather-modal-box {
+  width: 680px;
+  max-width: 96vw;
+  border-color: rgba(160, 224, 255, 0.42);
+}
+
+.weather-modal-body {
+  padding: 15px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(160, 224, 255, 0.34) transparent;
+}
+
+.weather-modal-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.weather-modal-body::-webkit-scrollbar-thumb {
+  background: rgba(160, 224, 255, 0.34);
+  border-radius: 999px;
+}
+
+.weather-current-card {
+  --disaster-accent: #8be6ff;
+  border-radius: 15px;
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--disaster-accent) 16%, rgba(28, 38, 56, 0.9)) 0%,
+    rgba(13, 19, 31, 0.95) 100%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--disaster-accent) 55%, rgba(255, 255, 255, 0.16));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 10px 28px rgba(0, 0, 0, 0.38),
+    0 0 26px color-mix(in srgb, var(--disaster-accent) 18%, transparent);
+}
+
+.weather-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.weather-card-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.weather-stage-tag {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(10, 16, 26, 0.72);
+  border: 1px solid color-mix(in srgb, var(--disaster-accent) 68%, rgba(255, 255, 255, 0.2));
+  color: color-mix(in srgb, var(--disaster-accent) 75%, #ffffff);
+}
+
+.weather-card-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 900;
+  color: #fff6e6;
+}
+
+.readiness-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.readiness-badge.ready {
+  background: rgba(58, 178, 108, 0.26);
+  border: 1px solid rgba(126, 242, 166, 0.82);
+  color: #d4ffe5;
+  box-shadow: 0 0 14px rgba(112, 240, 158, 0.28);
+}
+
+.readiness-badge.warn {
+  background: rgba(212, 134, 42, 0.24);
+  border: 1px solid rgba(255, 202, 104, 0.78);
+  color: #ffe9b8;
+}
+
+.weather-card-tip {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #dde8f6;
+}
+
+.weather-checks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.readiness-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: rgba(10, 15, 25, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.readiness-row.is-ok {
+  border-color: rgba(126, 242, 166, 0.44);
+  background: rgba(24, 52, 42, 0.45);
+}
+
+.readiness-row.is-warn {
+  border-color: rgba(255, 198, 102, 0.44);
+  background: rgba(58, 40, 20, 0.45);
+}
+
+.readiness-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  color: #f6efe4;
+}
+
+.readiness-detail {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #c8d6e6;
+  text-align: right;
+}
+
+.readiness-row.is-ok .readiness-detail {
+  color: #bafad2;
+}
+
+.readiness-row.is-warn .readiness-detail {
+  color: #ffdfa0;
+}
+
+.weather-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  flex-wrap: wrap;
+}
+
+.weather-reward-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.weather-reward-preview img {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 224, 166, 0.18) 0%, rgba(10, 15, 24, 0.72) 80%);
+  border: 1px solid rgba(255, 212, 138, 0.32);
+}
+
+.weather-reward-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weather-reward-badge {
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffe6a3;
+}
+
+.weather-reward-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.weather-medals-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weather-section-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #ffecc4;
+  letter-spacing: 0.02em;
+}
+
+.weather-badges-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.medal-card {
+  --disaster-accent: #ffca63;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 9px 6px;
+  border-radius: 12px;
+  background: rgba(13, 19, 30, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.medal-card.earned {
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--disaster-accent) 24%, rgba(34, 44, 62, 0.86)) 0%,
+    rgba(16, 23, 36, 0.92) 100%
+  );
+  border-color: color-mix(in srgb, var(--disaster-accent) 82%, #ffe399);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 16px color-mix(in srgb, var(--disaster-accent) 28%, transparent);
+}
+
+.medal-status {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.medal-card.earned .medal-status {
+  background: rgba(112, 240, 158, 0.22);
+  border: 1px solid rgba(126, 242, 166, 0.7);
+  color: #d0ffe2;
+}
+
+.medal-icon {
+  font-size: 22px;
+  line-height: 1.1;
+  margin-top: 2px;
+}
+
+.medal-card.pending .medal-icon {
+  filter: grayscale(0.45) opacity(0.75);
+}
+
+.medal-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff2da;
+  line-height: 1.25;
+}
+
+.medal-sub {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
 /* ==================== Toasts & Day Banner ==================== */
 .toast-stack {
   position: fixed;
@@ -1880,31 +2263,43 @@ kbd {
 }
 
 .day-banner-card {
-  max-width: 520px;
+  --banner-accent: #ffca63;
+  max-width: 560px;
   padding: 28px 34px;
   text-align: center;
-  background: linear-gradient(155deg, rgba(36, 48, 68, 0.95) 0%, rgba(18, 25, 38, 0.98) 100%);
-  border: 1.5px solid rgba(255, 206, 114, 0.65);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--banner-accent) 16%, rgba(34, 46, 66, 0.96)) 0%,
+    rgba(16, 23, 36, 0.98) 100%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--banner-accent) 72%, rgba(255, 255, 255, 0.2));
   border-radius: 20px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78), 0 0 42px rgba(255, 196, 92, 0.24);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.78),
+    0 0 44px color-mix(in srgb, var(--banner-accent) 30%, transparent);
 }
 
 .day-banner-tag {
   display: inline-block;
   padding: 4px 14px;
-  background: linear-gradient(135deg, #e08d34 0%, #b86018 100%);
-  color: #fffaf0;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--banner-accent) 82%, #e08d34) 0%,
+    color-mix(in srgb, var(--banner-accent) 52%, #7a3e10) 100%
+  );
+  color: #fffdf8;
   font-size: 12px;
   font-weight: 900;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
   border-radius: 999px;
   margin-bottom: 12px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 
 .day-banner-card h1 {
   margin: 0 0 10px;
-  font-size: 23px;
-  color: #ffebba;
+  font-size: 22px;
+  color: #ffefca;
 }
 
 .day-banner-card p {
@@ -1912,6 +2307,23 @@ kbd {
   font-size: 14px;
   line-height: 1.65;
   color: #dbe5f2;
+}
+
+.day-banner-extra {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(10, 16, 26, 0.72);
+  border: 1px solid color-mix(in srgb, var(--banner-accent) 44%, rgba(255, 255, 255, 0.14));
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.55;
+  white-space: pre-line;
+  color: #ffefc4;
+}
+
+.day-banner-extra.hidden {
+  display: none;
 }
 
 /* ==================== Smooth Door Walk-Out / Walk-In Transition Curtain ==================== */
@@ -1992,7 +2404,8 @@ kbd {
     letter-spacing: 0.06em;
   }
 
-  .phase-pill {
+  .phase-pill,
+  .weather-pill {
     font-size: 10.5px;
     padding: 3px 7px;
   }
@@ -2044,5 +2457,11 @@ kbd {
 @media (max-width: 1260px) {
   .stat-cozy-label {
     display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .weather-badges-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

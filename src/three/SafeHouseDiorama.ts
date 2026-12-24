@@ -28,6 +28,7 @@ import {
   getHazardStripeTexture,
   getWoodFloorTexture,
 } from './materials';
+import { WeatherController } from './WeatherController';
 
 export interface WorldLabelDef {
   id: string;
@@ -105,9 +106,13 @@ interface SteamPuff {
   baseOpacity: number;
 }
 
-interface RainStreak {
-  mesh: THREE.Mesh;
+interface StreetZombie3D {
+  group: THREE.Group;
+  baseZ: number;
+  dir: number;
   speed: number;
+  range: number;
+  hordeOnly: boolean;
 }
 
 function makeRoomFloorTexture(
@@ -231,12 +236,14 @@ export class SafeHouseDiorama {
   private porchGroup = new THREE.Group();
   private porchBoxIds: string[] = [];
 
-  private streetZombies: { group: THREE.Group; baseZ: number; dir: number; speed: number; range: number }[] = [];
+  private streetZombies: StreetZombie3D[] = [];
+  private streetPuddles: THREE.Mesh[] = [];
   private overturnedCart!: THREE.Group;
-  private rainGroup = new THREE.Group();
-  private rainStreaks: RainStreak[] = [];
-  private mistMesh!: THREE.Mesh;
+  private weatherCtrl!: WeatherController;
   private streetLight!: THREE.PointLight;
+  private loungeLight!: THREE.PointLight;
+  private airlockLight!: THREE.PointLight;
+  private b1UtilityLights: THREE.PointLight[] = [];
   private ambientHemi!: THREE.HemisphereLight;
   private sunDir!: THREE.DirectionalLight;
 
@@ -250,6 +257,7 @@ export class SafeHouseDiorama {
   private elevatorBounce = 0;
   private walkClock = 0;
   private doorThumpClock = 0;
+  private doorShakeTimer = 0;
   private catCycleClock = 0;
 
   // Per-floor remembered player/cart poses so toggling floor via HUD keeps spatial continuity
@@ -371,6 +379,7 @@ export class SafeHouseDiorama {
     }
 
     this.applyFloorVisibility();
+    this.applyFloorAtmosphere();
 
     if (fromElevator) {
       if (floor === 'ground') {
@@ -437,7 +446,11 @@ export class SafeHouseDiorama {
       yaw: 0.2,
     };
     this.activeFloor = 'ground';
+    this.doorShakeTimer = 0;
+    this.doorThumpClock = 0;
+    this.doorGroup.position.x = this.doorAnchorPos.x;
     this.applyFloorVisibility();
+    this.applyFloorAtmosphere();
     this.playerGroup.position.copy(this.savedFloorPos.ground.player);
     this.playerGroup.rotation.y = this.savedFloorPos.ground.yaw;
     this.cartCtrl.group.position.copy(this.savedFloorPos.ground.cart);
@@ -445,6 +458,28 @@ export class SafeHouseDiorama {
     this.setDecorMode(false);
     this.syncWithStore();
     this.emitCurrentRoomIfChanged(true);
+  }
+
+  private applyFloorAtmosphere(): void {
+    if (this.activeFloor === 'basement') {
+      // Keep underground B1 concrete bunker cozy and completely isolated from outdoor sky/storms
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.setHex(0x111722);
+      } else {
+        this.scene.background = new THREE.Color(0x111722);
+      }
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.setHex(0x111722);
+        this.scene.fog.density = 0.0085;
+      }
+      this.ambientHemi.color.setHex(0xb2d8ff);
+      this.ambientHemi.groundColor.setHex(0x3b2c20);
+      this.ambientHemi.intensity = 0.66;
+      this.sunDir.color.setHex(0xfff1d8);
+      this.sunDir.intensity = 1.24;
+    } else if (this.weatherCtrl) {
+      this.weatherCtrl.setMode(gameStore.getWeatherVisualMode());
+    }
   }
 
   private applyFloorVisibility(): void {
@@ -1289,6 +1324,7 @@ export class SafeHouseDiorama {
     }
     const loungeLight = new THREE.PointLight(0xffbc61, 3.8, 10.5, 1.38);
     loungeLight.position.set(-1.7, 3.1, 2.75);
+    this.loungeLight = loungeLight;
     root.add(loungeLight);
 
     // ==================== 8. Heavy Riveted Armored Vault Door at (-10.0, 0, 2.9) ====================
@@ -1349,6 +1385,7 @@ export class SafeHouseDiorama {
 
     const airlockLight = new THREE.PointLight(0xffba52, 2.6, 8.2, 1.45);
     airlockLight.position.set(1.5, 2.8, 0.1);
+    this.airlockLight = airlockLight;
 
     this.doorGroup.add(doorFrame, doorSlab, peephole, hazard, doorLampOut, doorLampIn, airlockLight);
     this.doorGroup.traverse((o) => {
@@ -2029,6 +2066,7 @@ export class SafeHouseDiorama {
       if (o instanceof THREE.PointLight) {
         o.intensity = 2.6;
         o.distance = 8.6;
+        this.b1UtilityLights.push(o);
       }
     });
     root.add(utility);
@@ -2080,10 +2118,11 @@ export class SafeHouseDiorama {
       [-11.45, -2.95, 0.54, 1.25],
     ];
     for (const [px, pz, rad, stretchZ] of puddles) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.02, 20), puddleMat);
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.02, 20), puddleMat.clone());
       p.scale.set(1.05, 1, stretchZ);
       p.position.set(px, -0.03, pz);
       root.add(p);
+      this.streetPuddles.push(p);
     }
 
     const { group: oCart } = createToyShoppingCart();
@@ -2096,37 +2135,46 @@ export class SafeHouseDiorama {
     this.streetLight.position.set(-11.9, 4.2, 0.8);
     root.add(this.streetLight);
 
-    this.mistMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.0, 10.8),
-      new THREE.MeshBasicMaterial({ color: 0x62b2ff, transparent: true, opacity: 0.09, depthWrite: false })
-    );
-    this.mistMesh.rotation.x = -Math.PI / 2;
-    this.mistMesh.position.set(-11.7, 0.24, 0);
-    root.add(this.mistMesh);
-
+    // 3 regular apocalypse zombies + 3 extra Blood Moon horde zombies outside the armored door!
     const zConfigs = [
-      { x: -11.45, z: 2.75, dir: 1, speed: 0.46, range: 1.45 },
-      { x: -12.05, z: -0.55, dir: -1, speed: 0.52, range: 1.65 },
-      { x: -11.38, z: -3.25, dir: 1, speed: 0.42, range: 1.35 },
+      { x: -11.45, z: 2.75, dir: 1, speed: 0.46, range: 1.45, hordeOnly: false },
+      { x: -12.05, z: -0.55, dir: -1, speed: 0.52, range: 1.65, hordeOnly: false },
+      { x: -11.38, z: -3.25, dir: 1, speed: 0.42, range: 1.35, hordeOnly: false },
+      { x: -10.85, z: 2.35, dir: -1, speed: 0.56, range: 1.15, hordeOnly: true },
+      { x: -11.15, z: 3.55, dir: 1, speed: 0.5, range: 1.05, hordeOnly: true },
+      { x: -12.45, z: 1.25, dir: -1, speed: 0.54, range: 1.5, hordeOnly: true },
     ];
     for (const cfg of zConfigs) {
       const zGroup = createToyZombie();
       zGroup.position.set(cfg.x, -0.04, cfg.z);
       zGroup.rotation.y = Math.PI * 0.45;
       root.add(zGroup);
-      this.streetZombies.push({ group: zGroup, baseZ: cfg.z, dir: cfg.dir, speed: cfg.speed, range: cfg.range });
+      this.streetZombies.push({
+        group: zGroup,
+        baseZ: cfg.z,
+        dir: cfg.dir,
+        speed: cfg.speed,
+        range: cfg.range,
+        hordeOnly: cfg.hordeOnly,
+      });
     }
 
-    const rainMat = new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.48 });
-    const rainGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.58, 4);
-    for (let i = 0; i < 54; i++) {
-      const mesh = new THREE.Mesh(rainGeo, rainMat);
-      mesh.position.set(-13.05 + Math.random() * 2.6, Math.random() * 4.6, -5.2 + Math.random() * 10.4);
-      mesh.rotation.z = -0.14;
-      this.rainGroup.add(mesh);
-      this.rainStreaks.push({ mesh, speed: 6.6 + Math.random() * 3.4 });
-    }
-    root.add(this.rainGroup);
+    // Reusable 3D Disaster Weather VFX bound strictly to the left exterior rainy street!
+    this.weatherCtrl = new WeatherController({
+      scene: this.scene,
+      parent: root,
+      minX: -13.1,
+      maxX: -10.4,
+      minZ: -5.1,
+      maxZ: 5.1,
+      maxY: 4.8,
+      particleCount: 78,
+      ambientHemi: this.ambientHemi,
+      sunDir: this.sunDir,
+      streetLights: [this.streetLight],
+      puddleMeshes: this.streetPuddles,
+      onLightningFlash: () => sfx.playThunder(),
+    });
   }
 
   private buildPlayerAndCart(): void {
@@ -2267,17 +2315,20 @@ export class SafeHouseDiorama {
       this.registerInteractive('ground', parcel, { type: 'porch', id: box.id, object: parcel });
     });
 
-    // 4. Pre-Apocalypse vs Apocalypse street atmosphere, rain & 3 zombies
+    // 4. Disaster Weather VFX, Blood Moon Horde & Blackout Self-Power Takeover Drama
     const isApoc = state.phase === 'apocalypse';
-    this.rainGroup.visible = isApoc;
+    const weatherMode = gameStore.getWeatherVisualMode();
+    const isBloodMoon = weatherMode === 'blood_moon';
+
     this.overturnedCart.visible = isApoc;
-    this.mistMesh.visible = isApoc;
     for (const z of this.streetZombies) {
-      z.group.visible = isApoc;
+      z.group.visible = z.hordeOnly ? isBloodMoon : isApoc;
     }
-    this.streetLight.color.setHex(isApoc ? 0x5dbbff : 0xffe4b8);
-    this.streetLight.intensity = isApoc ? 3.1 : 1.65;
-    this.sunDir.intensity = isApoc ? 0.96 : 1.38;
+
+    this.weatherCtrl.setMode(weatherMode);
+    if (this.activeFloor === 'basement') {
+      this.applyFloorAtmosphere();
+    }
 
     // 5. Sync 3D decorations for active floor
     this.decorRenderer.syncWithStore(this.activeFloor);
@@ -2524,10 +2575,15 @@ export class SafeHouseDiorama {
     const res = gameStore.enjoyHotpot();
     if (res.ok) {
       sfx.playHotpot();
+      const activeDisaster = gameStore.getState().weather.activeDisaster;
+      const label =
+        activeDisaster === 'blizzard'
+          ? `❄️ 暴雪火锅翻倍！+${res.moodGain}%`
+          : `🍲 火锅真香 +${res.moodGain}%`;
       this.onFloatMsg(
         this.hotpotGroup.position.clone().add(new THREE.Vector3(0, 1.65, 0)),
-        `🍲 火锅真香 +${res.moodGain}%`,
-        '#ffd670'
+        label,
+        activeDisaster === 'blizzard' ? '#9ceeff' : '#ffd670'
       );
     }
     gameStore.notifyToast(res.msg);
@@ -2545,11 +2601,16 @@ export class SafeHouseDiorama {
     if (res.ok) {
       sfx.playFullChime();
       this.greenhouseBounce = 1.0;
+      const activeDisaster = gameStore.getState().weather.activeDisaster;
       const origin = new THREE.Vector3(5.35, this.loftElevation + 1.5, -4.15);
+      const label =
+        activeDisaster === 'acid_rain'
+          ? '☣️ 酸雨温室 3+3 丰收！'
+          : '🌱 现摘脆生菜 & 草莓！';
       this.onFloatMsg(
         new THREE.Vector3(5.35, this.loftElevation + 2.65, -4.15),
-        '🌱 现摘脆生菜 & 草莓！',
-        '#f2a8ff'
+        label,
+        activeDisaster === 'acid_rain' ? '#9eff8c' : '#f2a8ff'
       );
       if (res.transfers.length > 0) {
         this.launchFlying3DItems(origin, res.transfers);
@@ -2588,7 +2649,18 @@ export class SafeHouseDiorama {
     if (res.ok) {
       sfx.playHotpot();
       this.spaBounce = 1.0;
-      this.onFloatMsg(new THREE.Vector3(7.55, 1.85, 3.2), `🛁 恒温泡泡浴 +${res.moodGain}%`, '#ffe0c4');
+      const activeDisaster = gameStore.getState().weather.activeDisaster;
+      const label =
+        activeDisaster === 'drought'
+          ? `💧 断水照常泡澡！+${res.moodGain}%`
+          : activeDisaster === 'blizzard'
+            ? `❄️ 暴雪恒温泡澡！+${res.moodGain}%`
+            : `🛁 恒温泡泡浴 +${res.moodGain}%`;
+      this.onFloatMsg(
+        new THREE.Vector3(7.55, 1.85, 3.2),
+        label,
+        activeDisaster === 'drought' ? '#8ceeff' : '#ffe0c4'
+      );
       for (let i = 0; i < 6; i++) {
         this.spawnSteamPuff(
           7.29 + (Math.random() - 0.5) * 1.0,
@@ -2680,7 +2752,7 @@ export class SafeHouseDiorama {
       const isApoc = state.phase === 'apocalypse';
       labels.push({
         id: 'lbl_door',
-        position: new THREE.Vector3(-10.1, 3.85, 4.15),
+        position: new THREE.Vector3(-11.15, 3.05, 4.75),
         text: isApoc ? '⚠️ 街区零元购' : '🛍️ 外出商业街',
         className: isApoc ? 'chip-apoc' : 'chip-door',
       });
@@ -3029,15 +3101,37 @@ export class SafeHouseDiorama {
     // 3. DecorationRenderer per-frame animations (flames, vinyl spin, arcade glow, lucky cat, slot rings)
     this.decorRenderer.update(dt, this.activeFloor);
 
-    // 4. Floor-specific living ambient animations
+    // 4. Floor-specific living ambient animations & 3D Disaster Weather VFX
     const t = performance.now() * 0.0025;
+    const weatherMode = gameStore.getWeatherVisualMode();
+    const isGround = this.activeFloor === 'ground';
+
+    if (isGround && this.weatherCtrl.getMode() !== weatherMode) {
+      this.weatherCtrl.setMode(weatherMode);
+    }
+    this.weatherCtrl.update(dt, isGround);
+    if (!isGround) {
+      this.applyFloorAtmosphere();
+    }
+
+    // Blackout Self-Power Takeover Drama: indoor warm sanctuary & B1 generator blaze brightly!
+    const blackoutSelfPowered = weatherMode === 'blackout' && gameStore.getMetrics().powerDays >= 4;
+    if (this.loungeLight) {
+      this.loungeLight.intensity = blackoutSelfPowered ? 4.35 + Math.sin(t * 2.2) * 0.14 : 3.8;
+    }
+    if (this.airlockLight) {
+      this.airlockLight.intensity = blackoutSelfPowered ? 2.95 : 2.6;
+    }
+    for (const uLight of this.b1UtilityLights) {
+      uLight.intensity = blackoutSelfPowered ? 2.85 + Math.sin(t * 3.8) * 0.35 : 2.6;
+    }
 
     // Subtle elevator pad idle float pulse
     const padFloat = 0.09 + Math.sin(t * 1.6) * 0.014;
     this.groundElevatorPad.position.y = padFloat;
     this.basementElevatorPad.position.y = padFloat;
 
-    if (this.activeFloor === 'ground') {
+    if (isGround) {
       // Orange cat (breathing + cat tree playfulness!)
       this.updateOrangeCat(dt, t);
 
@@ -3070,29 +3164,45 @@ export class SafeHouseDiorama {
         );
       }
 
-      // Exterior Apocalypse rain & 3 shambling 3D zombies
+      // Exterior Apocalypse shambling zombies & Blood Moon Horde door-banging drama!
       if (gameStore.getState().phase === 'apocalypse') {
-        for (const r of this.rainStreaks) {
-          r.mesh.position.y -= r.speed * dt;
-          r.mesh.position.x -= r.speed * 0.14 * dt;
-          if (r.mesh.position.y < 0.05 || r.mesh.position.x < -13.1) {
-            r.mesh.position.y = 4.6;
-            r.mesh.position.x = -13.0 + Math.random() * 2.55;
-          }
-        }
+        const isBloodMoon = weatherMode === 'blood_moon';
+        const speedMult = isBloodMoon ? 1.4 : 1.0;
+
         for (const z of this.streetZombies) {
-          z.group.position.z += z.dir * z.speed * dt;
+          if (!z.group.visible) continue;
+          z.group.position.z += z.dir * z.speed * speedMult * dt;
           if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
           if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
-          z.group.position.y = -0.04 + Math.abs(Math.sin(t * 3 + z.baseZ)) * 0.06;
+          z.group.position.y =
+            -0.04 + Math.abs(Math.sin(t * (isBloodMoon ? 4.4 : 3.0) + z.baseZ)) * (isBloodMoon ? 0.08 : 0.06);
           z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
         }
 
         this.doorThumpClock += dt;
-        if (this.doorThumpClock > 11) {
+        const thumpInterval = isBloodMoon ? 5.5 : 11.0;
+        if (this.doorThumpClock > thumpInterval) {
           this.doorThumpClock = 0;
-          this.onFloatMsg(new THREE.Vector3(-10.0, 2.6, 2.9), '砰！三级装甲门稳如泰山', '#9ce0ff');
+          if (isBloodMoon) {
+            sfx.playDoorThud();
+            this.doorShakeTimer = 0.25;
+            this.onFloatMsg(
+              new THREE.Vector3(-10.0, 2.75, 2.9),
+              '🛡️ 尸潮拍门山响！三级装甲门稳如泰山',
+              '#ff9aa8'
+            );
+          } else {
+            this.onFloatMsg(new THREE.Vector3(-10.0, 2.6, 2.9), '砰！三级装甲门稳如泰山', '#9ce0ff');
+          }
         }
+      }
+
+      if (this.doorShakeTimer > 0) {
+        this.doorShakeTimer = Math.max(0, this.doorShakeTimer - dt);
+        const shakeAmp = (this.doorShakeTimer / 0.25) * 0.075;
+        this.doorGroup.position.x = this.doorAnchorPos.x + Math.sin(this.doorShakeTimer * 75) * shakeAmp;
+      } else {
+        this.doorGroup.position.x = this.doorAnchorPos.x;
       }
     }
 

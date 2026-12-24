@@ -37,22 +37,24 @@ safe-and-stocked/
     │   ├── rooms.ts              # 方案 3A 多层安全屋 9 间房坐标、楼层归属（1F/2F/B1）、高度与包围盒配置
     │   ├── locations.ts          # 方案 2A 商业街与三栋实体屋（超市/24H药房/五金建材）坐标、货架与蓝图池
     │   ├── decorations.ts        # 20 件手办级 3D 装饰品目录与 17 个全屋可视化装扮锚点槽位
+    │   ├── disasters.ts          # 五大天灾定义、提前 1 天预警轮转表、备灾检定与首通勋章/限定家具奖励
     │   ├── items.ts              # 38 种核心囤货物资定义（含药房防护保健与五金光伏建材，7 大专类）
     │   └── containers.ts         # 9 组专类储物容器规格（分布于 1F 与 B1，含扩容后的医药柜与五金架）
     ├── state/
-    │   └── gameStore.ts          # 核心状态管理、躺平天数与舒适度算法、楼层/视角/装饰/蓝图持久化与老存档迁移
+    │   └── gameStore.ts          # 核心状态管理、躺平天数/舒适度/天灾轮转检定、楼层/视角/装饰持久化与老存档迁移
     ├── three/
     │   ├── materials.ts          # 高精 PBR 表面纹理（木地板、混凝土、雨夜石砖、肥牛纹理、可乐罐身等）
     │   ├── itemModels.ts         # 38 种手办级 3D 微缩物资建模工厂
     │   ├── decorationModels.ts   # 20 种手办级 3D 家具/地毯/霓虹灯牌/摆件建模工厂
     │   ├── DecorationRenderer.ts # 装饰锚点光环、装扮模式选点、互动家具动画与分层光源管理
+    │   ├── WeatherController.ts  # 统一 3D 气象引擎（暴雪/停电双闪雷电/断水沙尘/霓虹酸雨/红月尸潮，零额外点光源）
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
-    │   ├── SafeHouseDiorama.ts   # 方案 3A 多层安全屋盒景（1F+2F 错层楼梯、B1 地下地堡、动态切墙与跨层货梯入库）
-    │   ├── NeighborhoodDiorama.ts# 方案 2A 微缩商业街盒景（自家装甲门 + 超市/药房/五金三栋屋顶掀开实体屋）
+    │   ├── SafeHouseDiorama.ts   # 方案 3A 多层安全屋盒景（1F+2F 错层楼梯、B1 地下地堡、动态切墙与红月 6 丧尸）
+    │   ├── NeighborhoodDiorama.ts# 方案 2A 微缩商业街盒景（自家装甲门 + 超市/药房/五金三栋屋顶掀开实体屋 + 3D 气象）
     │   └── DioramaEngine.ts      # Three.js WebGL + UnrealBloomPass + 双场景跟随/全景相机、平滑过场与射线拾取
     └── ui/
-        └── UIController.ts       # 顶部仪表盘、安全屋/商业街双模导航、3D 陈列橱窗、装扮工坊抽屉、手机网购与图鉴
+        └── UIController.ts       # 顶部仪表盘、气象站与 5 勋章墙、安全屋/商业街双模导航、3D 陈列橱窗与装扮工坊
 ```
 
 ---

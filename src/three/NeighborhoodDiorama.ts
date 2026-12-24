@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { sfx } from '../audio/sfx';
+import type { WeatherVisualMode } from '../data/disasters';
 import { ITEM_MAP, type ContainerKind, type ItemId } from '../data/items';
 import {
   HOME_GATE_POS,
@@ -22,6 +23,7 @@ import {
   getMarketTileTexture,
 } from './materials';
 import type { WorldLabelDef } from './SafeHouseDiorama';
+import { WeatherController } from './WeatherController';
 
 export interface DistrictInteractiveTarget {
   type: 'aisle' | 'home_gate' | 'shop_door' | 'blueprint_crate';
@@ -93,15 +95,6 @@ interface FlyingCartItem {
   start: THREE.Vector3;
   elapsed: number;
   duration: number;
-}
-
-interface RainStreak3D {
-  mesh: THREE.Mesh;
-  speed: number;
-  baseX: number;
-  baseZ: number;
-  minY: number;
-  maxY: number;
 }
 
 const districtTexCache = new Map<string, THREE.CanvasTexture>();
@@ -371,11 +364,14 @@ export class NeighborhoodDiorama {
   private blueprintCrates: BlueprintCrate3D[] = [];
   private zombies: PatrolZombie3D[] = [];
   private flyingItems: FlyingCartItem[] = [];
-  private rainStreaks: RainStreak3D[] = [];
   private streetInteractiveMeshes: THREE.Object3D[] = [];
   private homeGateMeshes: THREE.Object3D[] = [];
-  private flickeringLampLight: THREE.PointLight | null = null;
-  private flickeringLampBulb: THREE.MeshStandardMaterial | null = null;
+  private ambientHemi!: THREE.HemisphereLight;
+  private sunDir!: THREE.DirectionalLight;
+  private streetLights: THREE.PointLight[] = [];
+  private streetBulbMats: THREE.MeshStandardMaterial[] = [];
+  private puddleMeshes: THREE.Mesh[] = [];
+  private weatherCtrl!: WeatherController;
 
   private activeShop: ShopId | null = null;
   private currentLocationId: DistrictLocationId = 'home_gate';
@@ -410,11 +406,11 @@ export class NeighborhoodDiorama {
     this.blueprintCrates = [];
     this.zombies = [];
     this.flyingItems = [];
-    this.rainStreaks = [];
     this.streetInteractiveMeshes = [];
     this.homeGateMeshes = [];
-    this.flickeringLampLight = null;
-    this.flickeringLampBulb = null;
+    this.streetLights = [];
+    this.streetBulbMats = [];
+    this.puddleMeshes = [];
     this.activeAlarm = null;
     this.batCooldown = 0;
     this.playerInvuln = 0;
@@ -431,12 +427,42 @@ export class NeighborhoodDiorama {
     this.buildStreetLampsAndProps();
     this.buildAllShops();
     if (this.isApoc) {
-      this.buildRainStreaks();
       this.buildZombies();
     }
     this.buildPlayer();
 
+    this.weatherCtrl = new WeatherController({
+      scene: this.scene,
+      parent: this.scene,
+      minX: -13.8,
+      maxX: 13.8,
+      minZ: -6.2,
+      maxZ: 6.2,
+      maxY: 6.2,
+      particleCount: 120,
+      ambientHemi: this.ambientHemi,
+      sunDir: this.sunDir,
+      streetLights: this.streetLights,
+      puddleMeshes: this.puddleMeshes,
+      isOccluded: (x: number, z: number) => {
+        const s = this.getActiveShopDef();
+        return s
+          ? x > s.centerX - s.width / 2 &&
+              x < s.centerX + s.width / 2 &&
+              z > s.centerZ - s.depth / 2 &&
+              z < s.centerZ + s.depth / 2
+          : false;
+      },
+      onLightningFlash: () => sfx.playThunder(),
+    });
+    this.weatherCtrl.setMode(gameStore.getWeatherVisualMode());
+    this.syncStreetLampBulbs(0);
+
     gameEvents.emit('district-location-changed', this.currentLocationId);
+  }
+
+  private getActiveShopDef(): ShopBuildingDef | null {
+    return this.activeShop ? SHOP_MAP[this.activeShop] : null;
   }
 
   private registerInteractive(
@@ -481,25 +507,25 @@ export class NeighborhoodDiorama {
   }
 
   private buildLighting(): void {
-    const hemi = new THREE.HemisphereLight(
+    this.ambientHemi = new THREE.HemisphereLight(
       this.isApoc ? 0x5ca6eb : 0xfff2da,
       this.isApoc ? 0x132030 : 0x52453b,
       this.isApoc ? 0.62 : 1.02
     );
-    this.scene.add(hemi);
+    this.scene.add(this.ambientHemi);
 
-    const dir = new THREE.DirectionalLight(this.isApoc ? 0x82caff : 0xfff0d4, this.isApoc ? 0.92 : 1.48);
-    dir.position.set(12, 22, 16);
-    dir.castShadow = true;
-    dir.shadow.mapSize.set(2048, 2048);
-    dir.shadow.camera.left = -18;
-    dir.shadow.camera.right = 18;
-    dir.shadow.camera.top = 12;
-    dir.shadow.camera.bottom = -12;
-    dir.shadow.camera.near = 2;
-    dir.shadow.camera.far = 52;
-    dir.shadow.bias = -0.0007;
-    this.scene.add(dir);
+    this.sunDir = new THREE.DirectionalLight(this.isApoc ? 0x82caff : 0xfff0d4, this.isApoc ? 0.92 : 1.48);
+    this.sunDir.position.set(12, 22, 16);
+    this.sunDir.castShadow = true;
+    this.sunDir.shadow.mapSize.set(2048, 2048);
+    this.sunDir.shadow.camera.left = -18;
+    this.sunDir.shadow.camera.right = 18;
+    this.sunDir.shadow.camera.top = 12;
+    this.sunDir.shadow.camera.bottom = -12;
+    this.sunDir.shadow.camera.near = 2;
+    this.sunDir.shadow.camera.far = 52;
+    this.sunDir.shadow.bias = -0.0007;
+    this.scene.add(this.sunDir);
   }
 
   private buildStreetPedestal(): void {
@@ -779,7 +805,7 @@ export class NeighborhoodDiorama {
     const lampHex = this.isApoc ? 0x62d0ff : 0xffca75;
     const globeColor = this.isApoc ? 0xd9f6ff : 0xfff5db;
 
-    lampXs.forEach((lx, idx) => {
+    lampXs.forEach((lx) => {
       const lamp = new THREE.Group();
       lamp.position.set(lx, 0.05, 3.28);
 
@@ -804,10 +830,8 @@ export class NeighborhoodDiorama {
       const pt = new THREE.PointLight(lampHex, this.isApoc ? 1.85 : 2.35, 9.8, 1.5);
       pt.position.set(0, 3.05, 0.52);
 
-      if (this.isApoc && idx === 1) {
-        this.flickeringLampLight = pt;
-        this.flickeringLampBulb = bulbMat;
-      }
+      this.streetLights.push(pt);
+      this.streetBulbMats.push(bulbMat);
 
       lamp.add(pedestal, post, arm, hood, globe, pt);
       lamp.traverse((o) => {
@@ -919,28 +943,31 @@ export class NeighborhoodDiorama {
     });
     this.scene.add(drumGroup);
 
-    // 5. Apocalypse Street Storytelling: Rain puddles, overturned cart, glowing hazard cones
-    if (this.isApoc) {
-      const puddleMat = new THREE.MeshPhysicalMaterial({
-        color: 0x3b6e99,
-        roughness: 0.05,
-        metalness: 0.45,
+    // 5. Boulevard Weather Puddles (managed live by WeatherController across all 7 modes!)
+    for (const [px, pz, rx, rz] of [
+      [-7.2, 4.4, 1.4, 0.7],
+      [-0.4, 5.2, 1.65, 0.85],
+      [4.8, 4.1, 1.25, 0.65],
+      [10.2, 5.1, 1.55, 0.78],
+    ]) {
+      const puddleMat = new THREE.MeshStandardMaterial({
+        color: 0x325a82,
+        roughness: 0.08,
+        metalness: 0.42,
         transparent: true,
         opacity: 0.62,
       });
-      for (const [px, pz, rx, rz] of [
-        [-7.2, 4.4, 1.4, 0.7],
-        [-0.4, 5.2, 1.65, 0.85],
-        [4.8, 4.1, 1.25, 0.65],
-        [10.2, 5.1, 1.55, 0.78],
-      ]) {
-        const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 20), puddleMat);
-        puddle.rotation.x = -Math.PI / 2;
-        puddle.scale.set(rx, rz, 1);
-        puddle.position.set(px, 0.028, pz);
-        this.scene.add(puddle);
-      }
+      const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 20), puddleMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.scale.set(rx, rz, 1);
+      puddle.position.set(px, 0.028, pz);
+      puddle.visible = this.isApoc;
+      this.scene.add(puddle);
+      this.puddleMeshes.push(puddle);
+    }
 
+    // 6. Apocalypse Street Storytelling: overturned cart & glowing hazard cones
+    if (this.isApoc) {
       // Overturned miniature shopping cart on the boulevard
       const { group: overturnedCart } = createToyShoppingCart();
       overturnedCart.position.set(-0.85, 0.24, 5.35);
@@ -1855,37 +1882,6 @@ export class NeighborhoodDiorama {
     return { id, shopId, pos, group, beacon, lid };
   }
 
-  private buildRainStreaks(): void {
-    const rainGeo = new THREE.BoxGeometry(0.018, 0.56, 0.018);
-    const rainMat = new THREE.MeshBasicMaterial({
-      color: 0x99d9ff,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
-
-    for (let i = 0; i < 88; i++) {
-      const mesh = new THREE.Mesh(rainGeo, rainMat);
-      const onStreet = i < 64;
-      const baseX = -13.6 + Math.random() * 27.2;
-      const baseZ = onStreet ? 1.55 + Math.random() * 4.85 : -6.0 + Math.random() * 7.4;
-      const minY = onStreet ? 0.15 : 3.65;
-      const maxY = onStreet ? 6.8 : 8.2;
-
-      mesh.position.set(baseX, minY + Math.random() * (maxY - minY), baseZ);
-      mesh.rotation.z = 0.14;
-      this.scene.add(mesh);
-      this.rainStreaks.push({
-        mesh,
-        speed: 7.5 + Math.random() * 4.2,
-        baseX,
-        baseZ,
-        minY,
-        maxY,
-      });
-    }
-  }
-
   private buildZombies(): void {
     const specs: {
       x: number;
@@ -2338,8 +2334,19 @@ export class NeighborhoodDiorama {
     return false;
   }
 
-  private movePlayerSmoothly(moveX: number, moveZ: number, dt: number): void {
-    const speed = 5.1;
+  private computeMoveSpeed(weatherMode: WeatherVisualMode): number {
+    if (this.activeShop !== null) return 5.1;
+    if (weatherMode === 'acid_rain') {
+      return gameStore.getTotalItemCount('n95_mask') > 0 ? 5.1 : 4.35;
+    }
+    if (weatherMode === 'blizzard') {
+      return 4.55;
+    }
+    return 5.1;
+  }
+
+  private movePlayerSmoothly(moveX: number, moveZ: number, dt: number, weatherMode: WeatherVisualMode): void {
+    const speed = this.computeMoveSpeed(weatherMode);
     let px = this.playerGroup.position.x;
     let pz = this.playerGroup.position.z;
 
@@ -2410,6 +2417,30 @@ export class NeighborhoodDiorama {
     }
   }
 
+  private syncStreetLampBulbs(nowSec: number): void {
+    const mode = this.weatherCtrl.getMode();
+    for (let i = 0; i < this.streetLights.length; i++) {
+      const pt = this.streetLights[i];
+      const bulbMat = this.streetBulbMats[i];
+      if (!bulbMat) continue;
+
+      if (mode === 'blackout' || pt.intensity <= 0.05) {
+        bulbMat.color.setHex(0x28323e);
+        bulbMat.emissive.setHex(0x0b1018);
+        bulbMat.emissiveIntensity = 0.05;
+      } else {
+        bulbMat.color.setHex(mode === 'clear_pre' ? 0xfff5db : 0xe4f5ff);
+        bulbMat.emissive.copy(pt.color);
+        let intensity = mode === 'clear_pre' ? 2.9 : 2.55;
+        if (i === 1 && (mode === 'rain_calm' || mode === 'acid_rain')) {
+          const wave = Math.sin(nowSec * 19.0) * Math.sin(nowSec * 7.3);
+          if (wave > 0.72) intensity *= 0.4;
+        }
+        bulbMat.emissiveIntensity = intensity;
+      }
+    }
+  }
+
   private updateShopCutawaysAndAmbient(dt: number, nowSec: number): void {
     for (const shop of this.shops) {
       const targetReveal = this.activeShop === shop.def.id ? 1 : 0;
@@ -2461,34 +2492,8 @@ export class NeighborhoodDiorama {
       }
     }
 
-    // Subtle moody streetlamp flicker in apocalypse
-    if (this.isApoc && this.flickeringLampLight && this.flickeringLampBulb) {
-      const wave = Math.sin(nowSec * 19.0) * Math.sin(nowSec * 7.3);
-      const dim = wave > 0.72 ? 0.35 : 1.0;
-      this.flickeringLampLight.intensity = 1.85 * dim;
-      this.flickeringLampBulb.emissiveIntensity = 2.5 * dim;
-    }
-
-    // Falling apocalypse rain streaks (avoid falling through open shop interiors!)
-    if (this.rainStreaks.length > 0) {
-      const activeDef = this.activeShop ? SHOP_MAP[this.activeShop] : null;
-      for (const r of this.rainStreaks) {
-        r.mesh.position.y -= r.speed * dt;
-        r.mesh.position.x -= r.speed * 0.14 * dt;
-        if (r.mesh.position.y < r.minY) {
-          r.mesh.position.y = r.maxY;
-          r.mesh.position.x = r.baseX;
-        }
-        if (activeDef) {
-          const insideOpenFootprint =
-            Math.abs(r.mesh.position.x - activeDef.centerX) < activeDef.width / 2 + 0.3 &&
-            Math.abs(r.mesh.position.z - activeDef.centerZ) < activeDef.depth / 2 + 0.2;
-          r.mesh.visible = !insideOpenFootprint;
-        } else {
-          r.mesh.visible = true;
-        }
-      }
-    }
+    // Keep boulevard streetlamp globes visually in sync with WeatherController (e.g. Blackout!)
+    this.syncStreetLampBulbs(nowSec);
   }
 
   public update(
@@ -2501,15 +2506,22 @@ export class NeighborhoodDiorama {
     if (this.batCooldown > 0) this.batCooldown = Math.max(0, this.batCooldown - safeDt);
     if (this.playerInvuln > 0) this.playerInvuln = Math.max(0, this.playerInvuln - safeDt);
 
+    // 0. Live weather mode sync (transforms 3D street weather immediately on day advance!)
+    const weatherMode = gameStore.getWeatherVisualMode();
+    if (this.weatherCtrl.getMode() !== weatherMode) {
+      this.weatherCtrl.setMode(weatherMode);
+    }
+
     // 1. Move survivor cleanly across the commercial street & through physical shop doorways
     if (input.moveX !== 0 || input.moveZ !== 0) {
-      this.movePlayerSmoothly(input.moveX, input.moveZ, safeDt);
+      this.movePlayerSmoothly(input.moveX, input.moveZ, safeDt, weatherMode);
     } else {
       this.playerGroup.position.y = THREE.MathUtils.lerp(this.playerGroup.position.y, 0.04, Math.min(1, safeDt * 10));
     }
 
-    // 2. Live location tracking & roof-cutaway reveals
+    // 2. Live location tracking, 3D weather simulation & roof-cutaway reveals
     this.syncPlayerLocation();
+    this.weatherCtrl.update(safeDt, true);
     this.updateShopCutawaysAndAmbient(safeDt, nowSec);
 
     // 3. Flying items into shopping cart + aisle squash-bounce
@@ -2566,7 +2578,8 @@ export class NeighborhoodDiorama {
       z.cone.visible = z.group.visible;
 
       const target = z.home.clone();
-      let speed = z.speed;
+      const bloodMoonMult = weatherMode === 'blood_moon' && z.shopId === null ? 1.18 : 1.0;
+      let speed = z.speed * bloodMoonMult;
 
       const alarmMatchesZone = this.activeAlarm && this.activeAlarm.shopId === z.shopId;
       const playerInSameZone = this.activeShop === z.shopId;
@@ -2575,14 +2588,14 @@ export class NeighborhoodDiorama {
 
       if (alarmMatchesZone && this.activeAlarm) {
         target.copy(this.activeAlarm.pos);
-        speed = 1.55;
+        speed = 1.55 * bloodMoonMult;
       } else if (
         playerInSameZone &&
         !playerSafeAtHomeGate &&
         z.group.position.distanceTo(this.playerGroup.position) < 2.85
       ) {
         target.copy(this.playerGroup.position);
-        speed = 1.58;
+        speed = 1.58 * bloodMoonMult;
       } else if (z.axis === 'x') {
         target.x = z.home.x + z.dir * z.range;
         if (Math.abs(z.group.position.x - target.x) < 0.2) z.dir *= -1;
@@ -2629,7 +2642,7 @@ export class NeighborhoodDiorama {
     }
 
     // 6. Contextual interaction & shortcuts
-    const nearest = this.findNearestAction();
+    const nearest = this.findNearestAction(weatherMode);
     gameEvents.emit('context-hint', nearest.hint);
 
     if (input.interactPressed) nearest.action?.();
@@ -2637,14 +2650,19 @@ export class NeighborhoodDiorama {
     if (input.batPressed) this.swingBat();
   }
 
-  private findNearestAction(): { hint: string; action?: () => void } {
+  private findNearestAction(weatherMode: WeatherVisualMode): { hint: string; action?: () => void } {
     const p = this.playerGroup.position;
+    const hasN95Mask = gameStore.getTotalItemCount('n95_mask') > 0;
+    const outdoorMaskPrefix =
+      this.activeShop === null && weatherMode === 'acid_rain' && hasN95Mask
+        ? '😷 防毒口罩生效中（免疫酸雨毒雾）· '
+        : '';
 
     // 1. Safe House Armored Return Gate
     const distHome = Math.hypot(p.x - HOME_GATE_POS.x, p.z - HOME_GATE_POS.z);
     if (distHome < 1.85) {
       return {
-        hint: `[E / 点击装甲门] 推着满车物资返回暖光安全屋（当前推车 ${gameStore.getCartCount()} / ${gameStore.getState().cartCapacity} 件）`,
+        hint: `${outdoorMaskPrefix}[E / 点击装甲门] 推着满车物资返回暖光安全屋（当前推车 ${gameStore.getCartCount()} / ${gameStore.getState().cartCapacity} 件）`,
         action: () => {
           sfx.playOpenFridge();
           gameEvents.emit('travel-scene', 'SafeHouseScene');
@@ -2717,7 +2735,7 @@ export class NeighborhoodDiorama {
       const doorZ = shop.centerZ + shop.depth / 2;
       if (Math.hypot(p.x - doorX, p.z - doorZ) < 1.9) {
         return {
-          hint: `向上推车走进【${shop.name}】大门（或按 [E] / 点击门店），屋顶将自动掀开入内搜刮！`,
+          hint: `${outdoorMaskPrefix}向上推车走进【${shop.name}】大门（或按 [E] / 点击门店），屋顶将自动掀开入内搜刮！`,
           action: () => {
             this.playerGroup.position.set(doorX, 0.04, doorZ - 0.65);
             this.playerGroup.rotation.y = Math.PI;
@@ -2727,6 +2745,34 @@ export class NeighborhoodDiorama {
           },
         };
       }
+    }
+
+    if (weatherMode === 'acid_rain') {
+      return {
+        hint: hasN95Mask
+          ? '😷 防毒口罩生效中（免疫酸雨毒雾）· 避开街头慢速丧尸，走进【超市 / 24H药房 / 五金建材】大门掀开屋顶搜刮！（[Q] 闹钟 · [F] 球棒）'
+          : '☣️ 室外酸雨飘落，快进 24H 药房顺一盒防毒口罩更稳妥！',
+      };
+    }
+    if (weatherMode === 'blizzard') {
+      return {
+        hint: '❄️ 室外暴雪纷飞，快扫完货推车回暖光安全屋吃火锅！',
+      };
+    }
+    if (weatherMode === 'blackout') {
+      return {
+        hint: '⚡ 全城大停电：街区路灯熄灭，趁闪电照亮商业街进店零元购光伏组件与电池！（[Q] 闹钟 · [F] 球棒）',
+      };
+    }
+    if (weatherMode === 'drought') {
+      return {
+        hint: '💧 市政断水荒：快去【社区仓储超市】后仓搬空整箱矿泉水，回家还能高溢价换神装！',
+      };
+    }
+    if (weatherMode === 'blood_moon') {
+      return {
+        hint: '🧟 红月尸潮来袭：街头丧尸脚步略快，按 [Q] 闹钟引怪 / [F] 球棒敲晕，扫完快回家守门！',
+      };
     }
 
     return {

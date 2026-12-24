@@ -1,4 +1,5 @@
 import type { DecorationId } from '../data/decorations';
+import type { DisasterId, DisasterSettlement } from '../data/disasters';
 import type { DistrictLocationId } from '../data/locations';
 import type { RoomId, SafeHouseFloor } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
@@ -9,6 +10,9 @@ export interface DayAdvancePayload {
   headline: string;
   description: string;
   deliveredCount: number;
+  activeDisaster?: DisasterId | null;
+  forecastDisaster?: DisasterId | null;
+  settlement?: DisasterSettlement | null;
 }
 
 type EventMap = {
@@ -31,6 +35,8 @@ type EventMap = {
   'district-location-changed': DistrictLocationId;
   'focus-district-shop': DistrictLocationId | 'overview';
   'scene-transition': { to: SceneKey; label: string };
+  'open-weather-modal': void;
+  'disaster-settled': DisasterSettlement;
 };
 
 type Handler<T> = (payload: T) => void;

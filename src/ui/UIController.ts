@@ -3,15 +3,17 @@ import { sfx } from '../audio/sfx';
 import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS } from '../data/containers';
 import {
   DECORATIONS,
+  DECORATION_MAP,
   DECOR_CATEGORY_LABELS,
   DECOR_SLOTS,
   DECOR_SLOT_MAP,
   type DecorInteractionKind,
 } from '../data/decorations';
+import { DISASTERS, DISASTER_MAP } from '../data/disasters';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
-import { SHOP_BUILDINGS, type DistrictLocationId } from '../data/locations';
+import { SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
 import { getRoomsByFloor, ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
-import { gameEvents } from '../events/gameEvents';
+import { gameEvents, type DayAdvancePayload } from '../events/gameEvents';
 import { gameStore, type CameraMode, type DerivedMetrics, type GameState, type SceneKey } from '../state/gameStore';
 
 type RoomEventSource = 'peephole' | 'radio';
@@ -48,6 +50,7 @@ export class UIController {
   private transitionHideTimer: number | null = null;
 
   private elPhasePill = document.getElementById('phase-pill')!;
+  private elWeatherPill = document.getElementById('weather-pill') as HTMLButtonElement;
   private elSafeDaysCard = document.getElementById('safe-days-card')!;
   private elStatDays = document.getElementById('stat-days')!;
   private elStatPower = document.getElementById('stat-power')!;
@@ -96,6 +99,11 @@ export class UIController {
   private elCodexSummary = document.getElementById('codex-summary-line')!;
   private elCodexGrid = document.getElementById('codex-grid')!;
 
+  private elWeatherModal = document.getElementById('weather-modal')!;
+  private elWeatherSummary = document.getElementById('weather-summary-line')!;
+  private elWeatherCurrentCard = document.getElementById('weather-current-card')!;
+  private elWeatherBadgesGrid = document.getElementById('weather-badges-grid')!;
+
   private elRoomEventModal = document.getElementById('room-event-modal')!;
   private elRoomEventBox = document.getElementById('room-event-box')!;
   private elRoomEventEmoji = document.getElementById('room-event-emoji')!;
@@ -122,9 +130,11 @@ export class UIController {
   private elTransitionIcon = document.getElementById('transition-icon')!;
   private elTransitionLabel = document.getElementById('transition-label')!;
   private elDayBanner = document.getElementById('day-banner')!;
+  private elDayBannerCard = document.getElementById('day-banner-card')!;
   private elDayBannerTag = document.getElementById('day-banner-tag')!;
   private elDayBannerTitle = document.getElementById('day-banner-title')!;
   private elDayBannerDesc = document.getElementById('day-banner-desc')!;
+  private elDayBannerExtra = document.getElementById('day-banner-extra')!;
 
   constructor() {
     this.rebuildNavBarForScene(gameStore.getState().currentScene === 'SafeHouseScene');
@@ -151,6 +161,9 @@ export class UIController {
       if (!this.elCodexModal.classList.contains('hidden')) {
         this.renderCodexModal();
       }
+      if (!this.elWeatherModal.classList.contains('hidden')) {
+        this.renderWeatherModal();
+      }
     });
 
     gameEvents.on('textures-ready', () => {
@@ -166,6 +179,9 @@ export class UIController {
       }
       if (!this.elCodexModal.classList.contains('hidden')) {
         this.renderCodexModal();
+      }
+      if (!this.elWeatherModal.classList.contains('hidden')) {
+        this.renderWeatherModal();
       }
     });
 
@@ -240,6 +256,7 @@ export class UIController {
     });
 
     gameEvents.on('open-room-event', ({ source }) => this.openRoomEventModal(source));
+    gameEvents.on('open-weather-modal', () => this.openWeatherModal());
     gameEvents.on('context-hint', (text) => {
       this.elContextHint.textContent = text;
     });
@@ -304,6 +321,16 @@ export class UIController {
       this.elCodexModal.classList.add('hidden');
     });
 
+    this.elWeatherPill.addEventListener('click', () => this.toggleWeatherModal());
+    document.getElementById('btn-close-weather')!.addEventListener('click', () => {
+      this.elWeatherModal.classList.add('hidden');
+    });
+    this.elWeatherModal.addEventListener('click', (e) => {
+      if (e.target === this.elWeatherModal) {
+        this.elWeatherModal.classList.add('hidden');
+      }
+    });
+
     document.getElementById('btn-close-room-event')!.addEventListener('click', () => this.closeRoomEventModal());
     this.elRoomEventModal.addEventListener('click', (e) => {
       if (e.target === this.elRoomEventModal) {
@@ -317,12 +344,7 @@ export class UIController {
 
     document.getElementById('btn-next-day')!.addEventListener('click', () => {
       const info = gameStore.advanceDay();
-      sfx.playFullChime();
-      this.showDayBanner(
-        info.day < 0 ? `DAY ${info.day} · 倒计时` : `DAY ${info.day} · 末日生存`,
-        info.headline,
-        info.description
-      );
+      this.handleDayAdvanced(info);
       gameEvents.emit('day-advanced', info);
     });
 
@@ -347,6 +369,7 @@ export class UIController {
 
     document.getElementById('btn-reset')!.addEventListener('click', () => {
       this.closeRoomEventModal();
+      this.elWeatherModal.classList.add('hidden');
       if (this.decorMode) {
         gameEvents.emit('toggle-decor-mode', false);
       }
@@ -388,6 +411,8 @@ export class UIController {
           this.elDayBanner.classList.add('hidden');
         } else if (!this.elRoomEventModal.classList.contains('hidden')) {
           this.closeRoomEventModal();
+        } else if (!this.elWeatherModal.classList.contains('hidden')) {
+          this.elWeatherModal.classList.add('hidden');
         } else if (!this.elPhoneModal.classList.contains('hidden')) {
           this.elPhoneModal.classList.add('hidden');
         } else if (!this.elCodexModal.classList.contains('hidden')) {
@@ -469,6 +494,22 @@ export class UIController {
     const isApoc = state.phase === 'apocalypse';
     this.elPhasePill.textContent = isApoc ? `Day ${state.day} · 末日降临` : `Day ${state.day} · 灾前疯抢`;
     this.elPhasePill.className = `phase-pill ${isApoc ? 'phase-apoc' : 'phase-pre'}`;
+
+    if (!isApoc) {
+      this.elWeatherPill.textContent = '🌤️ 灾前晴朗';
+      this.elWeatherPill.className = 'weather-pill weather-clear';
+    } else if (state.weather.activeDisaster) {
+      const def = DISASTER_MAP[state.weather.activeDisaster];
+      this.elWeatherPill.textContent = `${def.icon} ${def.shortName} · 剩${state.weather.daysRemaining}天`;
+      this.elWeatherPill.className = `weather-pill weather-${def.id}`;
+    } else if (state.weather.forecastDisaster) {
+      const fDef = DISASTER_MAP[state.weather.forecastDisaster];
+      this.elWeatherPill.textContent = `📡 明日预警：${fDef.icon} ${fDef.shortName}`;
+      this.elWeatherPill.className = 'weather-pill weather-forecast';
+    } else {
+      this.elWeatherPill.textContent = '🌧️ 末日阴雨';
+      this.elWeatherPill.className = 'weather-pill weather-rain';
+    }
 
     this.elStatDays.textContent = `${metrics.comfortableDays.toFixed(1)} 天`;
     if (this.lastSafeDays >= 0 && metrics.comfortableDays > this.lastSafeDays) {
@@ -873,6 +914,7 @@ export class UIController {
       }
       this.elPhoneModal.classList.add('hidden');
       this.elCodexModal.classList.add('hidden');
+      this.elWeatherModal.classList.add('hidden');
       this.closeRoomEventModal();
 
       this.ensureValidSelectedSlot();
@@ -1229,6 +1271,7 @@ export class UIController {
     const isHidden = this.elPhoneModal.classList.contains('hidden');
     if (isHidden) {
       this.elCodexModal.classList.add('hidden');
+      this.elWeatherModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elPhoneModal.classList.remove('hidden');
       this.renderPhoneModal();
@@ -1407,6 +1450,7 @@ export class UIController {
     const isHidden = this.elCodexModal.classList.contains('hidden');
     if (isHidden) {
       this.elPhoneModal.classList.add('hidden');
+      this.elWeatherModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elCodexModal.classList.remove('hidden');
       this.renderCodexModal();
@@ -1415,12 +1459,248 @@ export class UIController {
     }
   }
 
+  private openWeatherModal(): void {
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.closeRoomEventModal();
+    sfx.playOpenFridge();
+    this.elWeatherModal.classList.remove('hidden');
+    this.renderWeatherModal();
+  }
+
+  private toggleWeatherModal(): void {
+    if (this.elWeatherModal.classList.contains('hidden')) {
+      this.openWeatherModal();
+    } else {
+      this.elWeatherModal.classList.add('hidden');
+    }
+  }
+
+  private renderWeatherModal(): void {
+    const state = gameStore.getState();
+    const survived = state.weather.survivedDisasters;
+    this.elWeatherSummary.textContent = `已通过满仓认证：${survived.length} / ${DISASTERS.length} 场天灾 · 天灾绝不破门毁物，只为检验囤货安全感！`;
+
+    const activeId = state.weather.activeDisaster;
+    const forecastId = state.weather.forecastDisaster;
+    const targetId = activeId ?? forecastId;
+
+    if (state.phase === 'pre' || !targetId) {
+      const firstDef = DISASTER_MAP.blizzard;
+      this.elWeatherCurrentCard.style.setProperty('--disaster-accent', '#8be6ff');
+      this.elWeatherCurrentCard.innerHTML = `
+        <div class="weather-card-top">
+          <div class="weather-card-title-col">
+            <span class="weather-stage-tag">${state.phase === 'pre' ? '🌤️ 灾前黄金备灾期' : '🌧️ 末日平稳间歇日'}</span>
+            <h3 class="weather-card-title">末日气象雷达待命中</h3>
+          </div>
+          <span class="readiness-badge ready">🛡️ 全屋安稳无忧</span>
+        </div>
+        <p class="weather-card-tip">
+          末日降临（Day 1）起，安全屋将按序轮换迎来 5 场主题天灾（极寒暴雪 / 全城停电 / 市政断水 / 酸雨毒雾 / 红月尸潮）。
+          每场天灾都会<strong>提前 1 天播报预警</strong>，且绝不摧毁货架物资！满仓达标过关即可赢取认证勋章与<strong>免费限定家居装饰</strong>。
+        </p>
+        <div class="weather-card-footer">
+          <div class="weather-reward-preview">
+            <img class="thumb-3d" src="${DECOR_THUMB_URLS[firstDef.rewardDecorId] ?? ''}" alt="${DECORATION_MAP[firstDef.rewardDecorId]?.name ?? ''}" />
+            <div class="weather-reward-text">
+              <span class="weather-reward-badge">首场预警预告：${firstDef.icon} ${firstDef.name}</span>
+              <span class="weather-reward-sub">趁灾前多囤电力、肥牛火锅与饮用水，末日躺平更爽快！</span>
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      const def = DISASTER_MAP[targetId];
+      const isActive = activeId === targetId;
+      const { ready, checks } = gameStore.evaluateDisasterReadiness(targetId);
+      const shop = SHOP_MAP[def.recommendedShop];
+      const rewardDecor = DECORATION_MAP[def.rewardDecorId];
+      const alreadyOwned = state.unlockedDecorations.includes(def.rewardDecorId);
+
+      this.elWeatherCurrentCard.style.setProperty('--disaster-accent', def.accentHex);
+
+      const checksHtml = checks
+        .map(
+          (chk) => `
+          <div class="readiness-row ${chk.ok ? 'is-ok' : 'is-warn'}">
+            <span class="readiness-left">
+              <span>${chk.ok ? '✅' : '⚠️'}</span>
+              <span>${chk.label}</span>
+            </span>
+            <span class="readiness-detail">${chk.detail}</span>
+          </div>
+        `
+        )
+        .join('');
+
+      this.elWeatherCurrentCard.innerHTML = `
+        <div class="weather-card-top">
+          <div class="weather-card-title-col">
+            <span class="weather-stage-tag">${
+              isActive
+                ? `🚨 当前天灾进行中 · 剩余 ${state.weather.daysRemaining} 天`
+                : '📡 明日天灾预警 · 提前 1 天备灾'
+            }</span>
+            <h3 class="weather-card-title">${def.icon} ${def.name}</h3>
+          </div>
+          <span class="readiness-badge ${ready ? 'ready' : 'warn'}">${
+            ready ? '🛡️ 满仓就绪 · 稳如泰山' : '🛒 建议今日补货'
+          }</span>
+        </div>
+        <p class="weather-card-tip">${isActive ? def.activeDesc : def.forecastTip}</p>
+        <div class="weather-checks-list">${checksHtml}</div>
+        <div class="weather-card-footer">
+          <div class="weather-reward-preview">
+            <img class="thumb-3d" src="${DECOR_THUMB_URLS[def.rewardDecorId] ?? ''}" alt="${rewardDecor?.name ?? ''}" />
+            <div class="weather-reward-text">
+              <span class="weather-reward-badge">认证勋章：${def.badgeTitle}</span>
+              <span class="weather-reward-sub">${
+                alreadyOwned
+                  ? `限定家具【${rewardDecor?.name ?? ''}】已拥有 · 通关改赠稀有物资大礼包`
+                  : `首通免费解锁限定家具：${rewardDecor?.name ?? ''}`
+              }</span>
+            </div>
+          </div>
+          <button id="btn-weather-goto-shop" type="button" class="px-btn px-btn-gold px-btn-sm">
+            推荐前往：${shop.icon} ${shop.name}
+          </button>
+        </div>
+      `;
+
+      const gotoBtn = this.elWeatherCurrentCard.querySelector('#btn-weather-goto-shop') as HTMLButtonElement | null;
+      gotoBtn?.addEventListener('click', () => {
+        sfx.playOpenFridge();
+        this.elWeatherModal.classList.add('hidden');
+        if (gameStore.getState().currentScene === 'SafeHouseScene') {
+          if (this.decorMode) {
+            gameEvents.emit('toggle-decor-mode', false);
+          }
+          gameEvents.emit('travel-scene', 'DistrictScene');
+          window.setTimeout(() => {
+            gameEvents.emit('focus-district-shop', def.recommendedShop);
+          }, 220);
+        } else {
+          gameEvents.emit('focus-district-shop', def.recommendedShop);
+        }
+        this.showToast(`🧭 已前往补货推荐门店【${shop.icon} ${shop.name}】！`);
+      });
+    }
+
+    // Render 5 Disaster Survival Medals Wall
+    this.elWeatherBadgesGrid.innerHTML = '';
+    for (const d of DISASTERS) {
+      const earned = survived.includes(d.id);
+      const rewardName = DECORATION_MAP[d.rewardDecorId]?.name ?? '';
+      const card = document.createElement('div');
+      card.className = `medal-card ${earned ? 'earned' : 'pending'}`;
+      card.style.setProperty('--disaster-accent', d.accentHex);
+      card.title = `${d.icon} ${d.name} · ${d.badgeTitle}（首通奖励：${rewardName}）`;
+      card.innerHTML = `
+        <span class="medal-status">${earned ? '✓ 已认证' : '未经历'}</span>
+        <div class="medal-icon">${d.icon}</div>
+        <div class="medal-name">${earned ? d.badgeTitle : d.name}</div>
+        <div class="medal-sub">${earned ? `${d.name} 圆满通关` : `奖：${rewardName}`}</div>
+      `;
+      this.elWeatherBadgesGrid.appendChild(card);
+    }
+  }
+
+  private handleDayAdvanced(info: DayAdvancePayload): void {
+    const state = gameStore.getState();
+
+    // Play matching celebration / alert SFX
+    if (info.settlement?.passed) {
+      sfx.playDisasterVictory();
+    } else if (info.activeDisaster || info.forecastDisaster) {
+      sfx.playWeatherAlert();
+    } else {
+      sfx.playFullChime();
+    }
+
+    if (info.settlement) {
+      gameEvents.emit('disaster-settled', info.settlement);
+    }
+
+    if (info.settlement) {
+      const settledDef = DISASTER_MAP[info.settlement.disasterId];
+      const tag = info.settlement.passed
+        ? `🏆 满仓认证通关 · DAY ${info.day}`
+        : `${settledDef.icon} 天灾过境结算 · DAY ${info.day}`;
+      const nextForecastNote = info.forecastDisaster
+        ? `📡 明日天灾预警：${DISASTER_MAP[info.forecastDisaster].icon} ${DISASTER_MAP[info.forecastDisaster].name}（推荐去【${SHOP_MAP[DISASTER_MAP[info.forecastDisaster].recommendedShop].name}】补货）`
+        : '';
+      const extraText = [
+        info.settlement.passed ? `🎁 结算奖励：${info.settlement.rewardText}` : `🛡️ ${info.settlement.rewardText}`,
+        nextForecastNote,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      this.showDayBanner(
+        tag,
+        info.settlement.headline,
+        info.settlement.summary,
+        extraText,
+        info.settlement.passed ? '#ffd45e' : settledDef.accentHex
+      );
+
+      if (info.settlement.passed) {
+        this.showToast(
+          info.settlement.newlyEarnedBadge
+            ? `🏆 获得天灾满仓认证与免费家居奖励！${info.settlement.rewardText}`
+            : `🏆 再次满仓度过【${settledDef.name}】！${info.settlement.rewardText}`
+        );
+      }
+      return;
+    }
+
+    if (info.activeDisaster) {
+      const def = DISASTER_MAP[info.activeDisaster];
+      const isFirstDay = state.weather.daysRemaining >= def.durationDays;
+      const tag = isFirstDay
+        ? `${def.icon} 天灾降临 · DAY ${info.day}`
+        : `${def.icon} ${def.shortName}持续 · DAY ${info.day}`;
+      const { ready } = gameStore.evaluateDisasterReadiness(info.activeDisaster);
+      const extra = ready
+        ? `🛡️ 安全屋满仓就绪！点击顶部气象站查看应对状态，尽情享受末日宅家反差乐趣`
+        : `🛒 建议前往【${SHOP_MAP[def.recommendedShop].icon} ${SHOP_MAP[def.recommendedShop].name}】补货达标，点击顶部气象站查看详情`;
+      this.showDayBanner(tag, info.headline, info.description, extra, def.accentHex);
+      return;
+    }
+
+    if (info.forecastDisaster) {
+      const fDef = DISASTER_MAP[info.forecastDisaster];
+      const shop = SHOP_MAP[fDef.recommendedShop];
+      const tag = `📡 明日预警 · DAY ${info.day}`;
+      const extra = `明日将迎来【${fDef.icon} ${fDef.name}】· 推荐今日前往【${shop.icon} ${shop.name}】备货`;
+      this.showDayBanner(tag, info.headline, info.description, extra, fDef.accentHex);
+      return;
+    }
+
+    this.showDayBanner(
+      info.day < 0 ? `DAY ${info.day} · 倒计时` : `DAY ${info.day} · 末日生存`,
+      info.headline,
+      info.description
+    );
+  }
+
   private openRoomEventModal(source: RoomEventSource): void {
     this.activeRoomEventSource = source;
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
 
-    const isApoc = gameStore.getState().phase === 'apocalypse';
+    const state = gameStore.getState();
+    const isApoc = state.phase === 'apocalypse';
+    const activeDisaster = state.weather.activeDisaster;
+    const forecastDisaster = state.weather.forecastDisaster;
+    const hasWater =
+      gameStore.getTotalItemCount('water_case') > 0 || gameStore.getTotalItemCount('water_jug') > 0;
+    const isDroughtWaterDeal = activeDisaster === 'drought' && hasWater;
+
+    this.elBtnRoomEventBarter.classList.toggle('drought-deal', isDroughtWaterDeal);
+
     if (source === 'peephole') {
       this.elRoomEventBox.className = 'pixel-modal room-event-modal-box event-peephole';
       this.elRoomEventVisual.className = 'room-event-visual visual-peephole';
@@ -1428,29 +1708,62 @@ export class UIController {
       this.elRoomEventTitle.textContent = '防盗门猫眼监控';
       this.elRoomEventSubtitle.textContent = '三级防弹猫眼 · 隔门观察气闸外动静';
       this.elRoomEventTag.textContent = 'PEEP-CAM · LIVE';
-      this.elRoomEventStatus.textContent = isApoc ? '门外雨夜警戒中' : '气闸门已反锁';
+      this.elRoomEventStatus.textContent =
+        activeDisaster === 'blood_moon'
+          ? '红月尸潮警戒 · 装甲门稳固'
+          : activeDisaster === 'drought'
+            ? '断水期 · 门外高价求水'
+            : isApoc
+              ? '门外雨夜警戒中'
+              : '气闸门已反锁';
       this.elRoomEventSceneIcon.textContent = '🚪';
-      this.elRoomEventNarrative.textContent = isApoc
-        ? '雨夜楼道传来急促敲门声！透过防弹猫眼望去，门外站着裹紧雨衣的邻居——既有人想隔门白嫖蹭吃喝，也有靠谱邻居亮出了随身携带的储能电池、复古卡带与消炎药！'
-        : '“笃笃笃——”透过三级防盗门猫眼，你看到同层邻居提着大包小包站在楼道口，小声询问能否白借点口粮，或者拿手里的储能电池与医药包和你等价置换。';
+      this.elRoomEventNarrative.textContent = isDroughtWaterDeal
+        ? '全城断水一水难求！透过防弹猫眼看到靠谱邻居拎着太阳能组件、装潢建材包和消炎药站在门外，急切地想高溢价换你 1 份矿泉水！'
+        : isApoc
+          ? '雨夜楼道传来急促敲门声！透过防弹猫眼望去，门外站着裹紧雨衣的邻居——既有人想隔门白嫖蹭吃喝，也有靠谱邻居亮出了随身携带的储能电池、复古卡带与消炎药！'
+          : '“笃笃笃——”透过三级防盗门猫眼，你看到同层邻居提着大包小包站在楼道口，小声询问能否白借点口粮，或者拿手里的储能电池与医药包和你等价置换。';
       this.elBtnRoomEventRefuse.textContent = '🧊 隔门高冷拒绝白嫖（心情 +6%）';
-      this.elBtnRoomEventBarter.textContent =
-        '🤝 靠谱邻居以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+      this.elBtnRoomEventBarter.textContent = isDroughtWaterDeal
+        ? '💧 断水高溢价易物（1份矿泉水 换 太阳能板+建材包+消炎药！）'
+        : '🤝 靠谱邻居以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
     } else {
       this.elRoomEventBox.className = 'pixel-modal room-event-modal-box event-radio';
       this.elRoomEventVisual.className = 'room-event-visual visual-radio';
       this.elRoomEventEmoji.textContent = '📻';
       this.elRoomEventTitle.textContent = '复古短波末日电台';
-      this.elRoomEventSubtitle.textContent = 'SW 7.2MHz · 避难所加密短波通讯频道';
-      this.elRoomEventTag.textContent = 'SHORTWAVE · SIGNAL 98%';
-      this.elRoomEventStatus.textContent = isApoc ? '末日应急广播中' : '怀旧音乐频道在线';
+      this.elRoomEventSubtitle.textContent = 'SW 7.2MHz · 避难所加密短波与紧急气象频道';
+      this.elRoomEventTag.textContent = activeDisaster
+        ? 'EMERGENCY · WEATHER ALERT'
+        : forecastDisaster
+          ? 'FORECAST · WEATHER CHANNEL'
+          : 'SHORTWAVE · SIGNAL 98%';
+      this.elRoomEventStatus.textContent = activeDisaster
+        ? `${DISASTER_MAP[activeDisaster].icon} ${DISASTER_MAP[activeDisaster].shortName}应急广播中`
+        : forecastDisaster
+          ? `📡 明日预警：${DISASTER_MAP[forecastDisaster].shortName}`
+          : isApoc
+            ? '末日应急广播中'
+            : '怀旧音乐频道在线';
       this.elRoomEventSceneIcon.textContent = '📡';
-      this.elRoomEventNarrative.textContent = isApoc
-        ? '窗外狂风骤雨，复古电台亮起温暖的翠绿荧光。频道里一边循环着舒缓老歌安抚人心，一边传来靠谱商队的交易呼叫：可用泡面、可乐或卷纸置换高阶能源与药品！'
-        : '拧动短波收音机调谐旋钮，微弱电流声后传出治愈的怀旧金曲与社区囤货互助电台——附近商队正在用稀缺储能电池、卡带和消炎药换取日常紧俏物资。';
+
+      if (activeDisaster) {
+        const d = DISASTER_MAP[activeDisaster];
+        this.elRoomEventNarrative.textContent = isDroughtWaterDeal
+          ? `【📡 紧急气象广播】${d.icon} ${d.name}持续中（剩余 ${state.weather.daysRemaining} 天）：全城供水枯竭！短波商队正在高价收购饮用水，1 份矿泉水即可直换太阳能板 + 建材包 + 消炎药！`
+          : `【📡 紧急气象广播】${d.icon} ${d.name}持续中（剩余 ${state.weather.daysRemaining} 天）：${d.activeDesc} 频道内同时有舒缓老歌与商队以物易物呼叫。`;
+      } else if (forecastDisaster) {
+        const f = DISASTER_MAP[forecastDisaster];
+        this.elRoomEventNarrative.textContent = `【📡 紧急气象预警】${f.forecastHeadline} ${f.forecastTip} 顺便还可收听舒缓老歌或与附近商队以物易物！`;
+      } else {
+        this.elRoomEventNarrative.textContent = isApoc
+          ? '窗外狂风骤雨，复古电台亮起温暖的翠绿荧光。频道里一边循环着舒缓老歌安抚人心，一边传来靠谱商队的交易呼叫：可用泡面、可乐或卷纸置换高阶能源与药品！'
+          : '拧动短波收音机调谐旋钮，微弱电流声后传出治愈的怀旧金曲与社区囤货互助电台——附近商队正在用稀缺储能电池、卡带和消炎药换取日常紧俏物资。';
+      }
+
       this.elBtnRoomEventRefuse.textContent = '🎵 收听末日舒缓老歌（心情 +6%）';
-      this.elBtnRoomEventBarter.textContent =
-        '📡 电台商队以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+      this.elBtnRoomEventBarter.textContent = isDroughtWaterDeal
+        ? '💧 断水高溢价易物（1份矿泉水 换 太阳能板+建材包+消炎药！）'
+        : '📡 电台商队以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
     }
 
     sfx.playOpenFridge();
@@ -1511,10 +1824,24 @@ export class UIController {
     }, 3400);
   }
 
-  private showDayBanner(tag: string, title: string, desc: string): void {
+  private showDayBanner(
+    tag: string,
+    title: string,
+    desc: string,
+    extra?: string,
+    accentHex = '#ffca63'
+  ): void {
+    this.elDayBannerCard.style.setProperty('--banner-accent', accentHex);
     this.elDayBannerTag.textContent = tag;
     this.elDayBannerTitle.textContent = title;
     this.elDayBannerDesc.textContent = desc;
+    if (extra) {
+      this.elDayBannerExtra.textContent = extra;
+      this.elDayBannerExtra.classList.remove('hidden');
+    } else {
+      this.elDayBannerExtra.textContent = '';
+      this.elDayBannerExtra.classList.add('hidden');
+    }
     this.elDayBanner.classList.remove('hidden');
   }
 }
