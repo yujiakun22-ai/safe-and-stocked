@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markShared } from './dispose';
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
 
@@ -21,6 +22,7 @@ function makeTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderingC
   }
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  markShared(tex);
   textureCache.set(key, tex);
   return tex;
 }

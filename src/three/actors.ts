@@ -105,7 +105,7 @@ export function createToyShoppingCart(): { group: THREE.Group; setFillTier: (tie
   // Basket frame
   const basket = new THREE.Mesh(
     new RoundedBoxGeometry(0.62, 0.36, 0.48, 3, 0.04),
-    new THREE.MeshPhysicalMaterial({ color: 0xaec5d9, transparent: true, opacity: 0.42, roughness: 0.2, metalness: 0.6 })
+    new THREE.MeshStandardMaterial({ color: 0xaec5d9, transparent: true, opacity: 0.42, roughness: 0.2, metalness: 0.6 })
   );
   basket.position.y = 0.36;
   const basePlate = new THREE.Mesh(new RoundedBoxGeometry(0.6, 0.05, 0.46, 2, 0.02), chrome);
@@ -285,7 +285,7 @@ export function createToyZombie(): THREE.Group {
 /**
  * Cozy central living mat + cushions + low wooden table + glowing bubbling 3D hotpot!
  */
-export function createHotpotTableSet(): { group: THREE.Group; potGlow: THREE.PointLight } {
+export function createHotpotTableSet(withLight = false): { group: THREE.Group; potGlow: THREE.PointLight | null } {
   const group = new THREE.Group();
 
   // Soft woven carpet
@@ -347,10 +347,14 @@ export function createHotpotTableSet(): { group: THREE.Group; potGlow: THREE.Poi
     group.add(bowl);
   }
 
-  const potGlow = new THREE.PointLight(0xff8e3c, 1.45, 4.5, 1.6);
-  potGlow.position.set(0, 1.05, 0);
+  let potGlow: THREE.PointLight | null = null;
+  if (withLight) {
+    potGlow = new THREE.PointLight(0xff8e3c, 1.45, 4.5, 1.6);
+    potGlow.position.set(0, 1.05, 0);
+    group.add(potGlow);
+  }
 
-  group.add(stove, potWall, broth, potGlow);
+  group.add(stove, potWall, broth);
   group.traverse((o) => {
     if (o instanceof THREE.Mesh) {
       o.castShadow = true;
@@ -380,15 +384,16 @@ export function createDeliveryParcel(): THREE.Group {
  * 3-tier white steel hydroponic tower with glowing magenta-violet full-spectrum LED bars,
  * lush vivid leafy lettuce heads, and glossy ruby-red greenhouse strawberries!
  */
-export function createHydroponicRack(): THREE.Group {
+export function createHydroponicRack(withLight = false): THREE.Group {
   const g = new THREE.Group();
   const whiteSteel = mat(0xf2f6fa, 0.32, 0.36);
   const trayDark = mat(0x2a3642, 0.45, 0.28);
-  const pipeMat = new THREE.MeshPhysicalMaterial({
+  const pipeMat = new THREE.MeshStandardMaterial({
     color: 0x8ce8ff,
     transparent: true,
     opacity: 0.72,
     roughness: 0.12,
+    metalness: 0.06,
   });
 
   // Bottom nutrient water reservoir tank
@@ -504,14 +509,18 @@ export function createHydroponicRack(): THREE.Group {
     g.add(housing, ledStrip);
   });
 
-  // Soft magenta greenhouse glow pool
-  const growLight = new THREE.PointLight(0xe370ff, 1.65, 5.2, 1.5);
-  growLight.position.set(0, 1.55, 0.65);
-  g.add(growLight);
+  // Soft magenta greenhouse glow pool (optional — SafeHouse uses 1 shared 2F greenhouse PointLight)
+  if (withLight) {
+    const growLight = new THREE.PointLight(0xe370ff, 1.65, 5.2, 1.5);
+    growLight.position.set(0, 1.55, 0.65);
+    g.add(growLight);
+  }
 
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) {
-      o.castShadow = true;
+      const m = o.material as THREE.MeshStandardMaterial | undefined;
+      const isTinyOrEmissive = Boolean((m?.emissiveIntensity ?? 0) > 0.5 || o.geometry instanceof THREE.SphereGeometry);
+      o.castShadow = !isTinyOrEmissive;
       o.receiveShadow = true;
     }
   });
@@ -522,7 +531,7 @@ export function createHydroponicRack(): THREE.Group {
  * Utility room centerpiece: translucent sparkling blue 1000L IBC water tank in galvanized cage
  * + silent yellow-charcoal diesel generator + cyan glowing LED wall battery meter!
  */
-export function createUtilityMachinery(): THREE.Group {
+export function createUtilityMachinery(withLight = true): THREE.Group {
   const g = new THREE.Group();
 
   // ==================== 1. Left: 1000L IBC Water Tank in Galvanized Cage ====================
@@ -548,12 +557,12 @@ export function createUtilityMachinery(): THREE.Group {
 
   const tankShell = new THREE.Mesh(
     new RoundedBoxGeometry(1.0, 0.96, 0.88, 4, 0.09),
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xa6e8ff,
       transparent: true,
       opacity: 0.42,
       roughness: 0.1,
-      metalness: 0.06,
+      metalness: 0.08,
     })
   );
   tankShell.position.y = 0.64;
@@ -656,9 +665,11 @@ export function createUtilityMachinery(): THREE.Group {
     batteryTower.add(bar);
   }
 
-  const cyanGlow = new THREE.PointLight(0x4ef0ff, 1.45, 4.8, 1.5);
-  cyanGlow.position.set(0, 1.48, 0.55);
-  batteryTower.add(cyanGlow);
+  if (withLight) {
+    const cyanGlow = new THREE.PointLight(0x4ef0ff, 1.45, 4.8, 1.5);
+    cyanGlow.position.set(0, 1.48, 0.55);
+    batteryTower.add(cyanGlow);
+  }
   g.add(batteryTower);
 
   g.traverse((o) => {
@@ -674,7 +685,7 @@ export function createUtilityMachinery(): THREE.Group {
  * Medbay & Workshop crafting workbench: oiled oak table, glowing warm articulated desk lamp,
  * pegboard & hand tools, plus vintage olive-green shortwave radio with glowing emerald dial screen!
  */
-export function createWorkshopStation(): THREE.Group {
+export function createWorkshopStation(withLight = false): THREE.Group {
   const g = new THREE.Group();
   const steel = mat(0x36404a, 0.46, 0.58);
   const oak = mat(0x9a693d, 0.44, 0.06);
@@ -740,9 +751,12 @@ export function createWorkshopStation(): THREE.Group {
     new THREE.MeshStandardMaterial({ color: 0xfff8dc, emissive: 0xffb84a, emissiveIntensity: 3.2 })
   );
   lampBulb.position.set(-0.6, 1.4, 0.03);
-  const lampLight = new THREE.PointLight(0xffbd63, 1.5, 4.4, 1.5);
-  lampLight.position.set(-0.55, 1.32, 0.18);
-  g.add(lampBase, armLow, armTop, shade, lampBulb, lampLight);
+  if (withLight) {
+    const lampLight = new THREE.PointLight(0xffbd63, 1.5, 4.4, 1.5);
+    lampLight.position.set(-0.55, 1.32, 0.18);
+    g.add(lampLight);
+  }
+  g.add(lampBase, armLow, armTop, shade, lampBulb);
 
   // Right: Vintage olive-green shortwave radio with glowing emerald dial screen!
   const radioGroup = new THREE.Group();
@@ -786,10 +800,13 @@ export function createWorkshopStation(): THREE.Group {
   );
   tip.position.set(0.34, 1.03, -0.06);
 
-  const radioGlow = new THREE.PointLight(0x4cff8f, 1.15, 3.6, 1.6);
-  radioGlow.position.set(0.12, 0.32, 0.42);
+  if (withLight) {
+    const radioGlow = new THREE.PointLight(0x4cff8f, 1.15, 3.6, 1.6);
+    radioGlow.position.set(0.12, 0.32, 0.42);
+    radioGroup.add(radioGlow);
+  }
 
-  radioGroup.add(radioCase, speakerGrille, dialScreen, antenna, tip, radioGlow);
+  radioGroup.add(radioCase, speakerGrille, dialScreen, antenna, tip);
   g.add(radioGroup);
 
   g.traverse((o) => {
@@ -805,7 +822,7 @@ export function createWorkshopStation(): THREE.Group {
  * Luxury spa soaking bathtub set: sleek rounded white ceramic tub filled with glowing warm turquoise-blue water,
  * floating soap bubbles & rubber ducky, chrome gooseneck faucet, and backlit glowing vanity mirror!
  */
-export function createSpaBathtubSet(): THREE.Group {
+export function createSpaBathtubSet(withLight = false): THREE.Group {
   const g = new THREE.Group();
   const ceramic = mat(0xfaf8f5, 0.18, 0.06);
   const chrome = mat(0xe6eff7, 0.14, 0.92);
@@ -897,9 +914,11 @@ export function createSpaBathtubSet(): THREE.Group {
   faucetHandle.position.set(0.96, 0.72, -0.02);
   tubGroup.add(faucetPole, faucetArc, faucetHandle);
 
-  const tubGlow = new THREE.PointLight(0x62e8ec, 1.0, 3.6, 1.6);
-  tubGlow.position.set(0, 0.9, 0.1);
-  tubGroup.add(tubGlow);
+  if (withLight) {
+    const tubGlow = new THREE.PointLight(0x62e8ec, 1.0, 3.6, 1.6);
+    tubGlow.position.set(0, 0.9, 0.1);
+    tubGroup.add(tubGlow);
+  }
   g.add(tubGroup);
 
   // ==================== 2. Right-Back: Spa Vanity Cabinet + Backlit Glowing Mirror ====================
@@ -934,15 +953,19 @@ export function createSpaBathtubSet(): THREE.Group {
   );
   mirrorGlass.position.set(0, 1.52, -0.18);
 
-  const vanityLight = new THREE.PointLight(0xffd8b8, 1.5, 4.8, 1.5);
-  vanityLight.position.set(0, 1.52, 0.38);
+  if (withLight) {
+    const vanityLight = new THREE.PointLight(0xffd8b8, 1.5, 4.8, 1.5);
+    vanityLight.position.set(0, 1.52, 0.38);
+    vanityGroup.add(vanityLight);
+  }
 
-  vanityGroup.add(cabinet, counterTop, sinkBasin, sinkFaucet, mirrorStand, haloRing, mirrorGlass, vanityLight);
+  vanityGroup.add(cabinet, counterTop, sinkBasin, sinkFaucet, mirrorStand, haloRing, mirrorGlass);
   g.add(vanityGroup);
 
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) {
-      o.castShadow = true;
+      const isTinyDetail = o.geometry instanceof THREE.SphereGeometry || o.geometry instanceof THREE.ConeGeometry;
+      o.castShadow = !isTinyDetail;
       o.receiveShadow = true;
     }
   });
@@ -952,7 +975,7 @@ export function createSpaBathtubSet(): THREE.Group {
 /**
  * Armored wall/pedestal airlock security terminal with glowing emerald-cyan 4-cam CCTV monitor!
  */
-export function createSecurityMonitor(): THREE.Group {
+export function createSecurityMonitor(withLight = false): THREE.Group {
   const g = new THREE.Group();
   const armorDark = mat(0x2c343f, 0.44, 0.68);
   const armorMid = mat(0x465261, 0.38, 0.62);
@@ -1013,10 +1036,13 @@ export function createSecurityMonitor(): THREE.Group {
   );
   beaconDome.position.set(0.28, 1.87, -0.02);
 
-  const monitorLight = new THREE.PointLight(0x4effc8, 1.3, 4.2, 1.5);
-  monitorLight.position.set(0, 1.48, 0.55);
+  if (withLight) {
+    const monitorLight = new THREE.PointLight(0x4effc8, 1.3, 4.2, 1.5);
+    monitorLight.position.set(0, 1.48, 0.55);
+    g.add(monitorLight);
+  }
 
-  g.add(base, hazard, column, deck, keypadGlow, lockBtn, housing, visorTop, screen, beaconBase, beaconDome, monitorLight);
+  g.add(base, hazard, column, deck, keypadGlow, lockBtn, housing, visorTop, screen, beaconBase, beaconDome);
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) {
       o.castShadow = true;

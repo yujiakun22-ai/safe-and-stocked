@@ -15,7 +15,7 @@ import {
   type ReadinessCheckItem,
   type WeatherVisualMode,
 } from '../data/disasters';
-import { ITEM_MAP, ITEMS, type ItemId } from '../data/items';
+import { ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_MAP, type ShopId } from '../data/locations';
 import type { SafeHouseFloor } from '../data/rooms';
 import type { DayAdvancePayload } from '../events/gameEvents';
@@ -89,6 +89,7 @@ export interface GameState {
   decorRotations: Partial<Record<string, number>>; // quarter-turn steps 0 | 1 | 2 | 3
   decorActiveToggles: Partial<Record<string, boolean>>; // fireplace lit / vinyl playing
   claimedBlueprintsToday: Partial<Record<ShopId, boolean>>;
+  shopShelfStocksToday: Record<string, number>;
   weather: WeatherState;
 }
 
@@ -108,6 +109,36 @@ export interface DerivedMetrics {
 }
 
 const STORAGE_KEY = 'safe-and-stocked-p0-save-v1';
+
+const CONSUMABLE_ITEM_FLAVOR: Partial<Record<ItemId, string>> = {
+  // 冷饮与鲜果（含水培红颜草莓）
+  iced_cola: '🥤 咔哒拉开一罐冰镇红罐可乐，绵密气泡瞬间解压',
+  orange_juice: '🍊 倒了一大杯冰鲜纯橙汁，酸甜冰爽维C满满',
+  fresh_strawberry: '🍓 现洗了一大碗温室红颜大草莓，一口爆汁甜到心坎里',
+  // 冰柜熟食与简餐
+  beef_rolls: '🥩 在小锅里涮了一盘雪花肥牛卷，暖呼呼超满足',
+  shrimp_paste: '🦐 煮了一碗 Q 弹鲜嫩的毛肚虾滑，宅家奢侈感拉满',
+  hydro_veggies: '🥗 拌了一盘现摘水培脆嫩生菜沙拉，清脆爽口超治愈',
+  luncheon_meat: '🥓 平底锅煎了几片焦香火腿午餐肉，满屋飘香',
+  frozen_dumplings: '🥟 煮了一碗热气腾腾的三鲜速冻水饺，一口一个太舒服',
+  self_hotpot: '🍲 拆开一盒冒热气的麻辣自热小火锅，红油飘香暖胃解压',
+  hotpot_base: '🫕 用牛油底料煮了一小锅热辣冒菜，浑身暖洋洋',
+  // 干货轻食
+  rice_sack: '🍚 焖了一锅油亮喷香的东北大米饭，踏实感拉满',
+  instant_noodles: '🍜 泡了一碗灵魂红烧牛肉面，连汤带面炫得干干净净',
+  canned_peach: '🍑 拧开一罐冰糖黄桃罐头，清甜果肉瞬间治愈心情',
+  // 零食与萌宠加餐
+  potato_chips: '🥔 窝在暖灯下咔哧咔哧炫完一包厚切薯片，快乐加倍',
+  luosifen: '🌶️ 隔着三级防盗门放心大胆煮了一碗加辣螺蛳粉，过瘾',
+  chocolate_bar: '🍫 咬下一块丝滑榛子黑巧克力，浓郁可可瞬间回血',
+  cat_food: '🐱 给小橘猫添了一大碗高肉全价猫粮，主子埋头干饭直呼噜',
+  cat_can: '🥫 给小橘猫开了盒金枪鱼主食猫罐，立刻翻肚皮蹭腿卖萌',
+  pet_care_kit: '🐾 给小橘猫喂了支营养化毛膏，毛发蓬松油亮超健康',
+  // 饮用水与维C
+  water_case: '💧 开了一瓶清冽甘甜的矿泉水痛快畅饮，顺手给橘猫换鲜水',
+  water_jug: '🫖 烧开一壶纯净大桶水沏了杯暖胃热茶，岁月静好',
+  vitamin_pack: '💊 嚼了一粒复合维生素，阴雨末日照样元气满满',
+};
 
 function getStarterUnlockedDecorations(): DecorationId[] {
   return DECORATIONS.filter((d) => d.starterUnlocked).map((d) => d.id);
@@ -240,6 +271,7 @@ function createInitialState(): GameState {
     decorRotations: {},
     decorActiveToggles: { slot_lounge_fireplace: true },
     claimedBlueprintsToday: {},
+    shopShelfStocksToday: {},
     weather: {
       activeDisaster: null,
       daysRemaining: 0,
@@ -380,6 +412,66 @@ class GameStore {
         parsed.claimedBlueprintsToday = {};
       }
 
+      if (!parsed.shopShelfStocksToday || typeof parsed.shopShelfStocksToday !== 'object') {
+        parsed.shopShelfStocksToday = {};
+      } else {
+        const cleanedStocks: Record<string, number> = {};
+        for (const [shelfId, rawStock] of Object.entries(parsed.shopShelfStocksToday)) {
+          if (typeof rawStock === 'number' && Number.isFinite(rawStock) && rawStock >= 0) {
+            cleanedStocks[shelfId] = Math.trunc(rawStock);
+          }
+        }
+        parsed.shopShelfStocksToday = cleanedStocks;
+      }
+
+      if (typeof parsed.doorIntegrity !== 'number' || !Number.isFinite(parsed.doorIntegrity)) {
+        parsed.doorIntegrity = 100;
+      } else {
+        parsed.doorIntegrity = Math.max(0, Math.min(100, Math.trunc(parsed.doorIntegrity)));
+      }
+
+      // Sanitize any legacy container capacity overflow into a porch buffer crate (keeps count <= capacity invariant)
+      const legacyOverflow: Partial<Record<ItemId, number>> = {};
+      let legacyOverflowTotal = 0;
+      for (const cDef of SAFE_HOUSE_CONTAINERS) {
+        const map = parsed.containers[cDef.id];
+        if (!map) continue;
+        let used = 0;
+        for (const [rawId, rawQty] of Object.entries(map)) {
+          const itemId = rawId as ItemId;
+          const q = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+          if (q <= 0 || !ITEM_MAP[itemId]) {
+            delete map[itemId];
+            continue;
+          }
+          map[itemId] = q;
+          used += q;
+        }
+        let excess = used - cDef.capacity;
+        if (excess > 0) {
+          for (const [rawId, rawQty] of Object.entries(map)) {
+            if (excess <= 0) break;
+            const itemId = rawId as ItemId;
+            const q = rawQty ?? 0;
+            const move = Math.min(q, excess);
+            const remain = q - move;
+            if (remain <= 0) delete map[itemId];
+            else map[itemId] = remain;
+            legacyOverflow[itemId] = (legacyOverflow[itemId] ?? 0) + move;
+            legacyOverflowTotal += move;
+            excess -= move;
+          }
+        }
+      }
+      if (legacyOverflowTotal > 0) {
+        if (!Array.isArray(parsed.porchBoxes)) parsed.porchBoxes = [];
+        parsed.porchBoxes.push({
+          id: `overflow-buffer-migrated-${Date.now()}`,
+          label: '📦 满仓暂存箱',
+          items: legacyOverflow,
+        });
+      }
+
       // Safe migration for Phase 3 disaster weather state
       if (!parsed.weather || typeof parsed.weather !== 'object') {
         parsed.weather = {
@@ -515,6 +607,210 @@ class GameStore {
     return total;
   }
 
+  /**
+   * Returns persisted remaining stock for a commercial district shelf today,
+   * defaulting to maxStock when untouched so scene round-trips never reset shelves on the same day.
+   */
+  public getShopShelfStock(shelfId: string, maxStock: number): number {
+    const safeMax = Math.max(0, Math.trunc(Number.isFinite(maxStock) ? maxStock : 0));
+    if (Object.prototype.hasOwnProperty.call(this.state.shopShelfStocksToday, shelfId)) {
+      const saved = this.state.shopShelfStocksToday[shelfId];
+      if (typeof saved === 'number' && Number.isFinite(saved)) {
+        return Math.max(0, Math.min(safeMax, Math.trunc(saved)));
+      }
+    }
+    return safeMax;
+  }
+
+  /**
+   * Persists remaining stock for a commercial district shelf today (cleared on advanceDay / resetGame).
+   */
+  public setShopShelfStock(shelfId: string, stock: number): void {
+    const next = Math.max(0, Math.trunc(Number.isFinite(stock) ? stock : 0));
+    if (this.state.shopShelfStocksToday[shelfId] === next) return;
+    this.state.shopShelfStocksToday[shelfId] = next;
+    this.emit();
+  }
+
+  /**
+   * Moves qty units of itemId from a safe-house container back into the player's shopping cart.
+   */
+  public takeItemToCart(
+    containerId: string,
+    itemId: ItemId,
+    qty = 1
+  ): { ok: boolean; moved: number; reason?: string } {
+    const map = this.state.containers[containerId];
+    if (!map || !CONTAINER_MAP[containerId] || !ITEM_MAP[itemId]) {
+      return { ok: false, moved: 0, reason: '未找到对应货架或物资' };
+    }
+    const have = map[itemId] ?? 0;
+    if (have <= 0) {
+      return { ok: false, moved: 0, reason: '该货架中暂无此物资' };
+    }
+    const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
+    if (cartFree <= 0) {
+      return { ok: false, moved: 0, reason: '推车已堆满，先整理或清空推车再取出吧！' };
+    }
+    const requested = Math.max(1, Math.trunc(Number.isFinite(qty) ? qty : 1));
+    const moved = Math.min(have, requested, cartFree);
+    const remain = have - moved;
+    if (remain <= 0) {
+      delete map[itemId];
+    } else {
+      map[itemId] = remain;
+    }
+    this.state.cart[itemId] = (this.state.cart[itemId] ?? 0) + moved;
+    this.markDiscovered(itemId);
+    this.emit();
+    return { ok: true, moved };
+  }
+
+  /**
+   * Removes qty units of itemId from a safe-house container to tidy up / clear overflow.
+   */
+  public discardContainerItem(containerId: string, itemId: ItemId, qty = 1): { ok: boolean; removed: number } {
+    const map = this.state.containers[containerId];
+    if (!map || !CONTAINER_MAP[containerId]) {
+      return { ok: false, removed: 0 };
+    }
+    const have = map[itemId] ?? 0;
+    if (have <= 0) {
+      return { ok: false, removed: 0 };
+    }
+    const requested = Math.max(1, Math.trunc(Number.isFinite(qty) ? qty : 1));
+    const removed = Math.min(have, requested);
+    const remain = have - removed;
+    if (remain <= 0) {
+      delete map[itemId];
+    } else {
+      map[itemId] = remain;
+    }
+    this.emit();
+    return { ok: true, removed };
+  }
+
+  /**
+   * Removes qty units of itemId from the shopping cart.
+   */
+  public discardCartItem(itemId: ItemId, qty = 1): { ok: boolean; removed: number } {
+    const have = this.state.cart[itemId] ?? 0;
+    if (have <= 0) {
+      return { ok: false, removed: 0 };
+    }
+    const requested = Math.max(1, Math.trunc(Number.isFinite(qty) ? qty : 1));
+    const removed = Math.min(have, requested);
+    const remain = have - removed;
+    if (remain <= 0) {
+      delete this.state.cart[itemId];
+    } else {
+      this.state.cart[itemId] = remain;
+    }
+    this.emit();
+    return { ok: true, removed };
+  }
+
+  /**
+   * Clears cart overflow so a full cart can never soft-lock scavenging:
+   * - First removes only items whose matching safe-house containers have no remaining room.
+   * - If everything in the cart still fits in containers yet the player explicitly triggers cleanup,
+   *   empties the cart cleanly so the action always recovers cart space.
+   */
+  public clearCartOverflow(): { removed: number } {
+    const totalBefore = this.getCartCount();
+    if (totalBefore <= 0) {
+      return { removed: 0 };
+    }
+
+    const freeByKind: Record<ContainerKind, number> = {
+      freezer: 0,
+      dry: 0,
+      snack: 0,
+      water: 0,
+      hardware: 0,
+      med: 0,
+      bath: 0,
+    };
+    for (const c of SAFE_HOUSE_CONTAINERS) {
+      freeByKind[c.kind] += Math.max(0, c.capacity - this.getContainerCount(c.id));
+    }
+
+    let overflowRemoved = 0;
+    for (const [rawId, rawQty] of Object.entries(this.state.cart)) {
+      const itemId = rawId as ItemId;
+      const qty = rawQty ?? 0;
+      if (qty <= 0) {
+        delete this.state.cart[itemId];
+        continue;
+      }
+      const def = ITEM_MAP[itemId];
+      if (!def) {
+        delete this.state.cart[itemId];
+        overflowRemoved += qty;
+        continue;
+      }
+      const keep = Math.min(qty, freeByKind[def.category]);
+      freeByKind[def.category] -= keep;
+      const overflow = qty - keep;
+      if (overflow > 0) {
+        overflowRemoved += overflow;
+        if (keep <= 0) {
+          delete this.state.cart[itemId];
+        } else {
+          this.state.cart[itemId] = keep;
+        }
+      }
+    }
+
+    if (overflowRemoved > 0) {
+      this.emit();
+      return { removed: overflowRemoved };
+    }
+
+    // No overflow against containers — clear entire cart on explicit cleanup request
+    this.state.cart = {};
+    this.emit();
+    return { removed: totalBefore };
+  }
+
+  /**
+   * Directly enjoys an edible snack / fruit (including fresh_strawberry) / drink / quick meal
+   * from a safe-house container for a relaxing mood boost while freeing shelf slots.
+   */
+  public consumeContainerItem(containerId: string, itemId: ItemId): { ok: boolean; message: string } {
+    const map = this.state.containers[containerId];
+    const itemDef = ITEM_MAP[itemId];
+    if (!map || !CONTAINER_MAP[containerId] || !itemDef) {
+      return { ok: false, message: '未找到对应货架或物资' };
+    }
+    const have = map[itemId] ?? 0;
+    if (have <= 0) {
+      return { ok: false, message: `该货架中暂无【${itemDef.name}】可享用` };
+    }
+    const flavor = CONSUMABLE_ITEM_FLAVOR[itemId];
+    if (!flavor) {
+      return {
+        ok: false,
+        message: `【${itemDef.name}】不属于直接享用的轻食，可用「取出」或「整理清空」腾出格子`,
+      };
+    }
+
+    const remain = have - 1;
+    if (remain <= 0) {
+      delete map[itemId];
+    } else {
+      map[itemId] = remain;
+    }
+
+    const moodGain = Math.max(2, Math.min(12, Math.round(itemDef.moodBonus * 0.6)));
+    this.state.mood = Math.min(100, this.state.mood + moodGain);
+    this.emit();
+    return {
+      ok: true,
+      message: `${flavor}！（幸福度 +${moodGain}%）`,
+    };
+  }
+
   public getMetrics(): DerivedMetrics {
     let foodDays = 0;
     let waterDays = 0;
@@ -612,7 +908,7 @@ class GameStore {
         const storedFreezerItems = this.getContainerCount('freezer_1') + this.getContainerCount('freezer_2');
         const freezerOk = storedFreezerItems >= 1;
         return {
-          ready: powerOk,
+          ready: powerOk && freezerOk,
           checks: [
             { label: '备用电力 ≥ 4 天', ok: powerOk, detail: `当前 ${metrics.powerDays} 天` },
             {
@@ -628,11 +924,11 @@ class GameStore {
         const waterUnits = this.getTotalItemCount('water_case') + this.getTotalItemCount('water_jug');
         const waterWallOk = waterUnits >= 2;
         return {
-          ready: waterOk,
+          ready: waterOk && waterWallOk,
           checks: [
             { label: '净水储备 ≥ 5 天', ok: waterOk, detail: `当前 ${metrics.waterDays} 天` },
             {
-              label: '整箱矿泉水墙',
+              label: '整箱矿泉水墙（≥2 件）',
               ok: waterWallOk,
               detail: `整箱水/大桶水 ${waterUnits} 件`,
             },
@@ -643,19 +939,20 @@ class GameStore {
         const maskCount = this.getTotalItemCount('n95_mask');
         const disinfectCount = this.getTotalItemCount('disinfectant');
         const maskOk = maskCount >= 1;
-        const ready = maskCount >= 1 || disinfectCount >= 1 || metrics.comfortableDays >= 18;
+        const shelterOk = metrics.comfortableDays >= 18;
+        const protectionOk = maskOk || disinfectCount >= 1 || shelterOk;
         return {
-          ready,
+          ready: protectionOk,
           checks: [
             {
-              label: '防毒过滤口罩 ≥ 1',
-              ok: maskOk || disinfectCount >= 1,
+              label: '防毒口罩 / 消毒喷雾 / 满仓 ≥18 天',
+              ok: protectionOk,
               detail:
                 maskCount >= 1
                   ? `已备防毒口罩 ${maskCount} 份`
                   : disinfectCount >= 1
                     ? `已备消毒喷雾 ${disinfectCount} 份`
-                    : metrics.comfortableDays >= 18
+                    : shelterOk
                       ? `全屋满仓足不出户（${metrics.comfortableDays} 天）`
                       : '可去 24H 药房备齐口罩/消毒喷雾',
             },
@@ -670,7 +967,7 @@ class GameStore {
       case 'blood_moon': {
         const doorOk = this.state.doorIntegrity >= 70;
         const plates = this.getTotalItemCount('armor_plate');
-        const armorOk = plates >= 1 || this.state.doorIntegrity >= 85;
+        const armorOk = plates >= 1 || doorOk;
         return {
           ready: doorOk,
           checks: [
@@ -680,9 +977,14 @@ class GameStore {
               detail: `当前耐久 ${this.state.doorIntegrity}%`,
             },
             {
-              label: '加固钢板或高耐久防盗门',
+              label: '装甲门防护就绪（≥70% 或备钢板）',
               ok: armorOk,
-              detail: plates >= 1 ? `库存钢板 ${plates} 块` : `门体耐久 ${this.state.doorIntegrity}%`,
+              detail:
+                plates >= 1
+                  ? `库存加固钢板 ${plates} 块`
+                  : doorOk
+                    ? `三级装甲门稳固（${this.state.doorIntegrity}%）`
+                    : '建议去五金店备加固钢板修复',
             },
           ],
         };
@@ -746,7 +1048,7 @@ class GameStore {
       for (const container of matching) {
         if (remaining <= 0) break;
         const used = this.getContainerCount(container.id);
-        const free = container.capacity - used;
+        const free = Math.max(0, container.capacity - used);
         if (free <= 0) continue;
 
         const move = Math.min(remaining, free);
@@ -771,17 +1073,21 @@ class GameStore {
   }
 
   /**
-   * Unboxes one porch delivery crate: automatically tries to fly directly into safe-house shelves,
-   * overflowing into the player's cart if containers are full!
+   * Unboxes one porch delivery crate: automatically flies items into matching safe-house shelves,
+   * overflowing into the player's cart if containers are full, and preserving any remaining items
+   * safely inside the porch crate instead of silently dropping them!
    */
   public unboxPorchCrate(boxId?: string): { boxLabel: string; transfers: StockTransfer[]; toCart: number } | null {
     if (this.state.porchBoxes.length === 0) return null;
     const idx = boxId ? this.state.porchBoxes.findIndex((b) => b.id === boxId) : 0;
     if (idx < 0) return null;
-    const [box] = this.state.porchBoxes.splice(idx, 1);
+    const box = this.state.porchBoxes[idx];
+    const origLabel = box.label;
 
     const transfers: StockTransfer[] = [];
     let toCart = 0;
+    const remainingItems: Partial<Record<ItemId, number>> = {};
+    let remainingTotal = 0;
 
     for (const [rawId, rawQty] of Object.entries(box.items)) {
       const itemId = rawId as ItemId;
@@ -789,10 +1095,12 @@ class GameStore {
       const itemDef = ITEM_MAP[itemId];
       if (!itemDef || remaining <= 0) continue;
 
-      const matching = SAFE_HOUSE_CONTAINERS.filter((c) => c.kind === itemDef.category);
+      const matching = SAFE_HOUSE_CONTAINERS.filter((c) => c.kind === itemDef.category).sort(
+        (a, b) => this.getContainerCount(a.id) - this.getContainerCount(b.id)
+      );
       for (const container of matching) {
         if (remaining <= 0) break;
-        const free = container.capacity - this.getContainerCount(container.id);
+        const free = Math.max(0, container.capacity - this.getContainerCount(container.id));
         if (free <= 0) continue;
         const move = Math.min(remaining, free);
         this.state.containers[container.id][itemId] =
@@ -803,18 +1111,41 @@ class GameStore {
       }
 
       if (remaining > 0) {
-        const cartFree = this.state.cartCapacity - this.getCartCount();
+        const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
         const add = Math.min(remaining, cartFree);
         if (add > 0) {
           this.state.cart[itemId] = (this.state.cart[itemId] ?? 0) + add;
+          remaining -= add;
           toCart += add;
           this.markDiscovered(itemId);
         }
       }
+
+      if (remaining > 0) {
+        remainingItems[itemId] = (remainingItems[itemId] ?? 0) + remaining;
+        remainingTotal += remaining;
+      }
+    }
+
+    const movedAnything = transfers.length > 0 || toCart > 0;
+    if (remainingTotal <= 0) {
+      this.state.porchBoxes.splice(idx, 1);
+    } else if (movedAnything) {
+      box.items = remainingItems;
+      const baseLabel = origLabel.replace(/（余\d+件）$/, '');
+      box.label = `${baseLabel}（余${remainingTotal}件）`;
+      this.notifyToast(
+        `📦 部分物资已入库，货架与推车已满，剩余 ${remainingTotal} 件已完好保留在玄关快递箱内！`
+      );
+    } else {
+      this.notifyToast(
+        `📦 对应货架和推车都已塞满啦！请先在橱窗享用/整理或清理推车，【${origLabel}】已完好保留在玄关`
+      );
+      return { boxLabel: '货架与推车已满 · 暂留玄关', transfers: [], toCart: 0 };
     }
 
     this.emit();
-    return { boxLabel: box.label, transfers, toCart };
+    return { boxLabel: origLabel, transfers, toCart };
   }
 
   public orderBulkOnline(itemId: ItemId, instantDeliver = false): { ok: boolean; reason?: string } {
@@ -933,21 +1264,40 @@ class GameStore {
     };
   }
 
+  private enqueueOverflowPorchItem(itemId: ItemId, qty: number): void {
+    if (qty <= 0 || !ITEM_MAP[itemId]) return;
+    const existing = this.state.porchBoxes.find((b) => b.id.startsWith('overflow-buffer-'));
+    if (existing) {
+      existing.items[itemId] = (existing.items[itemId] ?? 0) + qty;
+      existing.label = '📦 满仓暂存箱';
+    } else {
+      this.state.porchBoxes.push({
+        id: `overflow-buffer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: '📦 满仓暂存箱',
+        items: { [itemId]: qty },
+      });
+    }
+    this.markDiscovered(itemId);
+  }
+
   /**
-   * Routes newly produced/rewarded items directly into matching safe-house containers first,
-   * overflowing into the shopping cart if shelves are full.
-   * When forceDeliver is true, any remaining units are placed in the first matching container so rewards are never lost.
+   * Routes newly produced/rewarded items directly into matching safe-house containers first
+   * (strictly enforcing count <= capacity), overflowing into the shopping cart next.
+   * When forceDeliver is true and both containers and cart are full, safely buffers remaining
+   * items into a 1F porch overflow crate instead of exceeding container capacity!
    */
   private depositItem(
     itemId: ItemId,
     qty: number,
-    forceDeliver = false
-  ): { transfers: StockTransfer[]; toCart: number } {
+    forceDeliver = false,
+    silentPorchToast = false
+  ): { transfers: StockTransfer[]; toCart: number; toPorch: number } {
     const transfers: StockTransfer[] = [];
     let toCart = 0;
+    let toPorch = 0;
     let remaining = qty;
     const itemDef = ITEM_MAP[itemId];
-    if (!itemDef || remaining <= 0) return { transfers, toCart };
+    if (!itemDef || remaining <= 0) return { transfers, toCart, toPorch };
 
     const matching = SAFE_HOUSE_CONTAINERS.filter((c) => c.kind === itemDef.category).sort(
       (a, b) => this.getContainerCount(a.id) - this.getContainerCount(b.id)
@@ -955,7 +1305,7 @@ class GameStore {
 
     for (const container of matching) {
       if (remaining <= 0) break;
-      const free = container.capacity - this.getContainerCount(container.id);
+      const free = Math.max(0, container.capacity - this.getContainerCount(container.id));
       if (free <= 0) continue;
       const move = Math.min(remaining, free);
       this.state.containers[container.id][itemId] = (this.state.containers[container.id][itemId] ?? 0) + move;
@@ -965,7 +1315,7 @@ class GameStore {
     }
 
     if (remaining > 0) {
-      const cartFree = this.state.cartCapacity - this.getCartCount();
+      const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
       const add = Math.min(remaining, cartFree);
       if (add > 0) {
         this.state.cart[itemId] = (this.state.cart[itemId] ?? 0) + add;
@@ -975,15 +1325,18 @@ class GameStore {
       }
     }
 
-    if (remaining > 0 && forceDeliver && matching.length > 0) {
-      const fallback = matching[0];
-      this.state.containers[fallback.id][itemId] = (this.state.containers[fallback.id][itemId] ?? 0) + remaining;
-      this.markDiscovered(itemId);
-      transfers.push({ itemId, count: remaining, targetContainerId: fallback.id });
+    if (remaining > 0 && forceDeliver) {
+      this.enqueueOverflowPorchItem(itemId, remaining);
+      toPorch = remaining;
       remaining = 0;
+      if (!silentPorchToast) {
+        this.notifyToast(
+          `📦 货架与推车已满，【${itemDef.name} ×${toPorch}】已安全暂存至 1F 玄关快递箱，腾出空位后再拆箱！`
+        );
+      }
     }
 
-    return { transfers, toCart };
+    return { transfers, toCart, toPorch };
   }
 
   private consumeItemAnywhere(itemId: ItemId, qty: number): number {
@@ -1033,28 +1386,31 @@ class GameStore {
     if (freezerFree + cartFree <= 0) {
       return {
         ok: false,
-        msg: '❄️ 大冰柜和推车都塞爆啦！先去吃顿火锅腾点格子再来水培温室采摘吧',
+        msg: '❄️ 大冰柜和推车都塞爆啦！可在冰柜橱窗享用草莓/冷饮或整理腾出格子，再来水培温室采摘吧',
         transfers: [],
       };
     }
 
     const isAcidRain = this.state.weather.activeDisaster === 'acid_rain';
     const harvestQty = isAcidRain ? 3 : 2;
-    const r1 = this.depositItem('hydro_veggies', harvestQty);
-    const r2 = this.depositItem('fresh_strawberry', harvestQty);
+    const r1 = this.depositItem('hydro_veggies', harvestQty, true, true);
+    const r2 = this.depositItem('fresh_strawberry', harvestQty, true, true);
     const transfers = [...r1.transfers, ...r2.transfers];
     const toCart = r1.toCart + r2.toCart;
+    const toPorch = r1.toPorch + r2.toPorch;
 
     this.state.harvestedToday = true;
     this.state.mood = Math.min(100, this.state.mood + (isAcidRain ? 7 : 4));
     this.emit();
 
     const destHint =
-      toCart > 0 && transfers.length > 0
-        ? '已自动飞入大冷库（多余部分装入推车）！'
-        : toCart > 0
-          ? '冰柜已爆仓，新鲜果蔬已装入购物车！'
-          : '已直飞大冷库恒温保鲜！';
+      toPorch > 0
+        ? `冰柜与推车余量不足，多余 ${toPorch} 件已完好暂存至 1F 玄关快递箱！`
+        : toCart > 0 && transfers.length > 0
+          ? '已自动飞入大冷库（多余部分装入推车）！'
+          : toCart > 0
+            ? '冰柜已爆仓，新鲜果蔬已装入购物车！'
+            : '已直飞大冷库恒温保鲜！';
 
     return {
       ok: true,
@@ -1180,9 +1536,10 @@ class GameStore {
             : undefined;
       if (waterPick) {
         this.consumeItemAnywhere(waterPick, 1);
-        this.depositItem('solar_module', 1, true);
-        this.depositItem('decor_materials', 1, true);
-        this.depositItem('antibiotics', 1, true);
+        const d1 = this.depositItem('solar_module', 1, true, true);
+        const d2 = this.depositItem('decor_materials', 1, true, true);
+        const d3 = this.depositItem('antibiotics', 1, true, true);
+        const overflowPorch = d1.toPorch + d2.toPorch + d3.toPorch;
 
         if (source === 'peephole') {
           this.state.peepholeUsedToday = true;
@@ -1192,12 +1549,13 @@ class GameStore {
         this.state.mood = Math.min(100, this.state.mood + 8);
         this.emit();
 
+        const porchSuffix = overflowPorch > 0 ? `（货架与推车已满，${overflowPorch} 件已暂存玄关快递箱）` : '';
         return {
           ok: true,
           msg:
             source === 'peephole'
-              ? `💧 断水荒高溢价易物！隔门递出 1 份【${ITEM_MAP[waterPick].name}】，邻居激动换回【折叠太阳能组件 + 全屋装潢建材包 + 广谱消炎药】各 1 件！（幸福度 +8%）`
-              : `💧 断水荒短波高溢价交易！仅用 1 份【${ITEM_MAP[waterPick].name}】就从商队换回【折叠太阳能组件 + 全屋装潢建材包 + 广谱消炎药】各 1 件！（幸福度 +8%）`,
+              ? `💧 断水荒高溢价易物！隔门递出 1 份【${ITEM_MAP[waterPick].name}】，邻居激动换回【折叠太阳能组件 + 全屋装潢建材包 + 广谱消炎药】各 1 件！（幸福度 +8%）${porchSuffix}`
+              : `💧 断水荒短波高溢价交易！仅用 1 份【${ITEM_MAP[waterPick].name}】就从商队换回【折叠太阳能组件 + 全屋装潢建材包 + 广谱消炎药】各 1 件！（幸福度 +8%）${porchSuffix}`,
         };
       }
     }
@@ -1231,10 +1589,11 @@ class GameStore {
       paidLabel = parts.join(' + ');
     }
 
-    // Deliver rare barter rewards cleanly into containers/cart (forceDeliver ensures reward is never lost)
-    this.depositItem('battery_pack', 1, true);
-    this.depositItem('game_cart', 1, true);
-    this.depositItem('antibiotics', 1, true);
+    // Deliver rare barter rewards cleanly into containers/cart (overflowing safely to 1F porch box if full)
+    const r1 = this.depositItem('battery_pack', 1, true, true);
+    const r2 = this.depositItem('game_cart', 1, true, true);
+    const r3 = this.depositItem('antibiotics', 1, true, true);
+    const overflowPorch = r1.toPorch + r2.toPorch + r3.toPorch;
 
     if (source === 'peephole') {
       this.state.peepholeUsedToday = true;
@@ -1244,12 +1603,13 @@ class GameStore {
     this.state.mood = Math.min(100, this.state.mood + 4);
     this.emit();
 
+    const porchSuffix = overflowPorch > 0 ? `（货架与推车已满，${overflowPorch} 件已暂存玄关快递箱）` : '';
     return {
       ok: true,
       msg:
         source === 'peephole'
-          ? `🤝 隔门递出 ${paidLabel}，跟靠谱邻居换回【储能电池 + 复古卡带 + 广谱消炎药】各 1 件！`
-          : `📡 通过短波商队用 ${paidLabel} 顺利换回【储能电池 + 复古卡带 + 广谱消炎药】各 1 件！`,
+          ? `🤝 隔门递出 ${paidLabel}，跟靠谱邻居换回【储能电池 + 复古卡带 + 广谱消炎药】各 1 件！${porchSuffix}`
+          : `📡 通过短波商队用 ${paidLabel} 顺利换回【储能电池 + 复古卡带 + 广谱消炎药】各 1 件！${porchSuffix}`,
     };
   }
 
@@ -1538,10 +1898,14 @@ class GameStore {
       };
     }
 
-    // All blueprints from this shop already owned — award 1× decor_materials directly into containers/cart
-    const reward = this.depositItem('decor_materials', 1, true);
+    // All blueprints from this shop already owned — award 1× decor_materials directly into containers/cart/porch
+    const reward = this.depositItem('decor_materials', 1, true, true);
     const destNote =
-      reward.toCart > 0 ? '已装入随身推车' : '已直存安全屋五金架';
+      reward.toPorch > 0
+        ? '货架与推车已满，已暂存玄关快递箱'
+        : reward.toCart > 0
+          ? '已装入随身推车'
+          : '已直存安全屋五金架';
     this.state.mood = Math.min(100, this.state.mood + 2);
     this.emit();
     return {
@@ -1608,6 +1972,7 @@ class GameStore {
     this.state.radioUsedToday = false;
     this.state.peepholeUsedToday = false;
     this.state.claimedBlueprintsToday = {};
+    this.state.shopShelfStocksToday = {};
     this.decorInteractedToday.clear();
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)
@@ -1654,7 +2019,9 @@ class GameStore {
 
     // Day 1: Apocalypse arrival + immediate Day-2 Blizzard forecast!
     if (this.state.day === 1) {
-      this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 4);
+      if (this.state.doorIntegrity > 72) {
+        this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 4);
+      }
       const metrics = this.getMetrics();
       if (metrics.powerDays <= 0) {
         this.state.mood = Math.max(55, this.state.mood - 4);
@@ -1691,8 +2058,10 @@ class GameStore {
       weather.lastSettlement = null;
 
       if (activeId === 'blood_moon') {
-        this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
-      } else {
+        if (this.state.doorIntegrity > 50) {
+          this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+        }
+      } else if (this.state.doorIntegrity > 72) {
         this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
       }
       const metrics = this.getMetrics();
@@ -1738,15 +2107,21 @@ class GameStore {
           rewardParts.push(`免费解锁限定装饰【${decorName}】`);
         } else {
           const itemLabels: string[] = [];
+          let fallbackToPorch = 0;
           for (const [rawId, rawQty] of Object.entries(def.fallbackRewardItems)) {
             const qty = rawQty ?? 0;
             if (qty <= 0) continue;
             const itemId = rawId as ItemId;
-            this.depositItem(itemId, qty, true);
+            const dep = this.depositItem(itemId, qty, true, true);
+            fallbackToPorch += dep.toPorch;
             itemLabels.push(`${ITEM_MAP[itemId]?.name ?? itemId}×${qty}`);
           }
           if (itemLabels.length > 0) {
-            rewardParts.push(`满仓奖励【${itemLabels.join(' + ')}】`);
+            rewardParts.push(
+              fallbackToPorch > 0
+                ? `满仓奖励【${itemLabels.join(' + ')}】（货架已满，${fallbackToPorch} 件暂存玄关快递箱）`
+                : `满仓奖励【${itemLabels.join(' + ')}】`
+            );
           }
         }
 
@@ -1814,7 +2189,9 @@ class GameStore {
       if (id === 'blackout' && metrics.powerDays >= 4) {
         this.state.mood = Math.min(100, this.state.mood + 6);
       } else if (id === 'blood_moon') {
-        this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+        if (this.state.doorIntegrity > 50) {
+          this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+        }
       } else if (metrics.powerDays <= 0) {
         this.state.mood = Math.max(55, this.state.mood - 3);
       } else {
@@ -1839,7 +2216,9 @@ class GameStore {
     const fallbackDef = DISASTER_MAP[fallbackForecast];
     weather.forecastDisaster = fallbackForecast;
     weather.lastSettlement = null;
-    this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
+    if (this.state.doorIntegrity > 72) {
+      this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
+    }
     this.emit();
 
     return {

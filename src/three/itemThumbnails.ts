@@ -1,28 +1,131 @@
 import * as THREE from 'three';
-import { DECORATIONS, type DecorationId } from '../data/decorations';
-import { ITEMS, type ItemId } from '../data/items';
+import { DECORATIONS, type DecorationDef, type DecorationId } from '../data/decorations';
+import { ITEMS, type ItemDef, type ItemId } from '../data/items';
 import { createDecorationModel } from './decorationModels';
+import { disposeObject3D, disposeSceneChildren } from './dispose';
 import { createItemModel } from './itemModels';
 
 export const ITEM_THUMB_URLS: Record<ItemId, string> = {} as Record<ItemId, string>;
 export const DECOR_THUMB_URLS: Record<DecorationId, string> = {} as Record<DecorationId, string>;
 
+type ThumbTask =
+  | { kind: 'item'; def: ItemDef }
+  | { kind: 'decor'; def: DecorationDef };
+
+const PRIORITY_ITEMS: ItemId[] = [
+  'iced_cola',
+  'beef_rolls',
+  'luncheon_meat',
+  'self_hotpot',
+  'hotpot_base',
+  'rice_sack',
+  'instant_noodles',
+  'cat_food',
+  'potato_chips',
+  'water_case',
+  'gas_can',
+  'alarm_clock',
+  'medkit',
+  'antibiotics',
+  'toilet_paper',
+  'shampoo_set',
+  'cat_can',
+  'luosifen',
+];
+
+let renderStarted = false;
+let renderCompleted = false;
+const completionListeners = new Set<() => void>();
+
+function scheduleChunk(cb: () => void): void {
+  const win = window as Window & {
+    requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof win.requestIdleCallback === 'function') {
+    win.requestIdleCallback(cb, { timeout: 90 });
+  } else {
+    requestAnimationFrame(cb);
+  }
+}
+
+function buildPriorityQueue(): ThumbTask[] {
+  const queue: ThumbTask[] = [];
+  const addedItems = new Set<ItemId>();
+
+  const itemById = new Map<ItemId, ItemDef>();
+  for (const item of ITEMS) {
+    itemById.set(item.id, item);
+  }
+
+  // 1. Starter & commonly visible items first for instant inspector readiness
+  for (const id of PRIORITY_ITEMS) {
+    const def = itemById.get(id);
+    if (def && !addedItems.has(id)) {
+      addedItems.add(id);
+      queue.push({ kind: 'item', def });
+    }
+  }
+  for (const item of ITEMS) {
+    if (!addedItems.has(item.id)) {
+      addedItems.add(item.id);
+      queue.push({ kind: 'item', def: item });
+    }
+  }
+
+  // 2. Starter-unlocked decorations first, then remaining catalog decorations
+  for (const decor of DECORATIONS) {
+    if (decor.starterUnlocked) {
+      queue.push({ kind: 'decor', def: decor });
+    }
+  }
+  for (const decor of DECORATIONS) {
+    if (!decor.starterUnlocked) {
+      queue.push({ kind: 'decor', def: decor });
+    }
+  }
+
+  return queue;
+}
+
 /**
- * Renders studio-lit, anti-aliased, transparent 144x144 3D miniature portraits for all supplies
- * and all 20 safe-house decorations using an ephemeral Three.js WebGL context disposed after boot.
+ * Asynchronously renders studio-lit, anti-aliased, transparent 144x144 3D miniature portraits
+ * for all 38 supplies and 20 safe-house decorations in non-blocking idle slices, emitting
+ * `onBatchReady` progressively and releasing the temporary WebGL context immediately on completion.
  */
-export function renderAllItemThumbnails(): void {
+export function renderAllItemThumbnails(onBatchReady?: () => void): void {
+  if (onBatchReady) {
+    if (renderCompleted) {
+      onBatchReady();
+      return;
+    }
+    completionListeners.add(onBatchReady);
+  }
+  if (renderStarted) return;
+  renderStarted = true;
+
+  const notifyBatch = () => {
+    for (const fn of completionListeners) {
+      fn();
+    }
+  };
+
   const size = 144;
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: true,
     preserveDrawingBuffer: true,
+    powerPreference: 'default',
   });
   renderer.setSize(size, size, false);
   renderer.setPixelRatio(1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.18;
+
+  // Prefer WebP (faster encode + smaller dataURL with full alpha) with automatic PNG fallback
+  const useWebP = renderer.domElement.toDataURL('image/webp', 0.9).startsWith('data:image/webp');
+  const encodeThumbnail = (): string =>
+    useWebP ? renderer.domElement.toDataURL('image/webp', 0.9) : renderer.domElement.toDataURL('image/png');
 
   const scene = new THREE.Scene();
 
@@ -46,76 +149,120 @@ export function renderAllItemThumbnails(): void {
   fillLight.position.set(0.5, 0.6, 2.2);
   scene.add(fillLight);
 
-  for (const item of ITEMS) {
-    const model = createItemModel(item.id);
-    // Center bounding box cleanly in frame
-    const box = new THREE.Box3().setFromObject(model);
-    const center = box.getCenter(new THREE.Vector3());
-    const dim = box.getSize(new THREE.Vector3());
-    const maxDim = Math.max(dim.x, dim.y, dim.z, 0.45);
-    const scale = 0.88 / maxDim;
+  const box = new THREE.Box3();
+  const center = new THREE.Vector3();
+  const dim = new THREE.Vector3();
+  const queue = buildPriorityQueue();
 
-    const holder = new THREE.Group();
-    model.position.set(-center.x, -box.min.y, -center.z);
-    holder.add(model);
-    holder.scale.setScalar(scale);
-    holder.rotation.y = -0.35;
+  let cursor = 0;
+  let renderedSinceEmit = 0;
 
-    const fittedH = dim.y * scale;
-    camera.lookAt(0, fittedH * 0.48, 0);
-
-    scene.add(holder);
-    renderer.clear();
-    renderer.render(scene, camera);
-    ITEM_THUMB_URLS[item.id] = renderer.domElement.toDataURL('image/png');
-    scene.remove(holder);
-  }
-
-  // Render all 20 safe-house decorations with category-tailored framing
-  for (const decor of DECORATIONS) {
-    const model = createDecorationModel(decor.id, true);
-    const box = new THREE.Box3().setFromObject(model);
-    const center = box.getCenter(new THREE.Vector3());
-    const dim = box.getSize(new THREE.Vector3());
-
-    const holder = new THREE.Group();
-    model.position.set(-center.x, -box.min.y, -center.z);
-    holder.add(model);
-
-    if (decor.category === 'rug') {
-      // High-angle tabletop showcase so flat rug weaves & patterns fill the frame crisply
-      const maxSpan = Math.max(dim.x, dim.z, 0.5);
-      const scale = 0.96 / maxSpan;
-      holder.scale.setScalar(scale);
-      holder.rotation.y = -0.18;
-      camera.position.set(0.28, 1.92, 1.08);
-      camera.lookAt(0, 0.01, 0);
-    } else if (decor.category === 'wall') {
-      // Clean near-frontal 3/4 gallery framing for wall posters, neon signs & fairy canopies
-      const maxSpan = Math.max(dim.x, dim.y, 0.5);
-      const scale = 0.96 / maxSpan;
-      holder.scale.setScalar(scale);
-      holder.rotation.y = -0.14;
-      const fittedH = dim.y * scale;
-      camera.position.set(0.38, fittedH * 0.52 + 0.14, 2.26);
-      camera.lookAt(0, fittedH * 0.5, 0);
-    } else {
-      // Classic cozy blind-box 3/4 portrait for furniture & glowing tabletop accents
+  const renderSingleTask = (task: ThumbTask): void => {
+    if (task.kind === 'item') {
+      const model = createItemModel(task.def.id);
+      box.setFromObject(model);
+      box.getCenter(center);
+      box.getSize(dim);
       const maxDim = Math.max(dim.x, dim.y, dim.z, 0.45);
-      const scale = 0.9 / maxDim;
+      const scale = 0.88 / maxDim;
+
+      const holder = new THREE.Group();
+      model.position.set(-center.x, -box.min.y, -center.z);
+      holder.add(model);
       holder.scale.setScalar(scale);
-      holder.rotation.y = -0.34;
+      holder.rotation.y = -0.35;
+
       const fittedH = dim.y * scale;
-      camera.position.set(1.42, 1.06, 1.82);
+      camera.position.set(1.45, 1.12, 1.72);
       camera.lookAt(0, fittedH * 0.48, 0);
+
+      scene.add(holder);
+      renderer.clear();
+      renderer.render(scene, camera);
+      ITEM_THUMB_URLS[task.def.id] = encodeThumbnail();
+      scene.remove(holder);
+      disposeObject3D(holder);
+    } else {
+      const decor = task.def;
+      const model = createDecorationModel(decor.id, true);
+      box.setFromObject(model);
+      box.getCenter(center);
+      box.getSize(dim);
+
+      const holder = new THREE.Group();
+      model.position.set(-center.x, -box.min.y, -center.z);
+      holder.add(model);
+
+      if (decor.category === 'rug') {
+        const maxSpan = Math.max(dim.x, dim.z, 0.5);
+        const scale = 0.96 / maxSpan;
+        holder.scale.setScalar(scale);
+        holder.rotation.y = -0.18;
+        camera.position.set(0.28, 1.92, 1.08);
+        camera.lookAt(0, 0.01, 0);
+      } else if (decor.category === 'wall') {
+        const maxSpan = Math.max(dim.x, dim.y, 0.5);
+        const scale = 0.96 / maxSpan;
+        holder.scale.setScalar(scale);
+        holder.rotation.y = -0.14;
+        const fittedH = dim.y * scale;
+        camera.position.set(0.38, fittedH * 0.52 + 0.14, 2.26);
+        camera.lookAt(0, fittedH * 0.5, 0);
+      } else {
+        const maxDim = Math.max(dim.x, dim.y, dim.z, 0.45);
+        const scale = 0.9 / maxDim;
+        holder.scale.setScalar(scale);
+        holder.rotation.y = -0.34;
+        const fittedH = dim.y * scale;
+        camera.position.set(1.42, 1.06, 1.82);
+        camera.lookAt(0, fittedH * 0.48, 0);
+      }
+
+      scene.add(holder);
+      renderer.clear();
+      renderer.render(scene, camera);
+      DECOR_THUMB_URLS[decor.id] = encodeThumbnail();
+      scene.remove(holder);
+      disposeObject3D(holder);
+    }
+  };
+
+  const cleanup = () => {
+    disposeSceneChildren(scene);
+    renderer.renderLists.dispose();
+    renderer.dispose();
+    renderer.forceContextLoss();
+    renderCompleted = true;
+    notifyBatch();
+    completionListeners.clear();
+  };
+
+  const processSlice = () => {
+    const sliceStart = performance.now();
+    let countInSlice = 0;
+
+    while (cursor < queue.length && countInSlice < 5) {
+      renderSingleTask(queue[cursor++]);
+      countInSlice += 1;
+      renderedSinceEmit += 1;
+      if (performance.now() - sliceStart >= 10) {
+        break;
+      }
     }
 
-    scene.add(holder);
-    renderer.clear();
-    renderer.render(scene, camera);
-    DECOR_THUMB_URLS[decor.id] = renderer.domElement.toDataURL('image/png');
-    scene.remove(holder);
-  }
+    if (cursor >= queue.length) {
+      cleanup();
+      return;
+    }
 
-  renderer.dispose();
+    if (renderedSinceEmit >= 12) {
+      renderedSinceEmit = 0;
+      notifyBatch();
+    }
+
+    scheduleChunk(processSlice);
+  };
+
+  // Start after first main-scene frame settles so initial TTI stays instant!
+  scheduleChunk(processSlice);
 }

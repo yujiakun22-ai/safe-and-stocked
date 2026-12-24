@@ -8,6 +8,7 @@ import {
 import type { SafeHouseFloor } from '../data/rooms';
 import { gameStore } from '../state/gameStore';
 import { createDecorationModel } from './decorationModels';
+import { disposeSceneChildren } from './dispose';
 
 export interface DecorHitTarget {
   kind: 'slot' | 'decor';
@@ -212,14 +213,16 @@ export class DecorationRenderer {
 
       rec.modelHolder.rotation.y = (rotSteps * Math.PI) / 2;
 
-      // Disable PointLights on the inactive floor so WebGL light budget stays fast!
+      // Modulate PointLight intensity instead of toggling .visible so WebGL never recompiles shaders!
       const isOnActiveFloor = rec.slot.floor === activeFloor;
       if (rec.fireLight) {
-        rec.fireLight.visible = isOnActiveFloor && rec.builtIsActive;
+        rec.fireLight.visible = true;
+        rec.fireLight.intensity = isOnActiveFloor && rec.builtIsActive ? 2.15 : 0;
       }
       rec.modelHolder.traverse((obj) => {
         if (obj instanceof THREE.PointLight) {
-          obj.visible = isOnActiveFloor && rec.builtIsActive;
+          obj.visible = true;
+          obj.intensity = isOnActiveFloor && rec.builtIsActive ? (obj.userData.baseIntensity ?? obj.intensity) : 0;
         }
       });
     }
@@ -227,11 +230,18 @@ export class DecorationRenderer {
     this.refreshMarkersAndInteractivity(activeFloor);
   }
 
-  private rebuildSlotModel(rec: SlotRecord, decorId: DecorationId | null, isActive: boolean): void {
-    // Clear previous model cleanly
-    while (rec.modelHolder.children.length > 0) {
-      rec.modelHolder.remove(rec.modelHolder.children[0]);
+  public hasLitFireplaceOnFloor(floor: SafeHouseFloor): boolean {
+    for (const rec of this.slots.values()) {
+      if (rec.slot.floor === floor && rec.builtDecorId === 'furn_fireplace' && rec.builtIsActive) {
+        return true;
+      }
     }
+    return false;
+  }
+
+  private rebuildSlotModel(rec: SlotRecord, decorId: DecorationId | null, isActive: boolean): void {
+    // Dispose & clear previous model cleanly (zero GPU geometry/material leaks!)
+    disposeSceneChildren(rec.modelHolder);
     rec.flameGroup = null;
     rec.fireLight = null;
     rec.vinylDisc = null;

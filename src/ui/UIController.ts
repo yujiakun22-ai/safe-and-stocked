@@ -19,6 +19,56 @@ import { gameStore, type CameraMode, type DerivedMetrics, type GameState, type S
 type RoomEventSource = 'peephole' | 'radio';
 type PhoneTab = 'shop' | 'sell' | 'decor';
 
+interface ActiveToast {
+  msg: string;
+  count: number;
+  el: HTMLDivElement;
+  textEl: HTMLSpanElement;
+  countEl: HTMLSpanElement;
+  hideTimer: number | null;
+  removeTimer: number | null;
+}
+
+const MAX_TOASTS = 3;
+const TOAST_DURATION_MS = 3400;
+const DEFAULT_INSPECTOR_HINT =
+  '悬停或点击层板上的物资可查看详情与整理；在安全屋内按 <kbd>R</kbd> 或靠近按 <kbd>E</kbd> 自动飞入码齐！';
+
+const CATEGORY_FALLBACK_ICONS: Record<ContainerKind, string> = {
+  freezer: '❄️',
+  dry: '🌾',
+  snack: '🍿',
+  water: '💧',
+  hardware: '🔧',
+  med: '🩺',
+  bath: '🛁',
+};
+
+const DIRECTLY_CONSUMABLE_ITEMS = new Set<ItemId>([
+  'iced_cola',
+  'orange_juice',
+  'fresh_strawberry',
+  'beef_rolls',
+  'shrimp_paste',
+  'hydro_veggies',
+  'luncheon_meat',
+  'frozen_dumplings',
+  'self_hotpot',
+  'hotpot_base',
+  'rice_sack',
+  'instant_noodles',
+  'canned_peach',
+  'potato_chips',
+  'luosifen',
+  'chocolate_bar',
+  'cat_food',
+  'cat_can',
+  'pet_care_kit',
+  'water_case',
+  'water_jug',
+  'vitamin_pack',
+]);
+
 const INTERACT_LABELS: Record<DecorInteractionKind, string> = {
   fireplace: '🔥 可开关火',
   vinyl: '🎵 黑胶播歌',
@@ -29,6 +79,12 @@ const INTERACT_LABELS: Record<DecorInteractionKind, string> = {
 
 export class UIController {
   private activeContainerId: string | null = null;
+  private selectedInspectorItemId: ItemId | null = null;
+  private inspectorTabsBuilt = false;
+  private initialInspectorOpened = false;
+  private modalLocked = false;
+  private activeToasts: ActiveToast[] = [];
+
   private activePhoneTab: PhoneTab = 'shop';
   private activeFloor: SafeHouseFloor = gameStore.getState().safeHouseFloor;
   private activeCameraMode: CameraMode = gameStore.getState().cameraMode;
@@ -63,6 +119,7 @@ export class UIController {
   private elCashPill = document.getElementById('cash-pill')!;
   private elCartPill = document.getElementById('cart-pill')!;
   private elStatCart = document.getElementById('stat-cart')!;
+  private elBtnClearCart = document.getElementById('btn-clear-cart') as HTMLButtonElement;
 
   private elRoomNavBar = document.getElementById('room-nav-bar')!;
   private elNavRoomsGroup: HTMLElement | null = null;
@@ -77,6 +134,12 @@ export class UIController {
   private elInspectorFillLabel = document.getElementById('inspector-fill-label')!;
   private elInspectorFillBadge = document.getElementById('inspector-fill-badge')!;
   private elInspectorFillBar = document.getElementById('inspector-fill-bar')!;
+  private elInspectorItemActions = document.getElementById('inspector-item-actions')!;
+  private elInspectorSelectedName = document.getElementById('inspector-selected-name')!;
+  private elBtnCloseItemActions = document.getElementById('btn-close-item-actions') as HTMLButtonElement;
+  private elBtnItemConsume = document.getElementById('btn-item-consume') as HTMLButtonElement;
+  private elBtnItemTake = document.getElementById('btn-item-take') as HTMLButtonElement;
+  private elBtnItemDiscard = document.getElementById('btn-item-discard') as HTMLButtonElement;
   private elInspectorHover = document.getElementById('inspector-hover-detail')!;
 
   private elDecorPanel = document.getElementById('decor-panel')!;
@@ -116,6 +179,7 @@ export class UIController {
   private elRoomEventNarrative = document.getElementById('room-event-narrative')!;
   private elBtnRoomEventRefuse = document.getElementById('btn-room-event-refuse') as HTMLButtonElement;
   private elBtnRoomEventBarter = document.getElementById('btn-room-event-barter') as HTMLButtonElement;
+  private elResetConfirmModal = document.getElementById('reset-confirm-modal')!;
 
   private elContextHint = document.getElementById('context-hint-text')!;
   private elSceneBadge = document.getElementById('scene-badge')!;
@@ -123,6 +187,7 @@ export class UIController {
   private elBtnStockAll = document.getElementById('btn-stock-all') as HTMLButtonElement;
   private elBtnDecor = document.getElementById('btn-decor') as HTMLButtonElement;
   private elBtnPhone = document.getElementById('btn-phone') as HTMLButtonElement;
+  private elBtnNextDay = document.getElementById('btn-next-day') as HTMLButtonElement;
   private elBtnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 
   private elToastStack = document.getElementById('toast-stack')!;
@@ -138,6 +203,8 @@ export class UIController {
 
   constructor() {
     this.rebuildNavBarForScene(gameStore.getState().currentScene === 'SafeHouseScene');
+    this.buildInspectorTabs();
+    this.inspectorTabsBuilt = true;
     this.bindEvents();
     gameStore.setToastHandler((msg) => this.showToast(msg));
 
@@ -167,9 +234,17 @@ export class UIController {
     });
 
     gameEvents.on('textures-ready', () => {
-      this.buildInspectorTabs();
-      if (!this.decorMode && gameStore.getState().currentScene === 'SafeHouseScene' && window.innerWidth >= 1060) {
-        this.openInspector('freezer_1');
+      if (!this.inspectorTabsBuilt) {
+        this.buildInspectorTabs();
+        this.inspectorTabsBuilt = true;
+      }
+      if (!this.initialInspectorOpened) {
+        this.initialInspectorOpened = true;
+        if (!this.decorMode && gameStore.getState().currentScene === 'SafeHouseScene' && window.innerWidth >= 1060) {
+          this.openInspector('freezer_1');
+        }
+      } else if (this.activeContainerId) {
+        this.renderInspector(this.activeContainerId);
       }
       if (this.decorMode) {
         this.renderDecorPanel();
@@ -262,7 +337,95 @@ export class UIController {
     });
   }
 
+  public isModalBlockingInput(): boolean {
+    return (
+      !this.elPhoneModal.classList.contains('hidden') ||
+      !this.elCodexModal.classList.contains('hidden') ||
+      !this.elWeatherModal.classList.contains('hidden') ||
+      !this.elRoomEventModal.classList.contains('hidden') ||
+      !this.elResetConfirmModal.classList.contains('hidden') ||
+      !this.elDayBanner.classList.contains('hidden')
+    );
+  }
+
+  private syncModalLockState(): void {
+    const dayBannerVisible = !this.elDayBanner.classList.contains('hidden');
+    this.elBtnNextDay.disabled = dayBannerVisible;
+
+    const blocked = this.isModalBlockingInput();
+    if (blocked !== this.modalLocked) {
+      this.modalLocked = blocked;
+      gameEvents.emit('modal-lock-change', blocked);
+    }
+  }
+
+  private renderThumbHtml(url: string | undefined, alt: string, fallbackIcon = '📦'): string {
+    if (url) {
+      return `<img class="thumb-3d" src="${url}" alt="${alt}" />`;
+    }
+    return `<div class="thumb-placeholder" aria-label="${alt}" title="${alt}"><span>${fallbackIcon}</span></div>`;
+  }
+
   private bindEvents(): void {
+    this.elBtnClearCart.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const res = gameStore.clearCartOverflow();
+      if (res.removed > 0) {
+        sfx.playUnbox();
+        this.showToast(`🧹 已整理清理推车中 ${res.removed} 件物资，推车已恢复畅通！`);
+      } else {
+        this.showToast('🛒 当前推车已空，无需清理');
+      }
+    });
+
+    this.elBtnCloseItemActions.addEventListener('click', () => {
+      this.selectedInspectorItemId = null;
+      this.resetInspectorHoverDetail();
+      if (this.activeContainerId) {
+        this.renderInspector(this.activeContainerId);
+      }
+    });
+
+    this.elBtnItemConsume.addEventListener('click', () => {
+      const cid = this.activeContainerId;
+      const itemId = this.selectedInspectorItemId;
+      if (!cid || !itemId) return;
+      const res = gameStore.consumeContainerItem(cid, itemId);
+      if (res.ok) {
+        sfx.playPop(5);
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.message);
+    });
+
+    this.elBtnItemTake.addEventListener('click', () => {
+      const cid = this.activeContainerId;
+      const itemId = this.selectedInspectorItemId;
+      if (!cid || !itemId) return;
+      const res = gameStore.takeItemToCart(cid, itemId, 1);
+      if (res.ok && res.moved > 0) {
+        sfx.playPop(3);
+        this.showToast(`🛒 已取出【${ITEM_MAP[itemId].name} ×${res.moved}】装回推车`);
+      } else {
+        sfx.playBonk();
+        this.showToast(res.reason ?? '推车已满，请先一键上架或点击推车旁的「清理」！');
+      }
+    });
+
+    this.elBtnItemDiscard.addEventListener('click', () => {
+      const cid = this.activeContainerId;
+      const itemId = this.selectedInspectorItemId;
+      if (!cid || !itemId) return;
+      const res = gameStore.discardContainerItem(cid, itemId, 1);
+      if (res.ok && res.removed > 0) {
+        sfx.playUnbox();
+        this.showToast(`🧹 已打包整理【${ITEM_MAP[itemId].name} ×${res.removed}】，货架腾出空间！`);
+      } else {
+        sfx.playBonk();
+      }
+    });
+
     this.elBtnStockAll.addEventListener('click', () => {
       if (gameStore.getState().currentScene !== 'SafeHouseScene') {
         this.showToast('请先推车返回山顶安全屋，再一键分拣上架！');
@@ -312,22 +475,26 @@ export class UIController {
     });
 
     this.elBtnPhone.addEventListener('click', () => this.togglePhoneModal());
-    document.getElementById('btn-close-phone')!.addEventListener('click', () => {
-      this.elPhoneModal.classList.add('hidden');
+    document.getElementById('btn-close-phone')!.addEventListener('click', () => this.closePhoneModal());
+    this.elPhoneModal.addEventListener('click', (e) => {
+      if (e.target === this.elPhoneModal) {
+        this.closePhoneModal();
+      }
     });
 
     document.getElementById('btn-codex')!.addEventListener('click', () => this.toggleCodexModal());
-    document.getElementById('btn-close-codex')!.addEventListener('click', () => {
-      this.elCodexModal.classList.add('hidden');
+    document.getElementById('btn-close-codex')!.addEventListener('click', () => this.closeCodexModal());
+    this.elCodexModal.addEventListener('click', (e) => {
+      if (e.target === this.elCodexModal) {
+        this.closeCodexModal();
+      }
     });
 
     this.elWeatherPill.addEventListener('click', () => this.toggleWeatherModal());
-    document.getElementById('btn-close-weather')!.addEventListener('click', () => {
-      this.elWeatherModal.classList.add('hidden');
-    });
+    document.getElementById('btn-close-weather')!.addEventListener('click', () => this.closeWeatherModal());
     this.elWeatherModal.addEventListener('click', (e) => {
       if (e.target === this.elWeatherModal) {
-        this.elWeatherModal.classList.add('hidden');
+        this.closeWeatherModal();
       }
     });
 
@@ -342,14 +509,16 @@ export class UIController {
 
     document.getElementById('btn-close-inspector')!.addEventListener('click', () => this.closeInspector());
 
-    document.getElementById('btn-next-day')!.addEventListener('click', () => {
+    this.elBtnNextDay.addEventListener('click', () => {
+      if (!this.elDayBanner.classList.contains('hidden')) return;
+      this.elBtnNextDay.blur();
       const info = gameStore.advanceDay();
       this.handleDayAdvanced(info);
       gameEvents.emit('day-advanced', info);
     });
 
     this.elDayBanner.addEventListener('click', () => {
-      this.elDayBanner.classList.add('hidden');
+      this.closeDayBanner();
     });
 
     this.elBtnTravel.addEventListener('click', () => {
@@ -368,20 +537,18 @@ export class UIController {
     });
 
     document.getElementById('btn-reset')!.addEventListener('click', () => {
-      this.closeRoomEventModal();
-      this.elWeatherModal.classList.add('hidden');
-      if (this.decorMode) {
-        gameEvents.emit('toggle-decor-mode', false);
-      }
-      this.selectedDecorSlotId = null;
-      this.currentPlayerRoom = null;
-      this.currentDistrictLocation = 'home_gate';
-      this.activeDistrictFocus = 'overview';
-      this.setActiveRoomPill('overview');
-      gameStore.resetGame();
-      this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
-      gameEvents.emit('game-reset');
+      sfx.playOpenFridge();
+      this.openResetConfirmModal();
     });
+
+    document.getElementById('btn-close-reset-confirm')!.addEventListener('click', () => this.closeResetConfirmModal());
+    document.getElementById('btn-cancel-reset')!.addEventListener('click', () => this.closeResetConfirmModal());
+    this.elResetConfirmModal.addEventListener('click', (e) => {
+      if (e.target === this.elResetConfirmModal) {
+        this.closeResetConfirmModal();
+      }
+    });
+    document.getElementById('btn-confirm-reset')!.addEventListener('click', () => this.executeGameReset());
 
     document.querySelectorAll('.phone-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -393,10 +560,30 @@ export class UIController {
       });
     });
 
-    // Global keyboard shortcuts (P = Phone, Tab = Codex, Esc = Close modals/decor/inspector)
+    // Global keyboard shortcuts (P = Phone, Tab = Codex, Esc/Space/Enter for blocking overlays)
     window.addEventListener('keydown', (e) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+
+      if (!this.elDayBanner.classList.contains('hidden')) {
+        if (e.key === 'Escape' || e.key === ' ' || e.code === 'Space' || e.key === 'Enter') {
+          e.preventDefault();
+          this.closeDayBanner();
+        } else if (e.key === 'p' || e.key === 'P' || e.key === 'Tab') {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (!this.elResetConfirmModal.classList.contains('hidden')) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.closeResetConfirmModal();
+        } else if (e.key === 'p' || e.key === 'P' || e.key === 'Tab') {
+          e.preventDefault();
+        }
         return;
       }
 
@@ -407,16 +594,14 @@ export class UIController {
         e.preventDefault();
         this.toggleCodexModal();
       } else if (e.key === 'Escape') {
-        if (!this.elDayBanner.classList.contains('hidden')) {
-          this.elDayBanner.classList.add('hidden');
-        } else if (!this.elRoomEventModal.classList.contains('hidden')) {
+        if (!this.elRoomEventModal.classList.contains('hidden')) {
           this.closeRoomEventModal();
         } else if (!this.elWeatherModal.classList.contains('hidden')) {
-          this.elWeatherModal.classList.add('hidden');
+          this.closeWeatherModal();
         } else if (!this.elPhoneModal.classList.contains('hidden')) {
-          this.elPhoneModal.classList.add('hidden');
+          this.closePhoneModal();
         } else if (!this.elCodexModal.classList.contains('hidden')) {
-          this.elCodexModal.classList.add('hidden');
+          this.closeCodexModal();
         } else if (this.decorMode) {
           gameEvents.emit('toggle-decor-mode', false);
         } else if (this.activeContainerId) {
@@ -536,8 +721,25 @@ export class UIController {
     this.elStatCash.textContent = state.cash.toLocaleString('zh-CN');
     this.elCashPill.style.opacity = isApoc ? '0.55' : '1';
 
+    const isCartFull = metrics.cartCount >= state.cartCapacity;
+    const hasBlockedCartItem =
+      metrics.cartCount > 0 &&
+      Object.entries(state.cart).some(([id, qty]) => {
+        if ((qty ?? 0) <= 0) return false;
+        const item = ITEM_MAP[id as ItemId];
+        if (!item) return false;
+        const free = SAFE_HOUSE_CONTAINERS.filter((c) => c.kind === item.category).reduce(
+          (sum, c) => sum + Math.max(0, c.capacity - gameStore.getContainerCount(c.id)),
+          0
+        );
+        return free <= 0;
+      });
+    const showClearCart = isCartFull || hasBlockedCartItem;
+
     this.elStatCart.textContent = `${metrics.cartCount} / ${state.cartCapacity}`;
-    this.elCartPill.classList.toggle('cart-has-items', metrics.cartCount > 0);
+    this.elCartPill.classList.toggle('cart-has-items', metrics.cartCount > 0 && !showClearCart);
+    this.elCartPill.classList.toggle('cart-full', showClearCart);
+    this.elBtnClearCart.classList.toggle('hidden', !showClearCart);
 
     const inHome = state.currentScene === 'SafeHouseScene';
     const nextNavMode = inHome ? 'SafeHouseScene' : 'DistrictScene';
@@ -911,12 +1113,15 @@ export class UIController {
       // Mutually exclusive with #inspector-panel & modals
       if (this.activeContainerId) {
         this.activeContainerId = null;
+        this.selectedInspectorItemId = null;
         this.elInspectorPanel.classList.add('hidden');
       }
       this.elPhoneModal.classList.add('hidden');
       this.elCodexModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
+      this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
+      this.syncModalLockState();
 
       this.ensureValidSelectedSlot();
       this.elDecorPanel.classList.remove('hidden');
@@ -1074,7 +1279,7 @@ export class UIController {
 
       card.innerHTML = `
         <div class="decor-card-thumb-wrap">
-          <img class="thumb-3d" src="${DECOR_THUMB_URLS[decor.id] ?? ''}" alt="${decor.name}" />
+          ${this.renderThumbHtml(DECOR_THUMB_URLS[decor.id], decor.name, '🛋️')}
           <span class="decor-cozy-badge">+${decor.cozyBonus} 舒适度</span>
           ${interactBadge}
         </div>
@@ -1142,11 +1347,24 @@ export class UIController {
     }
   }
 
+  private resetInspectorHoverDetail(): void {
+    this.elInspectorHover.innerHTML = DEFAULT_INSPECTOR_HINT;
+  }
+
+  private isItemDirectlyConsumable(itemId: ItemId): boolean {
+    return DIRECTLY_CONSUMABLE_ITEMS.has(itemId);
+  }
+
   public openInspector(containerId: string): void {
     if (this.decorMode) {
       gameEvents.emit('toggle-decor-mode', false);
     }
+    const switched = this.activeContainerId !== containerId;
     this.activeContainerId = containerId;
+    if (switched) {
+      this.selectedInspectorItemId = null;
+      this.resetInspectorHoverDetail();
+    }
     this.elInspectorPanel.classList.remove('hidden');
     this.renderInspector(containerId);
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
@@ -1154,8 +1372,43 @@ export class UIController {
 
   public closeInspector(): void {
     this.activeContainerId = null;
+    this.selectedInspectorItemId = null;
+    this.elInspectorItemActions.classList.add('hidden');
+    this.resetInspectorHoverDetail();
     this.elInspectorPanel.classList.add('hidden');
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
+  private renderInspectorItemActions(containerId: string, stock: Partial<Record<ItemId, number>>): void {
+    const itemId = this.selectedInspectorItemId;
+    const qty = itemId ? (stock[itemId] ?? 0) : 0;
+    if (!itemId || qty <= 0) {
+      this.elInspectorItemActions.classList.add('hidden');
+      return;
+    }
+
+    const defItem = ITEM_MAP[itemId];
+    if (!defItem) {
+      this.elInspectorItemActions.classList.add('hidden');
+      return;
+    }
+
+    const state = gameStore.getState();
+    const cartFull = gameStore.getCartCount() >= state.cartCapacity;
+    const consumable = this.isItemDirectlyConsumable(itemId);
+    const isDrink = itemId === 'iced_cola' || itemId === 'orange_juice' || defItem.category === 'water';
+    const isPetTreat = itemId === 'cat_food' || itemId === 'cat_can' || itemId === 'pet_care_kit';
+
+    this.elInspectorSelectedName.textContent = `${defItem.name} · 库存 ×${qty}`;
+    this.elInspectorHover.innerHTML = `<strong>${defItem.name} ×${qty}</strong> · ${defItem.description}`;
+    this.elBtnItemConsume.textContent = isPetTreat ? '🐱 投喂' : isDrink ? '🥤 饮用' : '🍽️ 享用';
+    this.elBtnItemConsume.classList.toggle('hidden', !consumable);
+    this.elBtnItemTake.disabled = cartFull;
+    this.elBtnItemTake.title = cartFull
+      ? '推车已满，请先上架或清理推车后再取出'
+      : `从【${CONTAINER_MAP[containerId]?.shortName ?? '货架'}】取出 1 件放回推车`;
+    this.elBtnItemDiscard.title = `打包清理 1 件【${defItem.name}】，立即腾出货架空位`;
+    this.elInspectorItemActions.classList.remove('hidden');
   }
 
   private renderInspector(containerId: string): void {
@@ -1165,6 +1418,11 @@ export class UIController {
     const stock = state.containers[containerId] ?? {};
     const used = gameStore.getContainerCount(containerId);
     const pct = Math.min(100, Math.round((used / def.capacity) * 100));
+
+    if (this.selectedInspectorItemId && (stock[this.selectedInspectorItemId] ?? 0) <= 0) {
+      this.selectedInspectorItemId = null;
+      this.resetInspectorHoverDetail();
+    }
 
     // Active tab highlight
     this.elInspectorTabs.querySelectorAll('.inspector-tab').forEach((el) => {
@@ -1226,13 +1484,22 @@ export class UIController {
 
           for (let i = 0; i < share; i++) {
             const slot = document.createElement('div');
-            slot.className = 'shelf-item-slot';
+            slot.className = `shelf-item-slot${this.selectedInspectorItemId === entry.id ? ' selected' : ''}`;
+            slot.title = `点击操作【${defItem.name} ×${entry.qty}】`;
 
-            const img = document.createElement('img');
-            img.className = 'thumb-3d';
-            img.src = ITEM_THUMB_URLS[entry.id] ?? '';
-            img.alt = defItem.name;
-            slot.appendChild(img);
+            const thumbUrl = ITEM_THUMB_URLS[entry.id];
+            if (thumbUrl) {
+              const img = document.createElement('img');
+              img.className = 'thumb-3d';
+              img.src = thumbUrl;
+              img.alt = defItem.name;
+              slot.appendChild(img);
+            } else {
+              const ph = document.createElement('div');
+              ph.className = 'thumb-placeholder';
+              ph.innerHTML = `<span>${CATEGORY_FALLBACK_ICONS[defItem.category] ?? '📦'}</span>`;
+              slot.appendChild(ph);
+            }
 
             if (i === share - 1) {
               const qtyBadge = document.createElement('span');
@@ -1243,6 +1510,24 @@ export class UIController {
 
             slot.addEventListener('mouseenter', () => {
               this.elInspectorHover.innerHTML = `<strong>${defItem.name} ×${entry.qty}</strong> · ${defItem.description}`;
+            });
+
+            slot.addEventListener('mouseleave', () => {
+              if (this.selectedInspectorItemId && (stock[this.selectedInspectorItemId] ?? 0) > 0) {
+                const selItem = ITEM_MAP[this.selectedInspectorItemId];
+                const selQty = stock[this.selectedInspectorItemId] ?? 0;
+                this.elInspectorHover.innerHTML = `<strong>${selItem.name} ×${selQty}</strong> · ${selItem.description}`;
+              }
+            });
+
+            slot.addEventListener('click', (e) => {
+              e.stopPropagation();
+              sfx.playPop(2);
+              this.selectedInspectorItemId = this.selectedInspectorItemId === entry.id ? null : entry.id;
+              if (!this.selectedInspectorItemId) {
+                this.resetInspectorHoverDetail();
+              }
+              this.renderInspector(containerId);
             });
 
             itemsRow.appendChild(slot);
@@ -1258,7 +1543,7 @@ export class UIController {
       this.elInspectorTiers.appendChild(tierEl);
     });
 
-    // Update fill progress footer
+    // Update fill progress footer & selected item actions
     this.elInspectorFillLabel.textContent = `满仓进度 ${used} / ${def.capacity} (${pct}%)`;
     this.elInspectorFillBar.style.width = `${pct}%`;
 
@@ -1266,6 +1551,13 @@ export class UIController {
     const tierLabels = ['空置', '初具规模', '充盈安心', '★ 满溢爆仓'];
     this.elInspectorFillBadge.textContent = tierLabels[tier];
     this.elInspectorFillBadge.classList.toggle('full', tier >= 3);
+
+    this.renderInspectorItemActions(containerId, stock);
+  }
+
+  private closePhoneModal(): void {
+    this.elPhoneModal.classList.add('hidden');
+    this.syncModalLockState();
   }
 
   private togglePhoneModal(): void {
@@ -1273,11 +1565,13 @@ export class UIController {
     if (isHidden) {
       this.elCodexModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
+      this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elPhoneModal.classList.remove('hidden');
       this.renderPhoneModal();
+      this.syncModalLockState();
     } else {
-      this.elPhoneModal.classList.add('hidden');
+      this.closePhoneModal();
     }
   }
 
@@ -1330,7 +1624,7 @@ export class UIController {
         const card = document.createElement('div');
         card.className = 'shop-card';
         card.innerHTML = `
-          <img class="thumb-3d" src="${ITEM_THUMB_URLS[id] ?? ''}" alt="${item.name}" />
+          ${this.renderThumbHtml(ITEM_THUMB_URLS[id], item.name, CATEGORY_FALLBACK_ICONS[item.category])}
           <div class="shop-card-info">
             <div class="shop-card-name">${item.name} ×${item.bulkQty}</div>
             <div class="shop-card-desc">${CATEGORY_LABELS[item.category]} · 整箱直配</div>
@@ -1408,7 +1702,7 @@ export class UIController {
         const card = document.createElement('div');
         card.className = 'shop-card';
         card.innerHTML = `
-          <img class="thumb-3d" src="${DECOR_THUMB_URLS[decor.id] ?? ''}" alt="${decor.name}" />
+          ${this.renderThumbHtml(DECOR_THUMB_URLS[decor.id], decor.name, '🛋️')}
           <div class="shop-card-info">
             <div class="shop-card-name">${decor.name}</div>
             <div class="shop-card-tags">
@@ -1447,34 +1741,86 @@ export class UIController {
     }
   }
 
+  private closeCodexModal(): void {
+    this.elCodexModal.classList.add('hidden');
+    this.syncModalLockState();
+  }
+
   private toggleCodexModal(): void {
     const isHidden = this.elCodexModal.classList.contains('hidden');
     if (isHidden) {
       this.elPhoneModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
+      this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elCodexModal.classList.remove('hidden');
       this.renderCodexModal();
+      this.syncModalLockState();
     } else {
-      this.elCodexModal.classList.add('hidden');
+      this.closeCodexModal();
     }
   }
 
   private openWeatherModal(): void {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
+    this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
     sfx.playOpenFridge();
     this.elWeatherModal.classList.remove('hidden');
     this.renderWeatherModal();
+    this.syncModalLockState();
+  }
+
+  private closeWeatherModal(): void {
+    this.elWeatherModal.classList.add('hidden');
+    this.syncModalLockState();
   }
 
   private toggleWeatherModal(): void {
     if (this.elWeatherModal.classList.contains('hidden')) {
       this.openWeatherModal();
     } else {
-      this.elWeatherModal.classList.add('hidden');
+      this.closeWeatherModal();
     }
+  }
+
+  private openResetConfirmModal(): void {
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
+    this.closeRoomEventModal();
+    this.elResetConfirmModal.classList.remove('hidden');
+    this.syncModalLockState();
+  }
+
+  private closeResetConfirmModal(): void {
+    this.elResetConfirmModal.classList.add('hidden');
+    this.syncModalLockState();
+  }
+
+  private executeGameReset(): void {
+    this.elResetConfirmModal.classList.add('hidden');
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
+    this.elDayBanner.classList.add('hidden');
+    this.closeRoomEventModal();
+    if (this.decorMode) {
+      gameEvents.emit('toggle-decor-mode', false);
+    }
+    this.selectedInspectorItemId = null;
+    this.elInspectorItemActions.classList.add('hidden');
+    this.resetInspectorHoverDetail();
+    this.selectedDecorSlotId = null;
+    this.currentPlayerRoom = null;
+    this.currentDistrictLocation = 'home_gate';
+    this.activeDistrictFocus = 'overview';
+    this.setActiveRoomPill('overview');
+    this.syncModalLockState();
+    gameStore.resetGame();
+    this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
+    gameEvents.emit('game-reset');
   }
 
   private renderWeatherModal(): void {
@@ -1503,7 +1849,7 @@ export class UIController {
         </p>
         <div class="weather-card-footer">
           <div class="weather-reward-preview">
-            <img class="thumb-3d" src="${DECOR_THUMB_URLS[firstDef.rewardDecorId] ?? ''}" alt="${DECORATION_MAP[firstDef.rewardDecorId]?.name ?? ''}" />
+            ${this.renderThumbHtml(DECOR_THUMB_URLS[firstDef.rewardDecorId], DECORATION_MAP[firstDef.rewardDecorId]?.name ?? '', '🏆')}
             <div class="weather-reward-text">
               <span class="weather-reward-badge">首场预警预告：${firstDef.icon} ${firstDef.name}</span>
               <span class="weather-reward-sub">趁灾前多囤电力、肥牛火锅与饮用水，末日躺平更爽快！</span>
@@ -1553,7 +1899,7 @@ export class UIController {
         <div class="weather-checks-list">${checksHtml}</div>
         <div class="weather-card-footer">
           <div class="weather-reward-preview">
-            <img class="thumb-3d" src="${DECOR_THUMB_URLS[def.rewardDecorId] ?? ''}" alt="${rewardDecor?.name ?? ''}" />
+            ${this.renderThumbHtml(DECOR_THUMB_URLS[def.rewardDecorId], rewardDecor?.name ?? '', '🏆')}
             <div class="weather-reward-text">
               <span class="weather-reward-badge">认证勋章：${def.badgeTitle}</span>
               <span class="weather-reward-sub">${
@@ -1572,7 +1918,7 @@ export class UIController {
       const gotoBtn = this.elWeatherCurrentCard.querySelector('#btn-weather-goto-shop') as HTMLButtonElement | null;
       gotoBtn?.addEventListener('click', () => {
         sfx.playOpenFridge();
-        this.elWeatherModal.classList.add('hidden');
+        this.closeWeatherModal();
         if (gameStore.getState().currentScene === 'SafeHouseScene') {
           if (this.decorMode) {
             gameEvents.emit('toggle-decor-mode', false);
@@ -1691,6 +2037,7 @@ export class UIController {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
+    this.elResetConfirmModal.classList.add('hidden');
 
     const state = gameStore.getState();
     const isApoc = state.phase === 'apocalypse';
@@ -1769,11 +2116,13 @@ export class UIController {
 
     sfx.playOpenFridge();
     this.elRoomEventModal.classList.remove('hidden');
+    this.syncModalLockState();
   }
 
   private closeRoomEventModal(): void {
     this.activeRoomEventSource = null;
     this.elRoomEventModal.classList.add('hidden');
+    this.syncModalLockState();
   }
 
   private handleRoomEventAction(action: 'refuse' | 'barter'): void {
@@ -1805,7 +2154,7 @@ export class UIController {
       const card = document.createElement('div');
       card.className = `codex-card ${unlocked ? 'unlocked' : 'locked'}`;
       card.innerHTML = `
-        <img class="thumb-3d" src="${ITEM_THUMB_URLS[item.id] ?? ''}" alt="${item.name}" />
+        ${this.renderThumbHtml(ITEM_THUMB_URLS[item.id], item.name, unlocked ? CATEGORY_FALLBACK_ICONS[item.category] : '❓')}
         <div class="codex-name">${unlocked ? item.name : '？？？'}</div>
         <div class="codex-meta">${CATEGORY_LABELS[item.category]} · 当前 ×${owned}</div>
       `;
@@ -1813,16 +2162,87 @@ export class UIController {
     }
   }
 
+  private removeToastEntry(entry: ActiveToast): void {
+    if (entry.hideTimer !== null) {
+      window.clearTimeout(entry.hideTimer);
+      entry.hideTimer = null;
+    }
+    if (entry.removeTimer !== null) {
+      window.clearTimeout(entry.removeTimer);
+      entry.removeTimer = null;
+    }
+    entry.el.remove();
+    const idx = this.activeToasts.indexOf(entry);
+    if (idx >= 0) {
+      this.activeToasts.splice(idx, 1);
+    }
+  }
+
+  private scheduleToastDismiss(entry: ActiveToast): void {
+    if (entry.hideTimer !== null) {
+      window.clearTimeout(entry.hideTimer);
+      entry.hideTimer = null;
+    }
+    if (entry.removeTimer !== null) {
+      window.clearTimeout(entry.removeTimer);
+      entry.removeTimer = null;
+    }
+    entry.el.style.transition = '';
+    entry.el.style.opacity = '1';
+    entry.hideTimer = window.setTimeout(() => {
+      entry.hideTimer = null;
+      entry.el.style.transition = 'opacity 0.25s ease';
+      entry.el.style.opacity = '0';
+      entry.removeTimer = window.setTimeout(() => {
+        this.removeToastEntry(entry);
+      }, 260);
+    }, TOAST_DURATION_MS);
+  }
+
   private showToast(msg: string): void {
+    const existing = this.activeToasts.find((t) => t.msg === msg);
+    if (existing) {
+      existing.count += 1;
+      existing.countEl.textContent = `×${existing.count}`;
+      existing.countEl.classList.remove('hidden');
+      existing.el.classList.remove('toast-bump');
+      void existing.el.offsetWidth;
+      existing.el.classList.add('toast-bump');
+      this.scheduleToastDismiss(existing);
+      return;
+    }
+
+    while (this.activeToasts.length >= MAX_TOASTS) {
+      this.removeToastEntry(this.activeToasts[0]);
+    }
+
     const el = document.createElement('div');
     el.className = 'toast-item';
-    el.textContent = msg;
+    const textEl = document.createElement('span');
+    textEl.className = 'toast-text';
+    textEl.textContent = msg;
+    const countEl = document.createElement('span');
+    countEl.className = 'toast-count hidden';
+    el.append(textEl, countEl);
     this.elToastStack.appendChild(el);
-    window.setTimeout(() => {
-      el.style.opacity = '0';
-      el.style.transition = 'opacity 0.25s ease';
-      window.setTimeout(() => el.remove(), 260);
-    }, 3400);
+
+    const entry: ActiveToast = {
+      msg,
+      count: 1,
+      el,
+      textEl,
+      countEl,
+      hideTimer: null,
+      removeTimer: null,
+    };
+    this.activeToasts.push(entry);
+    this.scheduleToastDismiss(entry);
+  }
+
+  private closeDayBanner(): void {
+    if (this.elDayBanner.classList.contains('hidden')) return;
+    this.elDayBanner.classList.add('hidden');
+    this.syncModalLockState();
   }
 
   private showDayBanner(
@@ -1832,6 +2252,13 @@ export class UIController {
     extra?: string,
     accentHex = '#ffca63'
   ): void {
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
+    this.elResetConfirmModal.classList.add('hidden');
+    this.activeRoomEventSource = null;
+    this.elRoomEventModal.classList.add('hidden');
+
     this.elDayBannerCard.style.setProperty('--banner-accent', accentHex);
     this.elDayBannerTag.textContent = tag;
     this.elDayBannerTitle.textContent = title;
@@ -1844,5 +2271,6 @@ export class UIController {
       this.elDayBannerExtra.classList.add('hidden');
     }
     this.elDayBanner.classList.remove('hidden');
+    this.syncModalLockState();
   }
 }

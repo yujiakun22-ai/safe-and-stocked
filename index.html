@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Safe &amp; Stocked — 末日满仓计划 (山顶堡垒与山下小镇)</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23273852'/%3E%3Cstop offset='100%25' stop-color='%230f1726'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)' stroke='%23ffca63' stroke-width='3'/%3E%3Cpath d='M12 31 L32 14 L52 31 L48 31 L48 50 L16 50 L16 31 Z' fill='%23ffbe55' fill-opacity='0.22' stroke='%23ffe399' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='23' y='34' width='18' height='16' rx='3' fill='%238be6ff' fill-opacity='0.35' stroke='%238be6ff' stroke-width='2.5'/%3E%3Cline x1='23' y1='42' x2='41' y2='42' stroke='%23dff8ff' stroke-width='2'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/src/styles/main.css" />
   </head>
   <body>
@@ -69,6 +74,14 @@
           <div id="cart-pill" class="cart-pill" title="当前推车/背包携带物资量">
             <span>🛒</span>
             <span id="stat-cart">0 / 36</span>
+            <button
+              id="btn-clear-cart"
+              type="button"
+              class="cart-clear-btn hidden"
+              title="推车满载或货架已满时一键打包清理推车溢出物资（不影响安全屋库存）"
+            >
+              🧹 清理
+            </button>
           </div>
           <button id="btn-stock-all" class="px-btn px-btn-gold" title="安全屋内按 R 一键自动分拣上架">
             📦 一键上架 <kbd>R</kbd>
@@ -122,8 +135,25 @@
               <div class="fill-meter-track">
                 <div id="inspector-fill-bar" class="fill-meter-bar" style="width: 0%"></div>
               </div>
+              <div id="inspector-item-actions" class="inspector-item-actions hidden" aria-label="选中物资快捷操作">
+                <div class="item-action-header">
+                  <span id="inspector-selected-name" class="item-action-title">已选物资</span>
+                  <button id="btn-close-item-actions" type="button" class="item-action-close" title="收起操作条">✕</button>
+                </div>
+                <div class="item-action-btns">
+                  <button id="btn-item-consume" type="button" class="px-btn px-btn-sm item-act-btn item-act-consume">
+                    🍽️ 享用
+                  </button>
+                  <button id="btn-item-take" type="button" class="px-btn px-btn-sm item-act-btn item-act-take">
+                    🛒 取出×1
+                  </button>
+                  <button id="btn-item-discard" type="button" class="px-btn px-btn-sm item-act-btn item-act-discard">
+                    🧹 整理×1
+                  </button>
+                </div>
+              </div>
               <div id="inspector-hover-detail" class="hover-detail">
-                悬停层板上的物资可查看详情；在安全屋内按 <kbd>R</kbd> 或靠近按 <kbd>E</kbd> 自动飞入码齐！
+                悬停或点击层板上的物资可查看详情与整理；在安全屋内按 <kbd>R</kbd> 或靠近按 <kbd>E</kbd> 自动飞入码齐！
               </div>
             </div>
           </div>
@@ -186,7 +216,7 @@
     </div>
 
     <!-- Phone Shopping & Asset Liquidation Modal -->
-    <div id="phone-modal" class="modal-backdrop hidden">
+    <div id="phone-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="末日囤货宝">
       <div class="pixel-modal phone-modal-box">
         <div class="modal-header">
           <div class="modal-title-wrap">
@@ -215,7 +245,7 @@
     </div>
 
     <!-- Full Hoarding Codex & Summary Modal -->
-    <div id="codex-modal" class="modal-backdrop hidden">
+    <div id="codex-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="全物资囤货图鉴">
       <div class="pixel-modal codex-modal-box">
         <div class="modal-header">
           <div class="modal-title-wrap">
@@ -232,7 +262,7 @@
     </div>
 
     <!-- Meteorological Station & Disaster Certification Modal -->
-    <div id="weather-modal" class="modal-backdrop hidden">
+    <div id="weather-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="末日气象站与天灾备灾档案">
       <div class="pixel-modal weather-modal-box">
         <div class="modal-header">
           <div class="modal-title-wrap">
@@ -257,7 +287,7 @@
     </div>
 
     <!-- Peephole & Shortwave Radio Room Event Modal -->
-    <div id="room-event-modal" class="modal-backdrop hidden">
+    <div id="room-event-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="安全屋门外与短波电台事件">
       <div id="room-event-box" class="pixel-modal room-event-modal-box event-peephole">
         <div class="modal-header">
           <div class="modal-title-wrap">
@@ -290,6 +320,31 @@
       </div>
     </div>
 
+    <!-- Reset Save Confirmation Modal -->
+    <div id="reset-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="重置存档确认">
+      <div class="pixel-modal reset-confirm-modal-box">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-emoji">⚠️</span>
+            <div>
+              <h2>确认重置存档重新开局？</h2>
+              <p class="modal-sub">将清空当前所有货架囤货、天数进度、天灾勋章与室内装扮</p>
+            </div>
+          </div>
+          <button id="btn-close-reset-confirm" type="button" class="px-btn px-btn-icon" title="取消 (Esc)">✕</button>
+        </div>
+        <div class="reset-confirm-body">
+          <p class="reset-confirm-desc">
+            重置后将立刻回到 <strong>Day -3 · 灾前疯抢</strong> 初始状态，现有本地存档无法恢复。确定要重新开始吗？
+          </p>
+          <div class="reset-confirm-actions">
+            <button id="btn-cancel-reset" type="button" class="px-btn reset-btn-cancel">取消 · 继续囤货</button>
+            <button id="btn-confirm-reset" type="button" class="px-btn reset-btn-danger">↺ 确认重置存档</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast Notifications Stack -->
     <div id="toast-stack" class="toast-stack"></div>
 
@@ -308,6 +363,7 @@
         <h1 id="day-banner-title">末日降临 · 暴风雨之夜</h1>
         <p id="day-banner-desc">窗外警报四起，雨夜街道出现游荡丧尸。还好你的三级防盗门稳如泰山，大冰柜和货架早已满满当当！</p>
         <div id="day-banner-extra" class="day-banner-extra hidden"></div>
+        <div class="day-banner-hint">点击任意处或按 <kbd>Esc</kbd> / <kbd>空格</kbd> 继续</div>
       </div>
     </div>
 

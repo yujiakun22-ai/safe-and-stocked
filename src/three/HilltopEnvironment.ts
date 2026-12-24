@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { WeatherVisualMode } from '../data/disasters';
+import { disposeObject3D, markShared } from './dispose';
 import { getConcreteWallTexture, getHazardStripeTexture } from './materials';
 
 export interface HilltopEnvironmentOptions {
@@ -50,6 +51,7 @@ function makeEnvTex(
   }
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  markShared(tex);
   envTexCache.set(key, tex);
   return tex;
 }
@@ -382,20 +384,16 @@ export class HilltopEnvironment {
       roughness: 0.12,
     });
 
-    const beamCanvas = document.createElement('canvas');
-    beamCanvas.width = 32;
-    beamCanvas.height = 128;
-    const bctx = beamCanvas.getContext('2d')!;
-    const bgrad = bctx.createLinearGradient(0, 0, 0, 128);
-    bgrad.addColorStop(0.0, '#ffffff');
-    bgrad.addColorStop(0.18, '#c8c8c8');
-    bgrad.addColorStop(0.55, '#464646');
-    bgrad.addColorStop(0.86, '#101010');
-    bgrad.addColorStop(1.0, '#000000');
-    bctx.fillStyle = bgrad;
-    bctx.fillRect(0, 0, 32, 128);
-    const beamAlphaTex = new THREE.CanvasTexture(beamCanvas);
-    beamAlphaTex.needsUpdate = true;
+    const beamAlphaTex = makeEnvTex('hilltop_searchlight_beam_alpha', 32, 128, (bctx) => {
+      const bgrad = bctx.createLinearGradient(0, 0, 0, 128);
+      bgrad.addColorStop(0.0, '#ffffff');
+      bgrad.addColorStop(0.18, '#c8c8c8');
+      bgrad.addColorStop(0.55, '#464646');
+      bgrad.addColorStop(0.86, '#101010');
+      bgrad.addColorStop(1.0, '#000000');
+      bctx.fillStyle = bgrad;
+      bctx.fillRect(0, 0, 32, 128);
+    });
 
     this.searchlightConeMat = new THREE.MeshBasicMaterial({
       color: 0xffe29c,
@@ -683,6 +681,15 @@ export class HilltopEnvironment {
     });
 
     setShadowFlags(cliffGroup, true, true);
+    // Prune shadow-casting on snow caps and distant valley-floor pines to keep the shadow pass lean
+    for (const snow of this.snowMeshes) {
+      snow.castShadow = false;
+    }
+    cliffGroup.traverse((obj) => {
+      if (obj instanceof THREE.Group && obj.position.y < -1.0) {
+        setShadowFlags(obj, false, true);
+      }
+    });
     this.group.add(cliffGroup);
   }
 
@@ -899,7 +906,8 @@ export class HilltopEnvironment {
       fenceGroup.add(bead);
     }
 
-    setShadowFlags(fenceGroup, true, true);
+    // Thin electric wires, mesh ribs & insulators do not need shadow-map casting (big shadow-pass savings!)
+    setShadowFlags(fenceGroup, false, true);
     for (const bead of this.pulseBeads) {
       bead.castShadow = false;
       bead.receiveShadow = false;
@@ -1198,6 +1206,15 @@ export class HilltopEnvironment {
     towerGroup.add(this.watchtowerHead);
 
     setShadowFlags(towerGroup, true, true);
+    towerGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.CylinderGeometry) {
+        // Keep vertical corner legs casting shadow, prune ultra-thin diagonal X-bracing struts
+        const params = obj.geometry.parameters as { radiusTop?: number };
+        if ((params.radiusTop ?? 1) <= 0.026) {
+          obj.castShadow = false;
+        }
+      }
+    });
     outerCone.castShadow = false;
     outerCone.receiveShadow = false;
     innerCone.castShadow = false;
@@ -1767,7 +1784,8 @@ export class HilltopEnvironment {
     buildMiniCar(-7.2, 10.92, 0xd45b4e, 1);
     buildMiniCar(3.6, 10.26, 0x4b89b8, -1);
 
-    setShadowFlags(worldGroup, true, true);
+    // Distant Valley Town & switchback road sit far below summit (y = -4.2); keep receiveShadow without casting 200+ tiny shadows
+    setShadowFlags(worldGroup, false, true);
 
     // --- E. Valley Basin Translucent Mist Sheets (y = -3.65, synced to weather modes!) ---
     this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(24.0, 7.6), this.valleyMistMat);
@@ -2101,5 +2119,12 @@ export class HilltopEnvironment {
       const shrink = Math.max(0.01, (1 - progress) * sp.baseScale);
       sp.mesh.scale.setScalar(shrink);
     }
+  }
+
+  public dispose(): void {
+    this.zapShardGeo.dispose();
+    this.zapCoreGeo.dispose();
+    this.zapSparkMat.dispose();
+    disposeObject3D(this.group);
   }
 }

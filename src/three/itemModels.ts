@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { ItemId } from '../data/items';
+import { markShared, markSubtreeShared } from './dispose';
 import {
   getAntibioticsLabelTexture,
   getBeefMarbleTexture,
@@ -32,6 +33,7 @@ function makeItemTex(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  markShared(tex);
   itemTexCache.set(key, tex);
   return tex;
 }
@@ -289,12 +291,23 @@ function mat(color: number, roughness = 0.42, metalness = 0.06, extra: Partial<T
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 }
 
+const itemPrototypeCache = new Map<ItemId, THREE.Group>();
+
 /**
- * Builds a high-craft stylized 3D blind-box/toy miniature model for each of the 38 hoardable supplies.
- * All models rest cleanly on y = 0 and fit nicely inside a ~0.75-unit cube for uniform shelf placement
- * and studio 3D thumbnail rendering.
+ * Returns a lightweight cloned hierarchy sharing cached BufferGeometries & Materials
+ * for each of the 38 hoardable supplies (zero per-call GPU allocation & zero leaks!).
  */
 export function createItemModel(id: ItemId): THREE.Group {
+  let proto = itemPrototypeCache.get(id);
+  if (!proto) {
+    proto = buildItemPrototype(id);
+    markSubtreeShared(proto);
+    itemPrototypeCache.set(id, proto);
+  }
+  return proto.clone(true);
+}
+
+function buildItemPrototype(id: ItemId): THREE.Group {
   const g = new THREE.Group();
 
   switch (id) {
@@ -361,12 +374,12 @@ export function createItemModel(id: ItemId): THREE.Group {
       // Subtle glossy cling-wrap sheen dome
       const wrap = new THREE.Mesh(
         new RoundedBoxGeometry(0.66, 0.18, 0.5, 2, 0.05),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xffffff,
           transparent: true,
           opacity: 0.18,
           roughness: 0.08,
-          metalness: 0.0,
+          metalness: 0.05,
         })
       );
       wrap.position.y = 0.16;
@@ -412,7 +425,7 @@ export function createItemModel(id: ItemId): THREE.Group {
     case 'frozen_dumplings': {
       const pouch = new THREE.Mesh(
         new RoundedBoxGeometry(0.58, 0.48, 0.24, 4, 0.08),
-        new THREE.MeshPhysicalMaterial({ color: 0xaad9f0, transparent: true, opacity: 0.72, roughness: 0.22 })
+        new THREE.MeshStandardMaterial({ color: 0xaad9f0, transparent: true, opacity: 0.72, roughness: 0.22, metalness: 0.04 })
       );
       pouch.position.y = 0.24;
       const band = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.11, 0.25, 2, 0.03), mat(0x2d74a8, 0.38));
@@ -473,7 +486,7 @@ export function createItemModel(id: ItemId): THREE.Group {
     case 'cooking_oil': {
       const jug = new THREE.Mesh(
         new RoundedBoxGeometry(0.4, 0.5, 0.3, 4, 0.08),
-        new THREE.MeshPhysicalMaterial({ color: 0xf5b82e, roughness: 0.16, transmission: 0.25, opacity: 0.92, transparent: true })
+        new THREE.MeshStandardMaterial({ color: 0xf5b82e, roughness: 0.14, metalness: 0.08, opacity: 0.88, transparent: true })
       );
       jug.position.y = 0.25;
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.1, 14), mat(0xd93228, 0.32));
@@ -500,7 +513,7 @@ export function createItemModel(id: ItemId): THREE.Group {
     case 'canned_peach': {
       const jar = new THREE.Mesh(
         new THREE.CylinderGeometry(0.21, 0.22, 0.44, 18),
-        new THREE.MeshPhysicalMaterial({ color: 0xd9f2ff, transparent: true, opacity: 0.42, roughness: 0.1 })
+        new THREE.MeshStandardMaterial({ color: 0xd9f2ff, transparent: true, opacity: 0.42, roughness: 0.1, metalness: 0.06 })
       );
       jar.position.y = 0.22;
       const syrup = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.19, 0.36, 16), mat(0xffb52e, 0.25));
@@ -590,12 +603,12 @@ export function createItemModel(id: ItemId): THREE.Group {
       const crate = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.22, 0.48, 3, 0.04), mat(0x2c6eb3, 0.36));
       crate.position.y = 0.11;
       g.add(crate);
-      const bottleMat = new THREE.MeshPhysicalMaterial({
+      const bottleMat = new THREE.MeshStandardMaterial({
         color: 0x99e6ff,
         transparent: true,
         opacity: 0.78,
         roughness: 0.12,
-        metalness: 0.05,
+        metalness: 0.08,
       });
       const capMat = mat(0x2079d4, 0.28);
       for (let r = 0; r < 2; r++) {
@@ -615,7 +628,7 @@ export function createItemModel(id: ItemId): THREE.Group {
     case 'water_jug': {
       const jug = new THREE.Mesh(
         new THREE.CylinderGeometry(0.24, 0.25, 0.48, 18),
-        new THREE.MeshPhysicalMaterial({ color: 0x6fd0ff, transparent: true, opacity: 0.8, roughness: 0.12 })
+        new THREE.MeshStandardMaterial({ color: 0x6fd0ff, transparent: true, opacity: 0.8, roughness: 0.12, metalness: 0.06 })
       );
       jug.position.y = 0.24;
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.12, 18), mat(0x287ed4, 0.32));
@@ -690,7 +703,7 @@ export function createItemModel(id: ItemId): THREE.Group {
       // Crisp frosty hydroponic produce tray bursting with two lush ruffled butterhead lettuce heads!
       const tray = new THREE.Mesh(
         new RoundedBoxGeometry(0.64, 0.13, 0.48, 3, 0.04),
-        new THREE.MeshPhysicalMaterial({ color: 0xddf7ee, transparent: true, opacity: 0.78, roughness: 0.16 })
+        new THREE.MeshStandardMaterial({ color: 0xddf7ee, transparent: true, opacity: 0.78, roughness: 0.16, metalness: 0.04 })
       );
       tray.position.y = 0.065;
       g.add(tray);
@@ -698,7 +711,7 @@ export function createItemModel(id: ItemId): THREE.Group {
       const leafOuter = mat(0x36b54a, 0.44);
       const leafMid = mat(0x5fd95b, 0.38);
       const leafCore = mat(0xaef279, 0.35);
-      const dewMat = new THREE.MeshPhysicalMaterial({ color: 0xe6fbff, roughness: 0.05, metalness: 0.1 });
+      const dewMat = new THREE.MeshStandardMaterial({ color: 0xe6fbff, roughness: 0.05, metalness: 0.12 });
 
       for (const lx of [-0.15, 0.15]) {
         const core = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), leafCore);
@@ -829,7 +842,7 @@ export function createItemModel(id: ItemId): THREE.Group {
       // Soft sky-blue outer wrapper film & brand band + top carry loop
       const wrap = new THREE.Mesh(
         new RoundedBoxGeometry(0.62, 0.42, 0.56, 3, 0.06),
-        new THREE.MeshPhysicalMaterial({ color: 0xcceeff, transparent: true, opacity: 0.24, roughness: 0.14 })
+        new THREE.MeshStandardMaterial({ color: 0xcceeff, transparent: true, opacity: 0.24, roughness: 0.14, metalness: 0.04 })
       );
       wrap.position.y = 0.21;
       const band = new THREE.Mesh(new RoundedBoxGeometry(0.635, 0.11, 0.575, 2, 0.03), mat(0x4ea9e8, 0.36));
@@ -994,13 +1007,12 @@ export function createItemModel(id: ItemId): THREE.Group {
       const bottleGroup = new THREE.Group();
       bottleGroup.position.set(-0.08, 0, -0.02);
 
-      const amberGlass = new THREE.MeshPhysicalMaterial({
+      const amberGlass = new THREE.MeshStandardMaterial({
         color: 0xb84808,
-        roughness: 0.12,
-        metalness: 0.05,
+        roughness: 0.1,
+        metalness: 0.08,
         transparent: true,
         opacity: 0.82,
-        clearcoat: 0.75,
       });
 
       // Warm golden inner vitamin fill visible through the translucent amber glass
@@ -1095,13 +1107,12 @@ export function createItemModel(id: ItemId): THREE.Group {
       // Lower translucent reservoir showing sparkling disinfectant liquid sheen
       const reservoir = new THREE.Mesh(
         new THREE.CylinderGeometry(0.155, 0.165, 0.25, 20),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0x7ad6ff,
           transparent: true,
           opacity: 0.68,
-          roughness: 0.09,
-          metalness: 0.04,
-          clearcoat: 0.85,
+          roughness: 0.08,
+          metalness: 0.08,
         })
       );
       reservoir.position.y = 0.125;
@@ -1257,7 +1268,7 @@ export function createItemModel(id: ItemId): THREE.Group {
       // Tiny companion deworming dropper vial at front-left
       const vial = new THREE.Mesh(
         new THREE.CylinderGeometry(0.036, 0.038, 0.11, 14),
-        new THREE.MeshPhysicalMaterial({ color: 0xbaf2de, transparent: true, opacity: 0.78, roughness: 0.15 })
+        new THREE.MeshStandardMaterial({ color: 0xbaf2de, transparent: true, opacity: 0.78, roughness: 0.15, metalness: 0.04 })
       );
       vial.position.set(-0.24, 0.055, 0.125);
       const vialNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.032, 12), creamMat);
@@ -1666,9 +1677,10 @@ export function createItemModel(id: ItemId): THREE.Group {
     }
   }
 
+  // Prune shadow-casting on tiny miniature stocked items (massive shadow-pass speedup with zero visual loss)
   g.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
+      obj.castShadow = false;
       obj.receiveShadow = true;
     }
   });

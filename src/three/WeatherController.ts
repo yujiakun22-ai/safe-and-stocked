@@ -35,12 +35,21 @@ interface PuddleMaterialRecord {
 }
 
 interface RainParticle {
-  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  scaleY: number;
   speed: number;
 }
 
 interface SnowParticle {
-  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scale: number;
   fallSpeed: number;
   driftX: number;
   swayAmpX: number;
@@ -52,7 +61,15 @@ interface SnowParticle {
 }
 
 interface DustParticle {
-  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  sx: number;
+  sy: number;
+  sz: number;
   driftX: number;
   driftZ: number;
   bobAmp: number;
@@ -270,7 +287,7 @@ const WEATHER_PALETTES: Record<WeatherVisualMode, WeatherPalette> = {
     puddleEmissiveIntensity: 1.15,
     particles: 'rain',
     rainHex: 0x8cff66,
-    rainHdrScale: 2.2,
+    rainHdrScale: 1.65,
     rainOpacity: 0.66,
     rainSpeedMult: 0.94,
     rainSlantZ: -0.11,
@@ -339,9 +356,9 @@ export class WeatherController {
   private readonly maxY: number;
 
   private readonly root = new THREE.Group();
-  private readonly rainGroup = new THREE.Group();
-  private readonly snowGroup = new THREE.Group();
-  private readonly dustGroup = new THREE.Group();
+  private readonly rainInstanced: THREE.InstancedMesh;
+  private readonly snowInstanced: THREE.InstancedMesh;
+  private readonly dustInstanced: THREE.InstancedMesh;
 
   private readonly rainMat: THREE.MeshBasicMaterial;
   private readonly snowMat: THREE.MeshBasicMaterial;
@@ -352,6 +369,7 @@ export class WeatherController {
   private readonly rainParticles: RainParticle[] = [];
   private readonly snowParticles: SnowParticle[] = [];
   private readonly dustParticles: DustParticle[] = [];
+  private readonly dummy = new THREE.Object3D();
 
   private readonly baseHemiSky: THREE.Color | null = null;
   private readonly baseHemiGround: THREE.Color | null = null;
@@ -386,7 +404,6 @@ export class WeatherController {
     this.maxZ = Math.max(config.minZ, config.maxZ);
     this.maxY = Math.max(1.5, config.maxY);
 
-    // Record initial light states so clear_pre & mode transitions restore cleanly
     if (config.ambientHemi) {
       this.baseHemiSky = config.ambientHemi.color.clone();
       this.baseHemiGround = config.ambientHemi.groundColor.clone();
@@ -436,7 +453,7 @@ export class WeatherController {
       }
     }
 
-    // Build shared materials for the 3 pooled particle groups + ground mist
+    // Shared materials for the 3 GPU-instanced particle layers + ground mist
     this.rainMat = new THREE.MeshBasicMaterial({
       color: 0xa8dcff,
       transparent: true,
@@ -474,59 +491,73 @@ export class WeatherController {
     this.mistMesh.visible = false;
 
     const baseCount = Math.max(12, Math.floor(config.particleCount));
-    this.buildRainPool(baseCount);
-    this.buildSnowPool(Math.round(baseCount * 1.12));
-    this.buildDustPool(Math.round(baseCount * 0.85));
+    const snowCount = Math.round(baseCount * 1.12);
+    const dustCount = Math.round(baseCount * 0.85);
 
-    this.rainGroup.visible = false;
-    this.snowGroup.visible = false;
-    this.dustGroup.visible = false;
+    this.rainInstanced = this.buildRainPool(baseCount);
+    this.snowInstanced = this.buildSnowPool(snowCount);
+    this.dustInstanced = this.buildDustPool(dustCount);
+
+    this.syncRainMatrices(-0.14);
+    this.syncSnowMatrices();
+    this.syncDustMatrices();
+
+    this.rainInstanced.visible = false;
+    this.snowInstanced.visible = false;
+    this.dustInstanced.visible = false;
 
     this.root.name = 'weather-controller-root';
-    this.root.add(this.mistMesh, this.rainGroup, this.snowGroup, this.dustGroup);
+    this.root.add(this.mistMesh, this.rainInstanced, this.snowInstanced, this.dustInstanced);
     config.parent.add(this.root);
   }
 
-  private buildRainPool(count: number): void {
-    const rainGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.56, 4);
-    const spanX = this.maxX - this.minX;
-    const spanZ = this.maxZ - this.minZ;
-
-    for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(rainGeo, this.rainMat);
-      mesh.position.set(
-        this.minX + Math.random() * spanX,
-        0.15 + Math.random() * this.maxY,
-        this.minZ + Math.random() * spanZ
-      );
-      mesh.rotation.z = -0.14;
-      mesh.scale.y = 0.82 + Math.random() * 0.42;
-      this.rainGroup.add(mesh);
-      this.rainParticles.push({
-        mesh,
-        speed: 6.8 + Math.random() * 3.6,
-      });
-    }
+  private createInstancedLayer(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    count: number
+  ): THREE.InstancedMesh {
+    const inst = new THREE.InstancedMesh(geo, mat, count);
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.frustumCulled = false;
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    return inst;
   }
 
-  private buildSnowPool(count: number): void {
-    const snowGeo = new THREE.OctahedronGeometry(0.055, 0);
+  private buildRainPool(count: number): THREE.InstancedMesh {
+    const rainGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.56, 4);
+    const inst = this.createInstancedLayer(rainGeo, this.rainMat, count);
     const spanX = this.maxX - this.minX;
     const spanZ = this.maxZ - this.minZ;
 
     for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(snowGeo, this.snowMat);
-      const scale = 0.65 + Math.random() * 0.85;
-      mesh.scale.setScalar(scale);
-      mesh.position.set(
-        this.minX + Math.random() * spanX,
-        0.1 + Math.random() * this.maxY,
-        this.minZ + Math.random() * spanZ
-      );
-      mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-      this.snowGroup.add(mesh);
-      this.snowParticles.push({
-        mesh,
+      const p: RainParticle = {
+        x: this.minX + Math.random() * spanX,
+        y: 0.15 + Math.random() * this.maxY,
+        z: this.minZ + Math.random() * spanZ,
+        scaleY: 0.82 + Math.random() * 0.42,
+        speed: 6.8 + Math.random() * 3.6,
+      };
+      this.rainParticles.push(p);
+    }
+    return inst;
+  }
+
+  private buildSnowPool(count: number): THREE.InstancedMesh {
+    const snowGeo = new THREE.OctahedronGeometry(0.055, 0);
+    const inst = this.createInstancedLayer(snowGeo, this.snowMat, count);
+    const spanX = this.maxX - this.minX;
+    const spanZ = this.maxZ - this.minZ;
+
+    for (let i = 0; i < count; i++) {
+      const p: SnowParticle = {
+        x: this.minX + Math.random() * spanX,
+        y: 0.1 + Math.random() * this.maxY,
+        z: this.minZ + Math.random() * spanZ,
+        rotX: Math.random() * Math.PI,
+        rotY: Math.random() * Math.PI,
+        rotZ: Math.random() * Math.PI,
+        scale: 0.65 + Math.random() * 0.85,
         fallSpeed: 1.05 + Math.random() * 1.15,
         driftX: 0.48 + Math.random() * 0.46,
         swayAmpX: 0.35 + Math.random() * 0.45,
@@ -535,32 +566,31 @@ export class WeatherController {
         phase: Math.random() * Math.PI * 2,
         rotSpeedX: (Math.random() - 0.5) * 2.8,
         rotSpeedY: (Math.random() - 0.5) * 2.8,
-      });
+      };
+      this.snowParticles.push(p);
     }
+    return inst;
   }
 
-  private buildDustPool(count: number): void {
+  private buildDustPool(count: number): THREE.InstancedMesh {
     const dustGeo = new THREE.OctahedronGeometry(0.048, 0);
+    const inst = this.createInstancedLayer(dustGeo, this.dustMat, count);
     const spanX = this.maxX - this.minX;
     const spanZ = this.maxZ - this.minZ;
     const dustCeiling = Math.max(1.2, this.maxY * 0.84);
 
     for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(dustGeo, this.dustMat);
-      const sx = 1.3 + Math.random() * 1.25;
-      const sy = 0.55 + Math.random() * 0.4;
-      const sz = 0.65 + Math.random() * 0.45;
-      mesh.scale.set(sx, sy, sz);
       const baseY = 0.22 + Math.random() * (dustCeiling - 0.22);
-      mesh.position.set(
-        this.minX + Math.random() * spanX,
-        baseY,
-        this.minZ + Math.random() * spanZ
-      );
-      mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-      this.dustGroup.add(mesh);
-      this.dustParticles.push({
-        mesh,
+      const p: DustParticle = {
+        x: this.minX + Math.random() * spanX,
+        y: baseY,
+        z: this.minZ + Math.random() * spanZ,
+        rotX: Math.random() * Math.PI,
+        rotY: Math.random() * Math.PI,
+        rotZ: Math.random() * Math.PI,
+        sx: 1.3 + Math.random() * 1.25,
+        sy: 0.55 + Math.random() * 0.4,
+        sz: 0.65 + Math.random() * 0.45,
         driftX: 1.55 + Math.random() * 1.95,
         driftZ: (Math.random() - 0.5) * 0.42,
         bobAmp: 0.08 + Math.random() * 0.16,
@@ -568,8 +598,70 @@ export class WeatherController {
         phase: Math.random() * Math.PI * 2,
         baseY,
         rotSpeed: (Math.random() - 0.5) * 2.2,
-      });
+      };
+      this.dustParticles.push(p);
     }
+    return inst;
+  }
+
+  private syncRainMatrices(slantZ: number): void {
+    const isOccluded = this.config.isOccluded;
+    const d = this.dummy;
+    for (let i = 0; i < this.rainParticles.length; i++) {
+      const p = this.rainParticles[i];
+      if (isOccluded && isOccluded(p.x, p.z)) {
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(0, 0, slantZ);
+        d.scale.set(0, 0, 0);
+      } else {
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(0, 0, slantZ);
+        d.scale.set(1, p.scaleY, 1);
+      }
+      d.updateMatrix();
+      this.rainInstanced.setMatrixAt(i, d.matrix);
+    }
+    this.rainInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  private syncSnowMatrices(): void {
+    const isOccluded = this.config.isOccluded;
+    const d = this.dummy;
+    for (let i = 0; i < this.snowParticles.length; i++) {
+      const p = this.snowParticles[i];
+      if (isOccluded && isOccluded(p.x, p.z)) {
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(0, 0, 0);
+      } else {
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(p.rotX, p.rotY, p.rotZ);
+        d.scale.setScalar(p.scale);
+      }
+      d.updateMatrix();
+      this.snowInstanced.setMatrixAt(i, d.matrix);
+    }
+    this.snowInstanced.instanceMatrix.needsUpdate = true;
+  }
+
+  private syncDustMatrices(): void {
+    const isOccluded = this.config.isOccluded;
+    const d = this.dummy;
+    for (let i = 0; i < this.dustParticles.length; i++) {
+      const p = this.dustParticles[i];
+      if (isOccluded && isOccluded(p.x, p.z)) {
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(0, 0, 0);
+      } else {
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(p.rotX, p.rotY, p.rotZ);
+        d.scale.set(p.sx, p.sy, p.sz);
+      }
+      d.updateMatrix();
+      this.dustInstanced.setMatrixAt(i, d.matrix);
+    }
+    this.dustInstanced.instanceMatrix.needsUpdate = true;
   }
 
   private nextLightningDelay(): number {
@@ -588,23 +680,6 @@ export class WeatherController {
     }
   }
 
-  private applyOcclusionForActiveGroup(): void {
-    const isOccluded = this.config.isOccluded;
-    if (this.rainGroup.visible) {
-      for (const p of this.rainParticles) {
-        p.mesh.visible = !isOccluded || !isOccluded(p.mesh.position.x, p.mesh.position.z);
-      }
-    } else if (this.snowGroup.visible) {
-      for (const p of this.snowParticles) {
-        p.mesh.visible = !isOccluded || !isOccluded(p.mesh.position.x, p.mesh.position.z);
-      }
-    } else if (this.dustGroup.visible) {
-      for (const p of this.dustParticles) {
-        p.mesh.visible = !isOccluded || !isOccluded(p.mesh.position.x, p.mesh.position.z);
-      }
-    }
-  }
-
   public getMode(): WeatherVisualMode {
     return this.mode;
   }
@@ -616,7 +691,7 @@ export class WeatherController {
 
     const palette = WEATHER_PALETTES[mode];
 
-    // 1. Scene background & FogExp2 (always re-applied so callers restoring from indoor/bunker views recover cleanly)
+    // 1. Scene background & FogExp2
     if (this.config.scene.background instanceof THREE.Color) {
       this.config.scene.background.setHex(palette.skyHex);
     } else {
@@ -667,7 +742,7 @@ export class WeatherController {
       this.applyActiveBaseLights();
     }
 
-    // 3. Streetlights (blackout turns ALL streetLights cleanly OFF)
+    // 3. Streetlights (blackout sets intensity = 0 while keeping visible = true to prevent shader recompile!)
     for (const rec of this.streetLightRecords) {
       rec.light.color.setHex(palette.streetLightHex);
       rec.light.intensity =
@@ -729,21 +804,19 @@ export class WeatherController {
     this.mistMat.color.setHex(palette.mistHex);
     this.mistMat.opacity = palette.mistOpacity;
 
-    // 6. Pooled particle groups
-    this.rainGroup.visible = palette.particles === 'rain';
-    this.snowGroup.visible = palette.particles === 'snow';
-    this.dustGroup.visible = palette.particles === 'dust';
+    // 6. GPU-instanced particle layers (≤ 1 draw call active at any time!)
+    this.rainInstanced.visible = palette.particles === 'rain';
+    this.snowInstanced.visible = palette.particles === 'snow';
+    this.dustInstanced.visible = palette.particles === 'dust';
 
     if (palette.particles === 'rain') {
       this.rainMat.color.setHex(palette.rainHex).multiplyScalar(palette.rainHdrScale);
       this.rainMat.opacity = palette.rainOpacity;
-      for (const p of this.rainParticles) {
-        p.mesh.rotation.z = palette.rainSlantZ;
-      }
-    }
-
-    if (modeChanged) {
-      this.applyOcclusionForActiveGroup();
+      if (modeChanged) this.syncRainMatrices(palette.rainSlantZ);
+    } else if (modeChanged && palette.particles === 'snow') {
+      this.syncSnowMatrices();
+    } else if (modeChanged && palette.particles === 'dust') {
+      this.syncDustMatrices();
     }
   }
 
@@ -763,72 +836,68 @@ export class WeatherController {
     }
 
     const palette = WEATHER_PALETTES[this.mode];
-    const isOccluded = this.config.isOccluded;
     const spanX = this.maxX - this.minX;
     const spanZ = this.maxZ - this.minZ;
 
-    // 1. Mist gentle breathing pulse (most pronounced for toxic lime acid_rain)
+    // 1. Mist gentle breathing pulse
     if (this.mistMesh.visible && palette.mistPulseAmp > 0) {
       const freq = this.mode === 'acid_rain' ? 2.1 : 1.25;
       this.mistMat.opacity = Math.max(0.02, palette.mistOpacity + Math.sin(this.elapsed * freq) * palette.mistPulseAmp);
     }
 
-    // 2. Active particle kinematics + occlusion masking
-    if (this.rainGroup.visible) {
+    // 2. Active instanced particle kinematics + occlusion masking
+    if (this.rainInstanced.visible) {
       const speedMult = palette.rainSpeedMult;
       const slantSlope = Math.tan(palette.rainSlantZ);
 
-      for (const p of this.rainParticles) {
+      for (let i = 0; i < this.rainParticles.length; i++) {
+        const p = this.rainParticles[i];
         const dy = p.speed * speedMult * step;
-        p.mesh.position.y -= dy;
-        p.mesh.position.x += slantSlope * dy;
+        p.y -= dy;
+        p.x += slantSlope * dy;
 
-        if (p.mesh.position.y < 0.08) {
-          p.mesh.position.y = this.maxY + Math.random() * 0.45;
-          p.mesh.position.x = this.minX + Math.random() * spanX;
-          p.mesh.position.z = this.minZ + Math.random() * spanZ;
+        if (p.y < 0.08) {
+          p.y = this.maxY + Math.random() * 0.45;
+          p.x = this.minX + Math.random() * spanX;
+          p.z = this.minZ + Math.random() * spanZ;
         } else {
-          p.mesh.position.x = wrapInRange(p.mesh.position.x, this.minX, this.maxX);
+          p.x = wrapInRange(p.x, this.minX, this.maxX);
         }
-
-        p.mesh.visible = !isOccluded || !isOccluded(p.mesh.position.x, p.mesh.position.z);
       }
-    } else if (this.snowGroup.visible) {
-      for (const p of this.snowParticles) {
+      this.syncRainMatrices(palette.rainSlantZ);
+    } else if (this.snowInstanced.visible) {
+      for (let i = 0; i < this.snowParticles.length; i++) {
+        const p = this.snowParticles[i];
         const wave = this.elapsed * p.swayFreq + p.phase;
-        p.mesh.position.y -= p.fallSpeed * step;
-        p.mesh.position.x += (p.driftX + Math.sin(wave) * p.swayAmpX) * step;
-        p.mesh.position.z += Math.cos(wave * 0.85) * p.swayAmpZ * step;
-        p.mesh.rotation.x += p.rotSpeedX * step;
-        p.mesh.rotation.y += p.rotSpeedY * step;
+        p.y -= p.fallSpeed * step;
+        p.x += (p.driftX + Math.sin(wave) * p.swayAmpX) * step;
+        p.z += Math.cos(wave * 0.85) * p.swayAmpZ * step;
+        p.rotX += p.rotSpeedX * step;
+        p.rotY += p.rotSpeedY * step;
 
-        if (p.mesh.position.y < 0.06) {
-          p.mesh.position.y = this.maxY + Math.random() * 0.5;
-          p.mesh.position.x = this.minX + Math.random() * spanX;
-          p.mesh.position.z = this.minZ + Math.random() * spanZ;
+        if (p.y < 0.06) {
+          p.y = this.maxY + Math.random() * 0.5;
+          p.x = this.minX + Math.random() * spanX;
+          p.z = this.minZ + Math.random() * spanZ;
         } else {
-          p.mesh.position.x = wrapInRange(p.mesh.position.x, this.minX, this.maxX);
-          p.mesh.position.z = wrapInRange(p.mesh.position.z, this.minZ, this.maxZ);
+          p.x = wrapInRange(p.x, this.minX, this.maxX);
+          p.z = wrapInRange(p.z, this.minZ, this.maxZ);
         }
-
-        p.mesh.visible = !isOccluded || !isOccluded(p.mesh.position.x, p.mesh.position.z);
       }
-    } else if (this.dustGroup.visible) {
-      for (const p of this.dustParticles) {
-        p.mesh.position.x += p.driftX * step;
-        p.mesh.position.z += p.driftZ * step;
-        p.mesh.position.y = Math.max(
-          0.16,
-          Math.min(this.maxY, p.baseY + Math.sin(this.elapsed * p.bobFreq + p.phase) * p.bobAmp)
-        );
-        p.mesh.rotation.y += p.rotSpeed * step;
-        p.mesh.rotation.z += p.rotSpeed * 0.6 * step;
+      this.syncSnowMatrices();
+    } else if (this.dustInstanced.visible) {
+      for (let i = 0; i < this.dustParticles.length; i++) {
+        const p = this.dustParticles[i];
+        p.x += p.driftX * step;
+        p.z += p.driftZ * step;
+        p.y = Math.max(0.16, Math.min(this.maxY, p.baseY + Math.sin(this.elapsed * p.bobFreq + p.phase) * p.bobAmp));
+        p.rotY += p.rotSpeed * step;
+        p.rotZ += p.rotSpeed * 0.6 * step;
 
-        p.mesh.position.x = wrapInRange(p.mesh.position.x, this.minX, this.maxX);
-        p.mesh.position.z = wrapInRange(p.mesh.position.z, this.minZ, this.maxZ);
-
-        p.mesh.visible = !isOccluded || !isOccluded(p.mesh.position.x, p.mesh.position.z);
+        p.x = wrapInRange(p.x, this.minX, this.maxX);
+        p.z = wrapInRange(p.z, this.minZ, this.maxZ);
       }
+      this.syncDustMatrices();
     }
 
     // 3. Blackout streetlamp blackout guard & periodic double-flicker lightning
@@ -872,5 +941,17 @@ export class WeatherController {
         }
       }
     }
+  }
+
+  public dispose(): void {
+    this.root.parent?.remove(this.root);
+    this.rainInstanced.geometry.dispose();
+    this.snowInstanced.geometry.dispose();
+    this.dustInstanced.geometry.dispose();
+    this.mistMesh.geometry.dispose();
+    this.rainMat.dispose();
+    this.snowMat.dispose();
+    this.dustMat.dispose();
+    this.mistMat.dispose();
   }
 }

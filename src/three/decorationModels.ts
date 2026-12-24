@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { DecorationId } from '../data/decorations';
+import { markShared } from './dispose';
 
 const decorTexCache = new Map<string, THREE.CanvasTexture>();
 
@@ -30,6 +31,7 @@ function makeDecorTex(
   }
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  markShared(tex);
   decorTexCache.set(key, tex);
   return tex;
 }
@@ -1695,14 +1697,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
         flameGroup.add(tongue);
       }
       g.add(hearth, backBody, lintel, mantel, flue, fireboxBack, emberBed, flameGroup);
-
-      // At most 1 subtle warm PointLight inside furn_fireplace when isActive is true!
-      if (isActive) {
-        const fireLight = new THREE.PointLight(0xff842b, 2.25, 5.8, 1.55);
-        fireLight.name = 'decor_fire_light';
-        fireLight.position.set(0, 0.56, 0.44);
-        g.add(fireLight);
-      }
+      // Warm glow is driven by emissive flames + bloom and SafeHouse's shared room PointLight (zero extra PointLight / zero shader recompile!)
       break;
     }
 
@@ -2057,9 +2052,10 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
     }
   }
 
+  const skipShadowCast = isRug || id.startsWith('wall_') || id.startsWith('acc_');
   g.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      if (isRug) {
+      if (skipShadowCast) {
         obj.castShadow = false;
         obj.receiveShadow = true;
       } else {

@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { sfx } from '../audio/sfx';
 import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS, type ContainerDef } from '../data/containers';
 import { DECORATION_MAP, DECOR_SLOT_MAP } from '../data/decorations';
+import type { WeatherVisualMode } from '../data/disasters';
 import { ITEM_MAP, type ItemId } from '../data/items';
 import { ROOM_MAP, getRoomAtPosition, type RoomId, type SafeHouseFloor } from '../data/rooms';
 import { gameEvents } from '../events/gameEvents';
@@ -21,6 +22,7 @@ import {
   createWorkshopStation,
 } from './actors';
 import { DecorationRenderer, type DecorHitTarget } from './DecorationRenderer';
+import { disposeObject3D, disposeSceneChildren } from './dispose';
 import { HilltopEnvironment } from './HilltopEnvironment';
 import { createItemModel } from './itemModels';
 import {
@@ -212,13 +214,16 @@ export class SafeHouseDiorama {
   private readonly basementFloorGroup = new THREE.Group();
   private groundInteractiveMeshes: THREE.Object3D[] = [];
   private basementInteractiveMeshes: THREE.Object3D[] = [];
-  private groundLights: THREE.PointLight[] = [];
-  private basementLights: THREE.PointLight[] = [];
   private cutawayWalls: CutawayWall[] = [];
 
   private activeFloor: SafeHouseFloor = 'ground';
   private lastEmittedRoomId: RoomId | null | undefined = undefined;
   private selectedDecorSlotId: string | null = null;
+  private lastContainerSignatures = new Map<string, string>();
+  private lastPorchSignature = '__init__';
+  private lastSyncedWeatherMode: WeatherVisualMode | null = null;
+  private lastSyncedIsApoc: boolean | null = null;
+  private lastContextHint = '';
 
   private playerGroup!: THREE.Group;
   private cartCtrl!: { group: THREE.Group; setFillTier: (tier: 0 | 1 | 2) => void };
@@ -247,6 +252,7 @@ export class SafeHouseDiorama {
   private streetLight!: THREE.PointLight;
   private loungeLight!: THREE.PointLight;
   private airlockLight!: THREE.PointLight;
+  private vaultLight!: THREE.PointLight;
   private b1UtilityLights: THREE.PointLight[] = [];
   private ambientHemi!: THREE.HemisphereLight;
   private sunDir!: THREE.DirectionalLight;
@@ -319,16 +325,8 @@ export class SafeHouseDiorama {
     this.buildStreetOutside();
     this.groundFloorGroup.add(this.porchGroup);
 
-    // Collect architecture/room/container PointLights BEFORE attaching decorRenderer groups
-    // so we never clobber decorRenderer's own toggled fireplace light!
-    this.groundFloorGroup.traverse((o) => {
-      if (o instanceof THREE.PointLight) this.groundLights.push(o);
-    });
-    this.basementFloorGroup.traverse((o) => {
-      if (o instanceof THREE.PointLight) this.basementLights.push(o);
-    });
-
     // Attach DecorationRenderer groups into their respective floor root groups
+    // Both Ground (1F+2F) and Basement (B1) maintain exactly 6 active PointLights so floor switches trigger ZERO shader recompilations!
     this.groundFloorGroup.add(this.decorRenderer.groundGroup);
     this.basementFloorGroup.add(this.decorRenderer.basementGroup);
 
@@ -349,6 +347,10 @@ export class SafeHouseDiorama {
 
   public getActiveFloor(): SafeHouseFloor {
     return this.activeFloor;
+  }
+
+  public resetContextHint(): void {
+    this.lastContextHint = '';
   }
 
   public getInteractiveMeshes(): THREE.Object3D[] {
@@ -454,6 +456,9 @@ export class SafeHouseDiorama {
     this.doorShakeTimer = 0;
     this.doorThumpClock = 0;
     this.fenceZapClock = 0;
+    this.lastContextHint = '';
+    this.lastSyncedWeatherMode = null;
+    this.lastSyncedIsApoc = null;
     this.doorGroup.position.x = this.doorAnchorPos.x;
     this.applyFloorVisibility();
     this.applyFloorAtmosphere();
@@ -492,13 +497,6 @@ export class SafeHouseDiorama {
     const isGround = this.activeFloor === 'ground';
     this.groundFloorGroup.visible = isGround;
     this.basementFloorGroup.visible = !isGround;
-
-    for (const light of this.groundLights) {
-      light.visible = isGround;
-    }
-    for (const light of this.basementLights) {
-      light.visible = !isGround;
-    }
   }
 
   private registerInteractive(floor: SafeHouseFloor, obj: THREE.Object3D, target: InteractiveTarget): void {
@@ -727,7 +725,7 @@ export class SafeHouseDiorama {
     parent.add(wire);
   }
 
-  private createCargoElevator(direction: 'down' | 'up'): { group: THREE.Group; pad: THREE.Mesh } {
+  private createCargoElevator(direction: 'down' | 'up', withLight = true): { group: THREE.Group; pad: THREE.Mesh } {
     const g = new THREE.Group();
     const steelDark = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.44, metalness: 0.68 });
     const steelMid = new THREE.MeshStandardMaterial({ color: 0x4c5a6b, roughness: 0.34, metalness: 0.72 });
@@ -818,8 +816,11 @@ export class SafeHouseDiorama {
     );
     beacon.position.set(0, 2.75, -0.92);
 
-    const elevLight = new THREE.PointLight(direction === 'down' ? 0x62e5ff : 0xffc86b, 2.0, 6.2, 1.5);
-    elevLight.position.set(0, 2.15, 0.1);
+    if (withLight) {
+      const elevLight = new THREE.PointLight(direction === 'down' ? 0x62e5ff : 0xffc86b, 2.0, 6.2, 1.5);
+      elevLight.position.set(0, 2.15, 0.1);
+      g.add(elevLight);
+    }
 
     // Invisible generous click volume so clicking anywhere in the elevator shaft triggers cleanly
     const clickBox = new THREE.Mesh(
@@ -828,10 +829,11 @@ export class SafeHouseDiorama {
     );
     clickBox.position.set(0, 1.2, 0);
 
-    g.add(gantry, signFace, beacon, elevLight, clickBox);
+    g.add(gantry, signFace, beacon, clickBox);
     g.traverse((o) => {
       if (o instanceof THREE.Mesh && o !== clickBox) {
-        o.castShadow = true;
+        const m = o.material as THREE.MeshStandardMaterial | undefined;
+        o.castShadow = (m?.emissiveIntensity ?? 0) < 1.5;
         o.receiveShadow = true;
       }
     });
@@ -940,7 +942,7 @@ export class SafeHouseDiorama {
     fasciaBack.position.set(6.15, 1.02, -0.35);
     const fasciaGlass = new THREE.Mesh(
       new RoundedBoxGeometry(3.18, 0.84, 0.03, 2, 0.01),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xa6ecff,
         transparent: true,
         opacity: 0.24,
@@ -975,7 +977,7 @@ export class SafeHouseDiorama {
     addFloorZone(6.1, -2.9, 7.4, 5.0, floors.greenhouse, this.loftElevation);
 
     // 2F Glowing Sky-Glass Perimeter Balustrade (south edge z = -0.45, west edge x = 2.45 with stair doorway gap)
-    const glassRailMat = new THREE.MeshPhysicalMaterial({
+    const glassRailMat = new THREE.MeshStandardMaterial({
       color: 0xaee8ff,
       transparent: true,
       opacity: 0.28,
@@ -1328,8 +1330,8 @@ export class SafeHouseDiorama {
       bulb.position.set(lx, 3.25, lz);
       root.add(cord, shade, bulb);
     }
-    const loungeLight = new THREE.PointLight(0xffbc61, 3.8, 10.5, 1.38);
-    loungeLight.position.set(-1.7, 3.1, 2.75);
+    const loungeLight = new THREE.PointLight(0xffbc61, 4.1, 11.8, 1.35);
+    loungeLight.position.set(-1.8, 3.05, 2.65);
     this.loungeLight = loungeLight;
     root.add(loungeLight);
 
@@ -1389,7 +1391,7 @@ export class SafeHouseDiorama {
     const doorLampIn = doorLampOut.clone();
     doorLampIn.position.set(0.34, 2.86, 0);
 
-    const airlockLight = new THREE.PointLight(0xffba52, 2.6, 8.2, 1.45);
+    const airlockLight = new THREE.PointLight(0xffba52, 2.9, 9.2, 1.4);
     airlockLight.position.set(1.5, 2.8, 0.1);
     this.airlockLight = airlockLight;
 
@@ -1696,6 +1698,7 @@ export class SafeHouseDiorama {
 
     const vaultLight = new THREE.PointLight(0xd9a8ff, 3.1, 11.8, 1.38);
     vaultLight.position.set(3.4, 3.05, 2.8);
+    this.vaultLight = vaultLight;
     root.add(vaultLight);
   }
 
@@ -1758,7 +1761,7 @@ export class SafeHouseDiorama {
         );
         ledBar.position.set(0, 2.18, 0.36);
 
-        const glassMat = new THREE.MeshPhysicalMaterial({
+        const glassMat = new THREE.MeshStandardMaterial({
           color: 0xc2ecff,
           transparent: true,
           opacity: 0.15,
@@ -1828,11 +1831,12 @@ export class SafeHouseDiorama {
         );
         ledBar.position.set(0, 1.94, 0.31);
 
-        const medGlass = new THREE.MeshPhysicalMaterial({
+        const medGlass = new THREE.MeshStandardMaterial({
           color: 0xd8fff0,
           transparent: true,
           opacity: 0.18,
           roughness: 0.06,
+          metalness: 0.05,
           depthWrite: false,
         });
         for (const sy of [0.76, 1.38]) {
@@ -1843,10 +1847,8 @@ export class SafeHouseDiorama {
         const frontPane = new THREE.Mesh(new RoundedBoxGeometry(1.44, 1.66, 0.03, 2, 0.015), medGlass);
         frontPane.position.set(0, 1.12, 0.36);
 
-        light = new THREE.PointLight(0x98ffc4, 2.2, 7.5, 1.45);
-        light.position.set(0.35, 1.85, 1.15);
-
-        group.add(backPlate, sideL, sideR, topCap, botBase, cavity, crossV, crossH, ledBar, frontPane, light);
+        // Illuminated by shared 1F medbayLight + glowing emerald LED bar (keeps 1F PointLight count <= 6!)
+        group.add(backPlate, sideL, sideR, topCap, botBase, cavity, crossV, crossH, ledBar, frontPane);
       } else if (def.kind === 'bath') {
         const ceramicFrame = new THREE.MeshStandardMaterial({ color: 0xf7efe4, roughness: 0.28, metalness: 0.06 });
         const warmOak = new THREE.MeshStandardMaterial({ color: 0xc99c72, roughness: 0.42, metalness: 0.04 });
@@ -1917,7 +1919,9 @@ export class SafeHouseDiorama {
       group.add(itemsGroup);
       group.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
+          const m = o.material as THREE.MeshStandardMaterial | undefined;
+          const skipShadow = Boolean(m?.transparent || (m?.emissiveIntensity ?? 0) > 1.0);
+          o.castShadow = !skipShadow;
           o.receiveShadow = true;
         }
       });
@@ -1941,7 +1945,7 @@ export class SafeHouseDiorama {
     const root = this.groundFloorGroup;
 
     // ==================== 1F Airlock: Security Monitor + Porch Unloading Bay ====================
-    this.securityMonitorGroup = createSecurityMonitor();
+    this.securityMonitorGroup = createSecurityMonitor(false);
     this.securityMonitorGroup.position.copy(this.securityAnchorPos);
     this.securityMonitorGroup.rotation.y = Math.PI * 0.42;
     root.add(this.securityMonitorGroup);
@@ -1970,7 +1974,7 @@ export class SafeHouseDiorama {
     this.registerInteractive('ground', bayGroup, { type: 'porch', id: 'porch_bay', object: bayGroup });
 
     // ==================== 1F Living Lounge: Hotpot Table + Orange Cat ====================
-    const { group: hotpot } = createHotpotTableSet();
+    const { group: hotpot } = createHotpotTableSet(false);
     // Hide the hardcoded woven rug inside createHotpotTableSet so slot_lounge_rug shines underneath with zero Z-fighting!
     if (hotpot.children[0] instanceof THREE.Mesh && hotpot.children[0].position.y < 0.04) {
       hotpot.children[0].visible = false;
@@ -1987,7 +1991,7 @@ export class SafeHouseDiorama {
     this.registerInteractive('ground', this.catGroup, { type: 'cat', id: 'cat', object: this.catGroup });
 
     // ==================== 1F Medbay & Workshop: Workbench + Clickable Radio ====================
-    this.workshopGroup = createWorkshopStation();
+    this.workshopGroup = createWorkshopStation(false);
     this.workshopGroup.position.copy(this.workshopAnchorPos);
 
     let radioGroup: THREE.Object3D | null = null;
@@ -2029,21 +2033,24 @@ export class SafeHouseDiorama {
     });
     root.add(this.workshopGroup);
 
+    // Consolidated warm-balanced PointLight serving 1F Medbay, Workshop & Central Elevator Hub
+    const medbayLight = new THREE.PointLight(0xffe6bd, 3.2, 10.8, 1.38);
+    medbayLight.position.set(-5.2, 2.85, -3.25);
+    root.add(medbayLight);
+
     // ==================== 1F Spa Bathroom: Ceramic Soaking Bathtub + Vanity Mirror ====================
-    this.spaGroup = createSpaBathtubSet();
+    this.spaGroup = createSpaBathtubSet(false);
     this.spaGroup.position.copy(this.spaAnchorPos);
-    this.spaGroup.traverse((o) => {
-      if (o instanceof THREE.PointLight && o.color.getHex() > 0xaa0000) {
-        o.color.setHex(0xffd8b8);
-        o.intensity = 2.6;
-        o.distance = 8.4;
-      }
-    });
     root.add(this.spaGroup);
     this.registerInteractive('ground', this.spaGroup, { type: 'bath', id: 'bath', object: this.spaGroup });
 
+    // Consolidated cozy warm spa peach PointLight serving Bathtub, Vanity & Bath Shelf
+    const spaLight = new THREE.PointLight(0xffd8b8, 3.0, 9.2, 1.4);
+    spaLight.position.set(6.85, 2.6, 2.85);
+    root.add(spaLight);
+
     // ==================== 1F Central Hub: Heavy Hydraulic Cargo Elevator to B1 ====================
-    const { group: elevGroup, pad: elevPad } = this.createCargoElevator('down');
+    const { group: elevGroup, pad: elevPad } = this.createCargoElevator('down', false);
     elevGroup.position.copy(this.groundElevatorPos);
     this.groundElevatorGroup = elevGroup;
     this.groundElevatorPad = elevPad;
@@ -2059,20 +2066,18 @@ export class SafeHouseDiorama {
       [4.35, -4.35],
       [6.35, -4.35],
     ]) {
-      const rack = createHydroponicRack();
+      const rack = createHydroponicRack(false);
       rack.scale.set(0.86, 0.96, 0.92);
       rack.position.set(rx, this.loftElevation, rz);
-      rack.traverse((o) => {
-        if (o instanceof THREE.PointLight) {
-          o.color.setHex(0xe066ff);
-          o.intensity = 2.25;
-          o.distance = 7.6;
-        }
-      });
       root.add(rack);
       this.greenhouseRacks.push(rack);
       this.registerInteractive('ground', rack, { type: 'greenhouse', id: 'greenhouse', object: rack });
     }
+
+    // Single lush magenta-violet grow PointLight centered across both 2F hydroponic racks
+    const greenhouseLight = new THREE.PointLight(0xe370ff, 3.1, 9.6, 1.4);
+    greenhouseLight.position.set(5.4, this.loftElevation + 1.65, -3.55);
+    root.add(greenhouseLight);
 
     // Rooftop Solar Panel Array mounted cleanly at NE corner (8.5, 2.05, -4.65), clear of slot_loft_furniture (8.55, 2.05, -2.85)!
     const solarGroup = new THREE.Group();
@@ -2171,7 +2176,7 @@ export class SafeHouseDiorama {
     slab.receiveShadow = true;
     root.add(slab);
 
-    const puddleMat = new THREE.MeshPhysicalMaterial({
+    const puddleMat = new THREE.MeshStandardMaterial({
       color: 0x325a82,
       roughness: 0.05,
       metalness: 0.34,
@@ -2291,11 +2296,19 @@ export class SafeHouseDiorama {
   public syncWithStore(): void {
     const state = gameStore.getState();
 
-    // 1. Rebuild visible 3D stocked goods inside all 9 containers across 1F & B1
+    // 1. Dirty-checked rebuild of visible 3D stocked goods inside the 9 containers (skips unchanged containers!)
     for (const [id, c3d] of this.containers3D.entries()) {
-      c3d.itemsGroup.clear();
       const stockMap = state.containers[id] ?? {};
-      const entries = Object.entries(stockMap).filter(([, qty]) => (qty ?? 0) > 0) as [ItemId, number][];
+      const entries = (Object.entries(stockMap).filter(([, qty]) => (qty ?? 0) > 0) as [ItemId, number][]).sort(
+        (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+      );
+      const sig = entries.map(([itemId, qty]) => `${itemId}:${qty}`).join('|');
+      if (this.lastContainerSignatures.get(id) === sig) {
+        continue;
+      }
+      this.lastContainerSignatures.set(id, sig);
+      disposeSceneChildren(c3d.itemsGroup);
+
       const maxCopies = c3d.def.kind === 'water' ? 4 : c3d.def.kind === 'bath' ? 4 : 3;
       const visualList = this.buildInterleavedVisualList(entries, maxCopies);
 
@@ -2374,33 +2387,37 @@ export class SafeHouseDiorama {
     const cartCount = gameStore.getCartCount();
     this.cartCtrl.setFillTier(cartCount === 0 ? 0 : cartCount < 10 ? 1 : 2);
 
-    // 3. Porch express delivery cardboard parcels on 1F Airlock Unloading Bay
-    for (const child of [...this.porchGroup.children]) {
-      child.traverse((o) => {
-        const idx = this.groundInteractiveMeshes.indexOf(o);
-        if (idx >= 0) this.groundInteractiveMeshes.splice(idx, 1);
-        this.targetMap.delete(o);
+    // 3. Dirty-checked porch express delivery cardboard parcels on 1F Airlock Unloading Bay
+    const porchSig = state.porchBoxes.map((b) => `${b.id}:${b.label}`).join('|');
+    if (porchSig !== this.lastPorchSignature) {
+      this.lastPorchSignature = porchSig;
+      for (const child of [...this.porchGroup.children]) {
+        child.traverse((o) => {
+          const idx = this.groundInteractiveMeshes.indexOf(o);
+          if (idx >= 0) this.groundInteractiveMeshes.splice(idx, 1);
+          this.targetMap.delete(o);
+        });
+      }
+      disposeSceneChildren(this.porchGroup);
+      this.porchBoxIds = [];
+
+      state.porchBoxes.forEach((box, idx) => {
+        const parcel = createDeliveryParcel();
+        const slot = idx % 4;
+        const col = slot % 2;
+        const row = Math.floor(slot / 2);
+        const layer = Math.floor(idx / 4);
+        parcel.position.set(
+          this.porchBayPos.x - 0.4 + col * 0.8,
+          0.03 + Math.min(layer, 3) * 0.55,
+          this.porchBayPos.z - 0.32 + row * 0.64
+        );
+        parcel.rotation.y = ((idx % 3) - 1) * 0.13;
+        this.porchGroup.add(parcel);
+        this.porchBoxIds.push(box.id);
+        this.registerInteractive('ground', parcel, { type: 'porch', id: box.id, object: parcel });
       });
     }
-    this.porchGroup.clear();
-    this.porchBoxIds = [];
-
-    state.porchBoxes.forEach((box, idx) => {
-      const parcel = createDeliveryParcel();
-      const slot = idx % 4;
-      const col = slot % 2;
-      const row = Math.floor(slot / 2);
-      const layer = Math.floor(idx / 4);
-      parcel.position.set(
-        this.porchBayPos.x - 0.4 + col * 0.8,
-        0.03 + Math.min(layer, 3) * 0.55,
-        this.porchBayPos.z - 0.32 + row * 0.64
-      );
-      parcel.rotation.y = ((idx % 3) - 1) * 0.13;
-      this.porchGroup.add(parcel);
-      this.porchBoxIds.push(box.id);
-      this.registerInteractive('ground', parcel, { type: 'porch', id: box.id, object: parcel });
-    });
 
     // 4. Disaster Weather VFX, Hilltop Electric Fence/Valley Sync, Blood Moon Horde & Blackout Drama
     const isApoc = state.phase === 'apocalypse';
@@ -2408,16 +2425,25 @@ export class SafeHouseDiorama {
     const isBloodMoon = weatherMode === 'blood_moon';
     const hasPower = gameStore.getMetrics().powerDays > 0;
 
-    this.overturnedCart.visible = isApoc;
-    for (const z of this.streetZombies) {
-      z.group.visible = z.hordeOnly ? isBloodMoon : isApoc;
-    }
+    if (
+      weatherMode !== this.lastSyncedWeatherMode ||
+      hasPower !== this.lastHilltopPower ||
+      isApoc !== this.lastSyncedIsApoc
+    ) {
+      this.lastSyncedWeatherMode = weatherMode;
+      this.lastHilltopPower = hasPower;
+      this.lastSyncedIsApoc = isApoc;
 
-    this.weatherCtrl.setMode(weatherMode);
-    this.lastHilltopPower = hasPower;
-    this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
-    if (this.activeFloor === 'basement') {
-      this.applyFloorAtmosphere();
+      this.overturnedCart.visible = isApoc;
+      for (const z of this.streetZombies) {
+        z.group.visible = z.hordeOnly ? isBloodMoon : isApoc;
+      }
+
+      this.weatherCtrl.setMode(weatherMode);
+      this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
+      if (this.activeFloor === 'basement') {
+        this.applyFloorAtmosphere();
+      }
     }
 
     // 5. Sync 3D decorations for active floor
@@ -3202,6 +3228,7 @@ export class SafeHouseDiorama {
       const modeChanged = this.weatherCtrl.getMode() !== weatherMode;
       if (modeChanged) {
         this.weatherCtrl.setMode(weatherMode);
+        this.lastSyncedWeatherMode = weatherMode;
       }
       if (modeChanged || hasPower !== this.lastHilltopPower) {
         this.lastHilltopPower = hasPower;
@@ -3210,17 +3237,20 @@ export class SafeHouseDiorama {
       this.hilltopEnv.update(dt);
     }
     this.weatherCtrl.update(dt, isGround);
-    if (!isGround) {
-      this.applyFloorAtmosphere();
-    }
 
-    // Blackout Self-Power Takeover Drama: indoor warm sanctuary & B1 generator blaze brightly!
+    // Blackout Self-Power Takeover Drama + Cozy Fireplace Hearth Warmth Flicker (zero extra PointLights!)
     const blackoutSelfPowered = weatherMode === 'blackout' && metrics.powerDays >= 4;
+    const groundFireplaceLit = isGround && this.decorRenderer.hasLitFireplaceOnFloor('ground');
+    const hearthFlicker = groundFireplaceLit ? 0.38 + Math.sin(t * 11.2) * 0.14 + Math.sin(t * 17.5) * 0.08 : 0;
     if (this.loungeLight) {
-      this.loungeLight.intensity = blackoutSelfPowered ? 4.35 + Math.sin(t * 2.2) * 0.14 : 3.8;
+      this.loungeLight.intensity = (blackoutSelfPowered ? 4.45 + Math.sin(t * 2.2) * 0.14 : 4.1) + hearthFlicker;
     }
     if (this.airlockLight) {
-      this.airlockLight.intensity = blackoutSelfPowered ? 2.95 : 2.6;
+      this.airlockLight.intensity = blackoutSelfPowered ? 3.2 : 2.9;
+    }
+    if (this.vaultLight && !isGround) {
+      const b1FireplaceLit = this.decorRenderer.hasLitFireplaceOnFloor('basement');
+      this.vaultLight.intensity = b1FireplaceLit ? 3.35 + Math.sin(t * 11.2) * 0.14 : 3.1;
     }
     for (const uLight of this.b1UtilityLights) {
       uLight.intensity = blackoutSelfPowered ? 2.85 + Math.sin(t * 3.8) * 0.35 : 2.6;
@@ -3376,6 +3406,7 @@ export class SafeHouseDiorama {
 
       if (u >= 1) {
         f.hostGroup.remove(f.mesh);
+        disposeObject3D(f.mesh);
         if (f.crossFloor) {
           this.elevatorBounce = 1.0;
         } else {
@@ -3427,9 +3458,12 @@ export class SafeHouseDiorama {
       this.basementElevatorGroup.scale.set(1, 1, 1);
     }
 
-    // 6. Contextual proximity prompt + E / R actions
+    // 6. Contextual proximity prompt (deduplicated to avoid 60fps DOM writes) + E / R actions
     const nearest = this.findNearestAction();
-    gameEvents.emit('context-hint', nearest.hint);
+    if (nearest.hint !== this.lastContextHint) {
+      this.lastContextHint = nearest.hint;
+      gameEvents.emit('context-hint', nearest.hint);
+    }
 
     if (input.stockAllPressed) {
       this.performOneClickStockAll();
@@ -3648,5 +3682,20 @@ export class SafeHouseDiorama {
     return {
       hint: 'WASD 探索多层安全屋（走楼梯直上 2F 温室 / 搭货梯下 B1 战备库） · [1/2] 切楼层 · [V] 跟随/全景 · [B] 装扮房间',
     };
+  }
+
+  public dispose(): void {
+    this.weatherCtrl?.dispose();
+    this.hilltopEnv?.dispose();
+    for (const p of this.steamPuffs) {
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.steamPuffs.length = 0;
+    for (const f of this.flyingItems) {
+      disposeObject3D(f.mesh);
+    }
+    this.flyingItems.length = 0;
+    disposeSceneChildren(this.scene);
   }
 }

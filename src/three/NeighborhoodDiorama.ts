@@ -15,6 +15,7 @@ import {
 import { gameEvents } from '../events/gameEvents';
 import { gameStore } from '../state/gameStore';
 import { createToyShoppingCart, createToySurvivor, createToyZombie } from './actors';
+import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
 import { createItemModel } from './itemModels';
 import {
   getCobbleStreetTexture,
@@ -68,7 +69,7 @@ interface ShopRuntime3D {
   root: THREE.Group;
   cutawayRoofGroup: THREE.Group;
   cutawayMats: CutawayMatEntry[];
-  interiorLights: [THREE.PointLight, THREE.PointLight];
+  interiorLightColors: [number, number];
   interiorBaseIntensities: [number, number];
   doorInteractiveMeshes: THREE.Object3D[];
   interiorInteractiveMeshes: THREE.Object3D[];
@@ -125,6 +126,7 @@ function makeDistrictTex(
   }
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  markShared(tex);
   districtTexCache.set(key, tex);
   return tex;
 }
@@ -396,6 +398,8 @@ export class NeighborhoodDiorama {
   private homeGateMeshes: THREE.Object3D[] = [];
   private ambientHemi!: THREE.HemisphereLight;
   private sunDir!: THREE.DirectionalLight;
+  private shopFrontLight!: THREE.PointLight;
+  private shopBackLight!: THREE.PointLight;
   private streetLights: THREE.PointLight[] = [];
   private streetBulbMats: THREE.MeshStandardMaterial[] = [];
   private puddleMeshes: THREE.Mesh[] = [];
@@ -406,10 +410,11 @@ export class NeighborhoodDiorama {
   private hilltopSearchlightConeMat: THREE.MeshBasicMaterial | null = null;
   private hilltopFencePulses: { mesh: THREE.Mesh; t: number }[] = [];
   private lastHilltopWeatherMode: WeatherVisualMode | null = null;
-  private weatherCtrl!: WeatherController;
+  private weatherCtrl: WeatherController | null = null;
 
   private activeShop: ShopId | null = null;
   private currentLocationId: DistrictLocationId = 'home_gate';
+  private lastContextHint = '';
 
   private activeAlarm: {
     pos: THREE.Vector3;
@@ -418,6 +423,8 @@ export class NeighborhoodDiorama {
     mesh: THREE.Group;
     ring: THREE.Mesh;
   } | null = null;
+  private batSlashMesh: THREE.Mesh | null = null;
+  private batSlashTimer = 0;
   private batCooldown = 0;
   private playerInvuln = 0;
   private walkClock = 0;
@@ -431,8 +438,14 @@ export class NeighborhoodDiorama {
     this.rebuild();
   }
 
+  public resetContextHint(): void {
+    this.lastContextHint = '';
+  }
+
   public rebuild(): void {
-    this.scene.clear();
+    this.weatherCtrl?.dispose();
+    this.weatherCtrl = null;
+    disposeSceneChildren(this.scene);
     this.interactiveMeshes.length = 0;
     this.targetMap.clear();
     this.shops = [];
@@ -454,10 +467,13 @@ export class NeighborhoodDiorama {
     this.hilltopFencePulses = [];
     this.lastHilltopWeatherMode = null;
     this.activeAlarm = null;
+    this.batSlashMesh = null;
+    this.batSlashTimer = 0;
     this.batCooldown = 0;
     this.playerInvuln = 0;
     this.activeShop = null;
     this.currentLocationId = 'home_gate';
+    this.lastContextHint = '';
 
     this.isApoc = gameStore.getState().phase === 'apocalypse';
     this.scene.background = new THREE.Color(this.isApoc ? 0x0d1622 : 0x1a2538);
@@ -571,6 +587,20 @@ export class NeighborhoodDiorama {
     this.sunDir.shadow.camera.far = 52;
     this.sunDir.shadow.bias = -0.0007;
     this.scene.add(this.sunDir);
+
+    // Pooled 2 interior PointLights shared across whichever shop is currently open (visible always true => ZERO shader recompiles!)
+    this.shopFrontLight = new THREE.PointLight(0xffefc9, 0, 8.2, 1.45);
+    this.shopBackLight = new THREE.PointLight(0x52ccff, 0, 7.2, 1.5);
+    this.scene.add(this.shopFrontLight, this.shopBackLight);
+
+    // Pooled bat slash ring mesh (reused on every F swing with zero geometry/material leaks!)
+    this.batSlashMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.6, 1.48, 22),
+      new THREE.MeshBasicMaterial({ color: 0xfff0b5, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+    );
+    this.batSlashMesh.rotation.x = -Math.PI / 2;
+    this.batSlashMesh.visible = false;
+    this.scene.add(this.batSlashMesh);
   }
 
   private buildStreetPedestal(): void {
@@ -1006,9 +1036,10 @@ export class NeighborhoodDiorama {
       this.cliffSnowMeshes.push(snowCone);
 
       tree.add(trunk, tier1, tier2, tier3, snowCone);
+      // Distant west cliff backdrop pines: skip shadow casting to keep the 2048px shadow map lean
       tree.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
+          o.castShadow = false;
           o.receiveShadow = true;
         }
       });
@@ -1256,21 +1287,17 @@ export class NeighborhoodDiorama {
     lampLens.position.set(0, 0, 0.11);
     headGroup.add(lampHousing, lampLens);
 
-    // Translucent volumetric additive searchlight beam cone scanning the mountain slope (soft alpha gradient!)
-    const beamCanvas = document.createElement('canvas');
-    beamCanvas.width = 32;
-    beamCanvas.height = 128;
-    const bctx = beamCanvas.getContext('2d')!;
-    const bgrad = bctx.createLinearGradient(0, 0, 0, 128);
-    bgrad.addColorStop(0.0, '#ffffff');
-    bgrad.addColorStop(0.2, '#c0c0c0');
-    bgrad.addColorStop(0.58, '#424242');
-    bgrad.addColorStop(0.88, '#0f0f0f');
-    bgrad.addColorStop(1.0, '#000000');
-    bctx.fillStyle = bgrad;
-    bctx.fillRect(0, 0, 32, 128);
-    const beamAlphaTex = new THREE.CanvasTexture(beamCanvas);
-    beamAlphaTex.needsUpdate = true;
+    // Translucent volumetric additive searchlight beam cone scanning the mountain slope (cached shared alpha gradient!)
+    const beamAlphaTex = makeDistrictTex('district_hilltop_beam_alpha', 32, 128, (bctx) => {
+      const bgrad = bctx.createLinearGradient(0, 0, 0, 128);
+      bgrad.addColorStop(0.0, '#ffffff');
+      bgrad.addColorStop(0.2, '#c0c0c0');
+      bgrad.addColorStop(0.58, '#424242');
+      bgrad.addColorStop(0.88, '#0f0f0f');
+      bgrad.addColorStop(1.0, '#000000');
+      bctx.fillStyle = bgrad;
+      bctx.fillRect(0, 0, 32, 128);
+    });
 
     const coneLen = 4.8;
     const coneGeo = new THREE.ConeGeometry(1.12, coneLen, 20, 1, true);
@@ -1622,11 +1649,12 @@ export class NeighborhoodDiorama {
 
     const gateGlass = new THREE.Mesh(
       new RoundedBoxGeometry(backDoorW - 0.24, 1.82, 0.085, 2, 0.01),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: this.isApoc ? 0x7effbf : 0xffb36b,
         transparent: true,
         opacity: this.isApoc ? 0.26 : 0.48,
         roughness: 0.2,
+        metalness: 0.08,
       })
     );
     gateGlass.position.set((backDoorW - 0.1) / 2, 1.01, 0);
@@ -1660,7 +1688,7 @@ export class NeighborhoodDiorama {
     // 4. Themed Interior Centerpiece Props per Shop
     this.buildShopInteriorCenterpiece(def, root);
 
-    // 5. Two Interior PointLights (front hall + backroom), dynamically enabled ONLY when shop opens!
+    // 5. Shop Interior Light Palette (driven by 2 shared scene-level PointLights — ZERO shader recompilations!)
     const frontLightHex =
       def.id === 'pharmacy'
         ? 0xd6fff0
@@ -1670,15 +1698,6 @@ export class NeighborhoodDiorama {
             ? 0x8ad4ff
             : 0xffefc9;
     const backLightHex = backNeonColor;
-
-    const frontLight = new THREE.PointLight(frontLightHex, 0, 8.2, 1.45);
-    frontLight.position.set(0, 2.75, 1.35);
-    frontLight.visible = false;
-
-    const backLight = new THREE.PointLight(backLightHex, 0, 7.2, 1.5);
-    backLight.position.set(0, 2.65, -2.15);
-    backLight.visible = false;
-    root.add(frontLight, backLight);
 
     // 6. Signature Cutaway Roof + Front Facade Group (lifts + fades out when player walks inside!)
     const cutawayRoofGroup = new THREE.Group();
@@ -1744,7 +1763,7 @@ export class NeighborhoodDiorama {
       root,
       cutawayRoofGroup,
       cutawayMats,
-      interiorLights: [frontLight, backLight],
+      interiorLightColors: [frontLightHex, backLightHex],
       interiorBaseIntensities: [this.isApoc ? 2.1 : 2.65, this.isApoc ? 2.0 : 1.05],
       doorInteractiveMeshes,
       interiorInteractiveMeshes,
@@ -1797,11 +1816,12 @@ export class NeighborhoodDiorama {
       mintTrim.position.y = 0.96;
       const glassShield = new THREE.Mesh(
         new RoundedBoxGeometry(1.62, 0.56, 0.06, 2, 0.015),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xd9fff0,
           transparent: true,
           opacity: 0.36,
           roughness: 0.08,
+          metalness: 0.06,
         })
       );
       glassShield.position.set(0, 1.32, 0.32);
@@ -1926,13 +1946,14 @@ export class NeighborhoodDiorama {
     const leftSpan = doorLeftEdge - -halfW;
     const rightSpan = halfW - doorRightEdge;
 
-    const glassMat = new THREE.MeshPhysicalMaterial({
+    const glassMat = new THREE.MeshStandardMaterial({
       color: def.id === 'pharmacy' ? 0xb5ffde : def.id === 'hardware' ? 0xffd7a8 : 0xffe9b5,
       emissive: def.id === 'pharmacy' ? 0x26b874 : def.id === 'hardware' ? 0xd97a28 : 0xe8a43c,
       emissiveIntensity: this.isApoc ? 0.35 : 0.62,
       transparent: true,
       opacity: 0.56,
       roughness: 0.12,
+      metalness: 0.1,
     });
     const frameMat = mat(0x2b3440, 0.42, 0.55);
 
@@ -2262,9 +2283,10 @@ export class NeighborhoodDiorama {
     const goodsGroup = new THREE.Group();
     group.add(frame, midLedge, banner, goodsGroup);
 
+    // Interior shop shelves sit under roofs; skip shadow-casting to save ~100 shadow-pass meshes while keeping receiveShadow
     group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = false;
         o.receiveShadow = true;
       }
     });
@@ -2278,7 +2300,7 @@ export class NeighborhoodDiorama {
       halfW: shelfW * 0.42,
       halfD: shelfD * 0.36,
       items: aDef.items,
-      stockLeft: locked ? 0 : aDef.maxStock,
+      stockLeft: locked ? 0 : gameStore.getShopShelfStock(aDef.id, aDef.maxStock),
       maxStock: aDef.maxStock,
       backroomOnly: aDef.backroomOnly,
       group,
@@ -2297,7 +2319,7 @@ export class NeighborhoodDiorama {
   }
 
   private refreshAisle3DGoods(aisle: Aisle3D): void {
-    aisle.goodsGroup.clear();
+    disposeSceneChildren(aisle.goodsGroup);
     if (aisle.stockLeft <= 0) return;
 
     const visibleCount = Math.min(4, Math.ceil((aisle.stockLeft / aisle.maxStock) * 4));
@@ -2383,7 +2405,7 @@ export class NeighborhoodDiorama {
     group.add(base, strap1, strap2, clasp, lid, beacon);
     group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = false;
         o.receiveShadow = true;
       }
     });
@@ -2571,6 +2593,7 @@ export class NeighborhoodDiorama {
 
       grabbed += 1;
       aisle.stockLeft -= 1;
+      gameStore.setShopShelfStock(aisle.id, aisle.stockLeft);
       sfx.playPop(this.popStep++);
 
       // Launch 3D miniature product directly into the rolling shopping cart!
@@ -2627,6 +2650,8 @@ export class NeighborhoodDiorama {
 
     if (this.activeAlarm) {
       this.scene.remove(this.activeAlarm.mesh, this.activeAlarm.ring);
+      disposeObject3D(this.activeAlarm.mesh);
+      disposeObject3D(this.activeAlarm.ring);
     }
 
     sfx.playAlarm();
@@ -2654,14 +2679,11 @@ export class NeighborhoodDiorama {
     this.batCooldown = 0.45;
     sfx.playBonk();
 
-    const slash = new THREE.Mesh(
-      new THREE.RingGeometry(0.6, 1.48, 22),
-      new THREE.MeshBasicMaterial({ color: 0xfff0b5, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
-    );
-    slash.rotation.x = -Math.PI / 2;
-    slash.position.set(this.playerGroup.position.x, 0.55, this.playerGroup.position.z);
-    this.scene.add(slash);
-    window.setTimeout(() => this.scene.remove(slash), 160);
+    if (this.batSlashMesh) {
+      this.batSlashMesh.position.set(this.playerGroup.position.x, 0.55, this.playerGroup.position.z);
+      this.batSlashMesh.visible = true;
+      this.batSlashTimer = 0.16;
+    }
 
     for (const z of this.zombies) {
       if (!z.group.visible) continue;
@@ -2935,6 +2957,7 @@ export class NeighborhoodDiorama {
   }
 
   private syncStreetLampBulbs(nowSec: number): void {
+    if (!this.weatherCtrl) return;
     const mode = this.weatherCtrl.getMode();
     for (let i = 0; i < this.streetLights.length; i++) {
       const pt = this.streetLights[i];
@@ -2959,6 +2982,7 @@ export class NeighborhoodDiorama {
   }
 
   private updateShopCutawaysAndAmbient(dt: number, nowSec: number): void {
+    let brightestShop: ShopRuntime3D | null = null;
     for (const shop of this.shops) {
       const targetReveal = this.activeShop === shop.def.id ? 1 : 0;
       shop.revealProgress = THREE.MathUtils.lerp(shop.revealProgress, targetReveal, Math.min(1, dt * 7.8));
@@ -2981,13 +3005,10 @@ export class NeighborhoodDiorama {
           entry.mat.transparent = entry.baseTransparent || ease > 0.01;
           entry.mat.depthWrite = !entry.baseTransparent && ease < 0.08;
         }
+      }
 
-        // Turn ON active shop's 2 interior PointLights, OFF the other 2 shops for blazing 60fps!
-        const lightsOn = r > 0.02;
-        shop.interiorLights[0].visible = lightsOn;
-        shop.interiorLights[1].visible = lightsOn;
-        shop.interiorLights[0].intensity = shop.interiorBaseIntensities[0] * ease;
-        shop.interiorLights[1].intensity = shop.interiorBaseIntensities[1] * ease;
+      if (!brightestShop || shop.revealProgress > brightestShop.revealProgress) {
+        brightestShop = shop;
       }
 
       // Spin rooftop HVAC fans & exhaust vents when roof is visible
@@ -2999,6 +3020,22 @@ export class NeighborhoodDiorama {
           shop.neonCross.rotation.y = Math.sin(nowSec * 1.2) * 0.22;
         }
       }
+    }
+
+    // Drive the 2 pooled interior PointLights smoothly via intensity (never toggling .visible!)
+    if (brightestShop && brightestShop.revealProgress > 0.005) {
+      const r = brightestShop.revealProgress;
+      const ease = r * r * (3 - 2 * r);
+      this.shopFrontLight.position.set(brightestShop.def.centerX, 2.75, brightestShop.def.centerZ + 1.35);
+      this.shopFrontLight.color.setHex(brightestShop.interiorLightColors[0]);
+      this.shopFrontLight.intensity = brightestShop.interiorBaseIntensities[0] * ease;
+
+      this.shopBackLight.position.set(brightestShop.def.centerX, 2.65, brightestShop.def.centerZ - 2.15);
+      this.shopBackLight.color.setHex(brightestShop.interiorLightColors[1]);
+      this.shopBackLight.intensity = brightestShop.interiorBaseIntensities[1] * ease;
+    } else {
+      this.shopFrontLight.intensity = 0;
+      this.shopBackLight.intensity = 0;
     }
 
     // Gentle hover animation on unclaimed blueprint beacons
@@ -3043,11 +3080,17 @@ export class NeighborhoodDiorama {
     const nowSec = performance.now() * 0.001;
 
     if (this.batCooldown > 0) this.batCooldown = Math.max(0, this.batCooldown - safeDt);
+    if (this.batSlashTimer > 0) {
+      this.batSlashTimer = Math.max(0, this.batSlashTimer - safeDt);
+      if (this.batSlashTimer <= 0 && this.batSlashMesh) {
+        this.batSlashMesh.visible = false;
+      }
+    }
     if (this.playerInvuln > 0) this.playerInvuln = Math.max(0, this.playerInvuln - safeDt);
 
     // 0. Live weather mode sync (transforms 3D street weather & Hilltop Fortress Vista live on day advance!)
     const weatherMode = gameStore.getWeatherVisualMode();
-    if (this.weatherCtrl.getMode() !== weatherMode) {
+    if (this.weatherCtrl && this.weatherCtrl.getMode() !== weatherMode) {
       this.weatherCtrl.setMode(weatherMode);
     }
     if (this.lastHilltopWeatherMode !== weatherMode) {
@@ -3063,7 +3106,7 @@ export class NeighborhoodDiorama {
 
     // 2. Live location tracking, 3D weather simulation & roof-cutaway reveals
     this.syncPlayerLocation();
-    this.weatherCtrl.update(safeDt, true);
+    this.weatherCtrl?.update(safeDt, true);
     this.updateShopCutawaysAndAmbient(safeDt, nowSec);
 
     // 3. Flying items into shopping cart + aisle squash-bounce
@@ -3078,6 +3121,7 @@ export class NeighborhoodDiorama {
       f.mesh.rotation.y += safeDt * 10;
       if (u >= 1) {
         this.scene.remove(f.mesh);
+        disposeObject3D(f.mesh);
         this.flyingItems.splice(i, 1);
       }
     }
@@ -3100,6 +3144,8 @@ export class NeighborhoodDiorama {
       (this.activeAlarm.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - (pulse - 1) * 0.32);
       if (this.activeAlarm.timer <= 0) {
         this.scene.remove(this.activeAlarm.mesh, this.activeAlarm.ring);
+        disposeObject3D(this.activeAlarm.mesh);
+        disposeObject3D(this.activeAlarm.ring);
         this.activeAlarm = null;
       }
     }
@@ -3183,9 +3229,12 @@ export class NeighborhoodDiorama {
       }
     }
 
-    // 6. Contextual interaction & shortcuts
+    // 6. Contextual interaction (deduplicated to avoid 60fps DOM writes) & shortcuts
     const nearest = this.findNearestAction(weatherMode);
-    gameEvents.emit('context-hint', nearest.hint);
+    if (nearest.hint !== this.lastContextHint) {
+      this.lastContextHint = nearest.hint;
+      gameEvents.emit('context-hint', nearest.hint);
+    }
 
     if (input.interactPressed) nearest.action?.();
     if (input.alarmPressed) this.throwAlarmDecoy();
@@ -3322,5 +3371,20 @@ export class NeighborhoodDiorama {
         ? '雨夜商业街零元购：避开街头慢速丧尸，直接走进【超市 / 24H药房 / 五金建材】大门掀开屋顶搜刮！（[Q] 闹钟 · [F] 球棒）'
         : '微缩商业街自由探索：推车向右逛【仓储超市 / 24H药房 / 五金建材】，走进任意大门即自动掀开屋顶入内扫货！',
     };
+  }
+
+  public dispose(): void {
+    this.weatherCtrl?.dispose();
+    this.weatherCtrl = null;
+    if (this.activeAlarm) {
+      disposeObject3D(this.activeAlarm.mesh);
+      disposeObject3D(this.activeAlarm.ring);
+      this.activeAlarm = null;
+    }
+    for (const f of this.flyingItems) {
+      disposeObject3D(f.mesh);
+    }
+    this.flyingItems.length = 0;
+    disposeSceneChildren(this.scene);
   }
 }

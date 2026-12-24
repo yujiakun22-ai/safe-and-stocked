@@ -37,6 +37,7 @@ type EventMap = {
   'scene-transition': { to: SceneKey; label: string };
   'open-weather-modal': void;
   'disaster-settled': DisasterSettlement;
+  'modal-lock-change': boolean;
 };
 
 type Handler<T> = (payload: T) => void;
