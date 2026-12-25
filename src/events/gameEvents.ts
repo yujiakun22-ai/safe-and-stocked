@@ -15,6 +15,14 @@ export interface DayAdvancePayload {
   settlement?: DisasterSettlement | null;
 }
 
+export interface CombatHudState {
+  attackCdRatio: number;
+  blockCdRatio: number;
+  blocking: boolean;
+  alarmCdRatio: number;
+  nearbyDroppedCount: number;
+}
+
 type EventMap = {
   'open-inspector': string;
   'close-inspector': void;
@@ -38,6 +46,10 @@ type EventMap = {
   'open-weather-modal': void;
   'disaster-settled': DisasterSettlement;
   'modal-lock-change': boolean;
+  'open-gear-shop': void;
+  'combat-hud-state': CombatHudState;
+  'trigger-combat-action': 'attack' | 'block' | 'alarm';
+  'world-chip-click': string;
 };
 
 type Handler<T> = (payload: T) => void;

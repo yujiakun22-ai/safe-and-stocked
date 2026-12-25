@@ -13,67 +13,72 @@
   </head>
   <body>
     <div id="app-shell">
-      <!-- Top Cozy Security Dashboard -->
+      <!-- Top Cozy Security Dashboard (Compact Single-Row <=48px) -->
       <header id="top-hud">
         <div class="hud-left">
           <div class="brand-badge">
             <span class="brand-title">SAFE &amp; STOCKED</span>
-            <span id="phase-pill" class="phase-pill phase-pre">Day -3 · 灾前疯抢</span>
+            <span id="phase-pill" class="phase-pill phase-pre" title="Day -3 · 灾前疯抢">D-3 灾前</span>
             <button
               id="weather-pill"
               class="weather-pill weather-clear"
               type="button"
               title="查看末日气象站、天灾预警与满仓认证勋章"
             >
-              🌤️ 灾前晴朗
+              🌤️ 晴朗
             </button>
           </div>
 
-          <div id="safe-days-card" class="stat-pill stat-hero" title="根据安全屋现有食物与饮水动态计算">
-            <span class="stat-label">预计安心躺平</span>
-            <span id="stat-days" class="stat-value">0.0 天</span>
+          <div id="safe-days-card" class="stat-pill stat-hero" title="预计安心躺平天数：根据安全屋现有食物与饮水动态计算">
+            <span class="stat-label">躺平</span>
+            <span id="stat-days" class="stat-value">0.0天</span>
           </div>
 
-          <div class="stat-pill" title="双门冰柜保鲜供电储备">
-            <span class="stat-icon">⚡</span>
-            <span id="stat-power" class="stat-value">0天</span>
+          <div class="stat-pill stat-cluster" aria-label="安全屋核心状态">
+            <span class="stat-seg" title="双门冰柜保鲜供电储备">
+              <span class="stat-icon">⚡</span>
+              <span id="stat-power" class="stat-value">0天</span>
+            </span>
+            <span class="stat-seg-div" aria-hidden="true"></span>
+            <span class="stat-seg" title="安全屋净水与饮品储备">
+              <span class="stat-icon">💧</span>
+              <span id="stat-water" class="stat-value">0天</span>
+            </span>
+            <span class="stat-seg-div" aria-hidden="true"></span>
+            <span class="stat-seg" title="吃火锅、喝冰可乐、撸橘猫可大幅提升幸福度">
+              <span class="stat-icon">🍲</span>
+              <span id="stat-mood" class="stat-value">80%</span>
+            </span>
+            <span class="stat-seg-div" aria-hidden="true"></span>
+            <span
+              id="cozy-pill"
+              class="stat-seg stat-seg-cozy"
+              title="安全屋温馨舒适度：每摆设家具装饰都会提升，放大火锅/泡澡/撸猫心情收益"
+            >
+              <span class="stat-icon">🛋️</span>
+              <span id="stat-cozy" class="stat-value">0</span>
+            </span>
           </div>
 
-          <div class="stat-pill" title="安全屋净水与饮品储备">
-            <span class="stat-icon">💧</span>
-            <span id="stat-water" class="stat-value">0天</span>
-          </div>
-
-          <div class="stat-pill" title="吃火锅、喝冰可乐、撸橘猫可大幅提升幸福度">
-            <span class="stat-icon">🍲</span>
-            <span id="stat-mood" class="stat-value">80%</span>
-          </div>
-
-          <div
-            id="cozy-pill"
-            class="stat-pill stat-cozy"
-            title="安全屋温馨舒适度：每摆设家具装饰都会提升，放大火锅/泡澡/撸猫心情收益"
-          >
-            <span class="stat-icon">🛋️</span>
-            <span class="stat-cozy-label">舒适度</span>
-            <span id="stat-cozy" class="stat-value">0</span>
-          </div>
-
-          <div class="stat-pill" title="已收集解锁的物资种类">
-            <span class="stat-icon">📖</span>
-            <span id="stat-codex" class="stat-value">0/38</span>
-          </div>
-
-          <div id="cash-pill" class="stat-pill stat-cash" title="灾前采购资金">
+          <div id="cash-pill" class="stat-pill stat-cash" title="可用资金（灾前采购与商业街装备铺通用）">
             <span class="stat-icon">¥</span>
             <span id="stat-cash" class="stat-value">12,000</span>
           </div>
+
+          <button
+            id="scraped-pill"
+            type="button"
+            class="scraped-pill hidden"
+            title="轻度擦伤（移速 -18%）：在安全屋点击即可前往 1F 医药柜治疗"
+          >
+            🩹 擦伤
+          </button>
         </div>
 
         <div class="hud-actions">
           <div id="cart-pill" class="cart-pill" title="当前推车/背包携带物资量">
             <span>🛒</span>
-            <span id="stat-cart">0 / 36</span>
+            <span id="stat-cart">0/36</span>
             <button
               id="btn-clear-cart"
               type="button"
@@ -83,20 +88,70 @@
               🧹 清理
             </button>
           </div>
-          <button id="btn-stock-all" class="px-btn px-btn-gold" title="安全屋内按 R 一键自动分拣上架">
-            📦 一键上架 <kbd>R</kbd>
+          <button id="btn-stock-all" class="px-btn px-btn-gold hud-home-only" title="安全屋内按 R 一键自动分拣上架">
+            📦 <span class="btn-label">上架</span> <kbd>R</kbd>
           </button>
-          <button id="btn-decor" class="px-btn px-btn-decor" title="按 B 开启/关闭安全屋装扮工坊（摆放家具、地毯与灯牌）">
-            🛋️ 装扮 <kbd>B</kbd>
+          <button
+            id="btn-decor"
+            class="px-btn px-btn-decor hud-home-only"
+            title="按 B 开启/关闭安全屋装扮工坊（摆放家具、地毯与灯牌）"
+          >
+            🛋️ <span class="btn-label">装扮</span> <kbd>B</kbd>
+          </button>
+          <button
+            id="btn-gear"
+            class="px-btn px-btn-gear"
+            title="按 G 打开铁匠铺防身装备铺（查看/购买/切换非枪支近战武器、防暴护甲与发条闹钟）"
+          >
+            🛠️ <span class="btn-label">装备</span> <kbd>G</kbd>
+          </button>
+          <button
+            id="btn-combat-attack"
+            type="button"
+            class="px-btn px-btn-combat px-btn-attack hud-combat-only hidden"
+            title="按 F 挥击当前近战冷兵器击退并眩晕前方丧尸"
+          >
+            <span id="cd-combat-attack" class="skill-cd-fill" style="width: 0%"></span>
+            <span class="skill-btn-inner">
+              <span id="combat-attack-icon">🏏</span>
+              <span class="btn-label">挥击</span>
+              <kbd>F</kbd>
+            </span>
+          </button>
+          <button
+            id="btn-combat-block"
+            type="button"
+            class="px-btn px-btn-combat px-btn-block hud-combat-only hidden"
+            title="按 Space 主动举盾格挡 1.0 秒，受击触发金色完美弹反震晕周围丧尸（无伤零掉货）"
+          >
+            <span id="cd-combat-block" class="skill-cd-fill" style="width: 0%"></span>
+            <span class="skill-btn-inner">
+              <span>🛡️</span>
+              <span id="combat-block-label">弹反</span>
+              <kbd class="kbd-space">Spc</kbd>
+            </span>
+          </button>
+          <button
+            id="btn-combat-alarm"
+            type="button"
+            class="px-btn px-btn-combat px-btn-alarm hud-combat-only hidden"
+            title="按 Q 抛出引怪发条闹钟吸引丧尸（无闹钟时扔应急小石子）"
+          >
+            <span id="cd-combat-alarm" class="skill-cd-fill" style="width: 0%"></span>
+            <span class="skill-btn-inner">
+              <span id="combat-alarm-label">⏰ ×0</span>
+              <kbd>Q</kbd>
+            </span>
           </button>
           <button id="btn-phone" class="px-btn px-btn-warm" title="按 P 打开手机采购或变卖闲置">
-            📱 手机网购 <kbd>P</kbd>
+            📱 <span class="btn-label">网购</span> <kbd>P</kbd>
           </button>
           <button id="btn-codex" class="px-btn" title="按 Tab 查看全物资图鉴与总库存">
-            📖 图鉴 <kbd>Tab</kbd>
+            📖 <span class="btn-label-wide">图鉴</span><span id="stat-codex" class="btn-badge">0/38</span>
+            <kbd>Tab</kbd>
           </button>
-          <button id="btn-next-day" class="px-btn px-btn-night" title="睡一觉推进到明天（次日快递到门 / 逐步进入末日）">
-            🌙 推进明天
+          <button id="btn-next-day" class="px-btn px-btn-night" title="睡一觉推进到明天（逐步进入末日与五大天灾）">
+            🌙 <span class="btn-label">明天</span>
           </button>
           <button id="btn-sound" class="px-btn px-btn-icon" title="切换像素音效">🔊</button>
         </div>
@@ -120,6 +175,16 @@
                 <span id="inspector-subtitle" class="inspector-subtitle">❄️ 恒温通电保鲜中</span>
               </div>
               <button id="btn-close-inspector" class="px-btn px-btn-icon" title="关闭特写面板 (Esc)">✕</button>
+            </div>
+
+            <div id="inspector-med-banner" class="inspector-med-banner hidden">
+              <div class="med-banner-info">
+                <span class="med-banner-title">🩹 身上有轻度擦伤（移速 -18%）</span>
+                <span id="inspector-med-count" class="med-banner-sub">可用医用物资 ×0</span>
+              </div>
+              <button id="btn-treat-scrape" type="button" class="px-btn px-btn-sm med-treat-btn">
+                🩹 处理轻度擦伤
+              </button>
             </div>
 
             <div id="inspector-cabinet" class="cabinet-shell cabinet-freezer">
@@ -317,6 +382,44 @@
             <button id="btn-room-event-barter" type="button" class="room-event-btn room-event-btn-barter"></button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Non-Firearm Defense Gear & Hardware Armory Modal -->
+    <div id="gear-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="铁匠铺防身装备铺">
+      <div class="pixel-modal gear-modal-box">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-emoji">🛠️</span>
+            <div>
+              <h2>铁匠铺防身装备铺 · DIY 冷兵器与防暴护甲</h2>
+              <p id="gear-status-line" class="modal-sub">严禁热兵器 · 用 DIY 防身器具与主动弹反优雅护航每次扫货！</p>
+            </div>
+          </div>
+          <button id="btn-close-gear" type="button" class="px-btn px-btn-icon" title="关闭 (Esc / G)">✕</button>
+        </div>
+
+        <div id="gear-location-bar" class="gear-location-bar"></div>
+
+        <div class="gear-modal-body">
+          <section class="gear-section">
+            <div class="gear-section-head">
+              <span class="gear-section-title">⚔️ 非枪支近战武器</span>
+              <span class="gear-section-hint">商业街按 <kbd>F</kbd> 扇形挥击击退/眩晕丧尸</span>
+            </div>
+            <div id="gear-weapons-grid" class="gear-grid"></div>
+          </section>
+
+          <section class="gear-section">
+            <div class="gear-section-head">
+              <span class="gear-section-title">🛡️ DIY 防暴护甲套装</span>
+              <span class="gear-section-hint">护盾自动吸收抓击并反震 · 按 <kbd>Space</kbd> 举盾触发金色完美弹反</span>
+            </div>
+            <div id="gear-armors-grid" class="gear-grid"></div>
+          </section>
+        </div>
+
+        <div id="gear-modal-footer" class="gear-modal-footer"></div>
       </div>
     </div>
 

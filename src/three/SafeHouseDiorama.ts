@@ -9,6 +9,7 @@ import { ROOM_MAP, getRoomAtPosition, type RoomId, type SafeHouseFloor } from '.
 import { gameEvents } from '../events/gameEvents';
 import { gameStore, type StockTransfer } from '../state/gameStore';
 import {
+  attachSurvivorGear,
   createDeliveryParcel,
   createHotpotTableSet,
   createHydroponicRack,
@@ -20,6 +21,7 @@ import {
   createToyZombie,
   createUtilityMachinery,
   createWorkshopStation,
+  type SurvivorGearRig,
 } from './actors';
 import { DecorationRenderer, type DecorHitTarget } from './DecorationRenderer';
 import { disposeObject3D, disposeSceneChildren } from './dispose';
@@ -38,6 +40,7 @@ export interface WorldLabelDef {
   position: THREE.Vector3;
   text: string;
   className?: string;
+  clickable?: boolean;
 }
 
 export interface InteractiveTarget {
@@ -226,6 +229,7 @@ export class SafeHouseDiorama {
   private lastContextHint = '';
 
   private playerGroup!: THREE.Group;
+  private gearRig!: SurvivorGearRig;
   private cartCtrl!: { group: THREE.Group; setFillTier: (tier: 0 | 1 | 2) => void };
   private catGroup!: THREE.Group;
   private hotpotGroup!: THREE.Group;
@@ -2271,6 +2275,7 @@ export class SafeHouseDiorama {
 
   private buildPlayerAndCart(): void {
     this.playerGroup = createToySurvivor();
+    this.gearRig = attachSurvivorGear(this.playerGroup);
     this.scene.add(this.playerGroup);
 
     this.cartCtrl = createToyShoppingCart();
@@ -2365,15 +2370,23 @@ export class SafeHouseDiorama {
           c3d.itemsGroup.add(m);
         }
       } else {
-        const shelfYs = c3d.def.kind === 'hardware' ? [1.48, 0.84] : [1.56, 0.89, 0.22];
+        const shelfYs = c3d.def.kind === 'hardware' ? [1.48, 0.84, 0.22] : [1.56, 0.89, 0.22];
         const maxPerRow = c3d.def.kind === 'snack' || c3d.def.kind === 'hardware' ? 3 : 4;
         const rowCounters = [0, 0, 0];
         for (const v of visualList) {
-          const r = Math.min(shelfYs.length - 1, v.row);
+          let r = Math.min(shelfYs.length - 1, v.row);
+          if (c3d.def.kind === 'hardware') {
+            while (r < shelfYs.length && rowCounters[r] >= maxPerRow) r++;
+            if (r >= shelfYs.length) {
+              r = rowCounters.findIndex((cnt) => cnt < maxPerRow);
+            }
+            if (r < 0) continue;
+          } else if (rowCounters[r] >= maxPerRow) {
+            continue;
+          }
           const idx = rowCounters[r]++;
-          if (idx >= maxPerRow) continue;
           const m = createItemModel(v.itemId);
-          const scale = c3d.def.kind === 'hardware' ? 0.74 : c3d.def.kind === 'snack' ? 0.62 : 0.68;
+          const scale = c3d.def.kind === 'hardware' ? 0.72 : c3d.def.kind === 'snack' ? 0.62 : 0.68;
           m.scale.setScalar(scale);
           const spacing = maxPerRow === 3 ? 0.44 : 0.42;
           const startX = -((maxPerRow - 1) * spacing) / 2;
@@ -2383,9 +2396,12 @@ export class SafeHouseDiorama {
       }
     }
 
-    // 2. Cart cargo visual tier
+    // 2. Cart cargo visual tier + survivor 3D weapon / armor / scrape band-aid sync
     const cartCount = gameStore.getCartCount();
     this.cartCtrl.setFillTier(cartCount === 0 ? 0 : cartCount < 10 ? 1 : 2);
+    this.gearRig.setWeapon(state.equippedWeapon);
+    this.gearRig.setArmor(state.equippedArmor);
+    this.gearRig.setScraped(state.scraped);
 
     // 3. Dirty-checked porch express delivery cardboard parcels on 1F Airlock Unloading Bay
     const porchSig = state.porchBoxes.map((b) => `${b.id}:${b.label}`).join('|');
@@ -2830,8 +2846,55 @@ export class SafeHouseDiorama {
     }
   }
 
+  public handleWorldChipClick(chipId: string): boolean {
+    if (chipId.startsWith('decor-slot-')) {
+      const slotId = chipId.slice('decor-slot-'.length);
+      this.handleDecorClick({ kind: 'slot', slotId });
+      return true;
+    }
+
+    if (chipId.startsWith('lbl_')) {
+      const key = chipId.slice('lbl_'.length);
+      const container = this.containers3D.get(key);
+      if (container) {
+        this.handleObjectClick({ type: 'container', id: key, object: container.group });
+        return true;
+      }
+
+      switch (key) {
+        case 'door':
+          this.handleObjectClick({ type: 'door', id: 'door', object: this.doorGroup });
+          return true;
+        case 'peephole':
+          this.handleObjectClick({ type: 'peephole', id: 'peephole', object: this.securityMonitorGroup });
+          return true;
+        case 'porch':
+          this.unboxPorchCrate();
+          return true;
+        case 'greenhouse':
+          this.triggerHarvestGreenhouse();
+          return true;
+        case 'workbench':
+          this.triggerWorkbenchUpgrade();
+          return true;
+        case 'radio':
+          this.handleObjectClick({ type: 'radio', id: 'radio', object: this.workshopGroup });
+          return true;
+        case 'bath':
+          this.triggerHotBath();
+          return true;
+        case 'elevator_ground':
+        case 'elevator_basement':
+          this.triggerElevator();
+          return true;
+      }
+    }
+
+    return false;
+  }
+
   public getWorldLabels(): WorldLabelDef[] {
-    // In Decor Mode, display ONLY clean glowing decoration slot chips so the room stays clutter-free!
+    // In Decor Mode, display ONLY clean glowing decoration pin chips so the room stays clutter-free!
     if (this.decorRenderer.isDecorMode()) {
       return this.decorRenderer.getWorldLabels(this.activeFloor);
     }
@@ -2839,7 +2902,7 @@ export class SafeHouseDiorama {
     const labels: WorldLabelDef[] = [];
     const state = gameStore.getState();
 
-    // 1. Storage container chips for the active floor ONLY
+    // 1. Storage container chips for the active floor ONLY (all clickable!)
     for (const [id, c3d] of this.containers3D.entries()) {
       if (c3d.floor !== this.activeFloor) continue;
       const used = gameStore.getContainerCount(id);
@@ -2856,11 +2919,20 @@ export class SafeHouseDiorama {
                 : c3d.def.kind === 'bath'
                   ? 2.38
                   : 2.55;
+      const medScrapeTag = id === 'med_1' && state.scraped ? ' 🩹可疗伤' : '';
       labels.push({
         id: `lbl_${id}`,
         position: c3d.basePos.clone().add(new THREE.Vector3(0, topY, 0)),
-        text: `${c3d.def.shortName} ${used}/${c3d.def.capacity}`,
-        className: tier >= 3 ? 'chip-full' : c3d.def.kind === 'freezer' ? 'chip-ice' : undefined,
+        text: `${c3d.def.shortName} ${used}/${c3d.def.capacity}${medScrapeTag}`,
+        className:
+          id === 'med_1' && state.scraped
+            ? 'chip-door'
+            : tier >= 3
+              ? 'chip-full'
+              : c3d.def.kind === 'freezer'
+                ? 'chip-ice'
+                : undefined,
+        clickable: true,
       });
     }
 
@@ -2871,6 +2943,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-11.2, 3.65, 3.15),
         text: isApoc ? '⚠️ 下山零元购' : '⛰️ 下山进镇',
         className: isApoc ? 'chip-apoc' : 'chip-door',
+        clickable: true,
       });
 
       labels.push({
@@ -2878,6 +2951,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-8.35, 2.1, 0.65),
         text: state.peepholeUsedToday ? '👁️ 猫眼已巡' : '👁️ 防盗猫眼',
         className: state.peepholeUsedToday ? undefined : 'chip-ice',
+        clickable: true,
       });
 
       if (state.porchBoxes.length > 0) {
@@ -2885,6 +2959,7 @@ export class SafeHouseDiorama {
           id: 'lbl_porch',
           position: new THREE.Vector3(this.porchBayPos.x, 1.55, this.porchBayPos.z),
           text: `📦 待拆快递 ×${state.porchBoxes.length}`,
+          clickable: true,
         });
       }
 
@@ -2893,6 +2968,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(5.35, this.loftElevation + 2.75, -4.35),
         text: state.harvestedToday ? '🌱 今日已采摘' : '🌱 2F 采摘鲜蔬',
         className: state.harvestedToday ? undefined : 'chip-full',
+        clickable: true,
       });
 
       labels.push({
@@ -2900,6 +2976,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-5.45, 1.8, -2.95),
         text: state.cartUpgradeLevel < 2 ? '🔧 扩容工作台' : '🔧 改装闹钟',
         className: state.cartUpgradeLevel < 2 ? 'chip-full' : undefined,
+        clickable: true,
       });
 
       labels.push({
@@ -2907,6 +2984,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-4.15, 2.38, -3.55),
         text: state.radioUsedToday ? '📻 电台已听' : '📻 末日电台',
         className: state.radioUsedToday ? undefined : 'chip-full',
+        clickable: true,
       });
 
       labels.push({
@@ -2914,6 +2992,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(7.65, 1.98, 3.35),
         text: state.bathedToday ? '🛁 今日已泡澡' : '🛁 泡热水澡',
         className: state.bathedToday ? undefined : 'chip-door',
+        clickable: true,
       });
 
       labels.push({
@@ -2921,6 +3000,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-1.55, 2.95, -3.45),
         text: '⬇ B1 地下战备库 [E]',
         className: 'chip-ice',
+        clickable: true,
       });
     } else {
       labels.push({
@@ -2928,6 +3008,7 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-6.8, 2.95, 2.8),
         text: '⬆ 返回 1F 生活层 [E]',
         className: 'chip-ice',
+        clickable: true,
       });
     }
 
@@ -3211,8 +3292,9 @@ export class SafeHouseDiorama {
       );
     }
 
-    // 2. Dynamic Wall Cutaway (Zero Occlusion!)
+    // 2. Dynamic Wall Cutaway (Zero Occlusion!) + Survivor 3D Gear idle animation
     this.updateCutawayWalls(dt);
+    this.gearRig.update(dt);
 
     // 3. DecorationRenderer per-frame animations (flames, vinyl spin, arcade glow, lucky cat, slot rings)
     this.decorRenderer.update(dt, this.activeFloor);
@@ -3621,6 +3703,15 @@ export class SafeHouseDiorama {
     }
 
     if (closest) {
+      if (closest.def.id === 'med_1' && state.scraped) {
+        return {
+          hint: `[E / 点击] 打开【${closest.def.name}】一键处理 🩹 轻度擦伤（消耗 1 份医用物资并+心情！）`,
+          action: () => {
+            sfx.playOpenFridge();
+            gameEvents.emit('open-inspector', closest!.def.id);
+          },
+        };
+      }
       const hasMatch = Object.keys(state.cart).some(
         (id) => ITEM_MAP[id as keyof typeof ITEM_MAP]?.category === closest!.def.kind
       );

@@ -165,7 +165,7 @@ export const SHOP_BUILDINGS: ShopBuildingDef[] = [
     doorLocalX: 0,
     doorWidth: 1.8,
     backroomZ: -2.9,
-    description: '霓虹绿十字全天常亮，货架备齐防毒口罩、复合维C、消毒喷雾与橘猫驱虫膏，后仓药柜还藏着每日家居蓝图！',
+    description: '霓虹绿十字全天常亮，前厅常备急救箱、防毒口罩、复合维C与消毒喷雾，后仓处方恒温药库独占特效广谱消炎药与每日家居蓝图！',
     blueprintPool: ['acc_aroma_lamp', 'acc_mushroom_lamp', 'rug_matcha', 'acc_lucky_cat'],
     aisles: [
       {
@@ -179,11 +179,11 @@ export const SHOP_BUILDINGS: ShopBuildingDef[] = [
       },
       {
         id: 'ph_mask',
-        label: '防毒消炎专柜',
+        label: '防毒防护专柜',
         kind: 'med',
         localX: 1.65,
         localZ: 2.15,
-        items: ['n95_mask', 'antibiotics', 'disinfectant'],
+        items: ['n95_mask', 'vitamin_pack', 'disinfectant'],
         maxStock: 10,
       },
       {
@@ -226,7 +226,7 @@ export const SHOP_BUILDINGS: ShopBuildingDef[] = [
     doorLocalX: 0,
     doorWidth: 2.2,
     backroomZ: -2.9,
-    description: '堆满太阳能光伏板、装甲门钢板、工具箱与装潢建材的硬核五金店，后仓还可免费领取工坊装修蓝图！',
+    description: '堆满太阳能光伏板、装甲门钢板、装潢建材与 DIY 防身装备铺的硬核五金店，可购置冷兵器与防暴护甲，后仓还有免费装修蓝图！',
     blueprintPool: ['wall_pegboard', 'furn_fireplace', 'wall_neon_stocked', 'rug_industrial', 'furn_arcade'],
     aisles: [
       {

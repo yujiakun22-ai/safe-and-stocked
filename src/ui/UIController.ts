@@ -9,11 +9,19 @@ import {
   DECOR_SLOT_MAP,
   type DecorInteractionKind,
 } from '../data/decorations';
+import {
+  ALARM_PACK_PRICE,
+  ALARM_PACK_QTY,
+  ARMOR_MAP,
+  ARMORS,
+  WEAPON_MAP,
+  WEAPONS,
+} from '../data/gear';
 import { DISASTERS, DISASTER_MAP } from '../data/disasters';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
 import { getRoomsByFloor, ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
-import { gameEvents, type DayAdvancePayload } from '../events/gameEvents';
+import { gameEvents, type CombatHudState, type DayAdvancePayload } from '../events/gameEvents';
 import { gameStore, type CameraMode, type DerivedMetrics, type GameState, type SceneKey } from '../state/gameStore';
 
 type RoomEventSource = 'peephole' | 'radio';
@@ -81,9 +89,16 @@ export class UIController {
   private activeContainerId: string | null = null;
   private selectedInspectorItemId: ItemId | null = null;
   private inspectorTabsBuilt = false;
-  private initialInspectorOpened = false;
   private modalLocked = false;
+  private gearClosedAt = 0;
   private activeToasts: ActiveToast[] = [];
+  private combatHudState: CombatHudState = {
+    attackCdRatio: 0,
+    blockCdRatio: 0,
+    blocking: false,
+    alarmCdRatio: 0,
+    nearbyDroppedCount: 0,
+  };
 
   private activePhoneTab: PhoneTab = 'shop';
   private activeFloor: SafeHouseFloor = gameStore.getState().safeHouseFloor;
@@ -117,6 +132,7 @@ export class UIController {
   private elStatCodex = document.getElementById('stat-codex')!;
   private elStatCash = document.getElementById('stat-cash')!;
   private elCashPill = document.getElementById('cash-pill')!;
+  private elScrapedPill = document.getElementById('scraped-pill') as HTMLButtonElement;
   private elCartPill = document.getElementById('cart-pill')!;
   private elStatCart = document.getElementById('stat-cart')!;
   private elBtnClearCart = document.getElementById('btn-clear-cart') as HTMLButtonElement;
@@ -129,6 +145,9 @@ export class UIController {
   private elInspectorTabs = document.getElementById('inspector-tabs')!;
   private elInspectorTitle = document.getElementById('inspector-title')!;
   private elInspectorSubtitle = document.getElementById('inspector-subtitle')!;
+  private elInspectorMedBanner = document.getElementById('inspector-med-banner')!;
+  private elInspectorMedCount = document.getElementById('inspector-med-count')!;
+  private elBtnTreatScrape = document.getElementById('btn-treat-scrape') as HTMLButtonElement;
   private elInspectorCabinet = document.getElementById('inspector-cabinet')!;
   private elInspectorTiers = document.getElementById('inspector-tiers')!;
   private elInspectorFillLabel = document.getElementById('inspector-fill-label')!;
@@ -179,6 +198,12 @@ export class UIController {
   private elRoomEventNarrative = document.getElementById('room-event-narrative')!;
   private elBtnRoomEventRefuse = document.getElementById('btn-room-event-refuse') as HTMLButtonElement;
   private elBtnRoomEventBarter = document.getElementById('btn-room-event-barter') as HTMLButtonElement;
+  private elGearModal = document.getElementById('gear-modal')!;
+  private elGearStatusLine = document.getElementById('gear-status-line')!;
+  private elGearLocationBar = document.getElementById('gear-location-bar')!;
+  private elGearWeaponsGrid = document.getElementById('gear-weapons-grid')!;
+  private elGearArmorsGrid = document.getElementById('gear-armors-grid')!;
+  private elGearModalFooter = document.getElementById('gear-modal-footer')!;
   private elResetConfirmModal = document.getElementById('reset-confirm-modal')!;
 
   private elContextHint = document.getElementById('context-hint-text')!;
@@ -186,6 +211,16 @@ export class UIController {
   private elBtnTravel = document.getElementById('btn-travel') as HTMLButtonElement;
   private elBtnStockAll = document.getElementById('btn-stock-all') as HTMLButtonElement;
   private elBtnDecor = document.getElementById('btn-decor') as HTMLButtonElement;
+  private elBtnGear = document.getElementById('btn-gear') as HTMLButtonElement;
+  private elBtnCombatAttack = document.getElementById('btn-combat-attack') as HTMLButtonElement;
+  private elBtnCombatBlock = document.getElementById('btn-combat-block') as HTMLButtonElement;
+  private elBtnCombatAlarm = document.getElementById('btn-combat-alarm') as HTMLButtonElement;
+  private elCdCombatAttack = document.getElementById('cd-combat-attack')!;
+  private elCdCombatBlock = document.getElementById('cd-combat-block')!;
+  private elCdCombatAlarm = document.getElementById('cd-combat-alarm')!;
+  private elCombatAttackIcon = document.getElementById('combat-attack-icon')!;
+  private elCombatBlockLabel = document.getElementById('combat-block-label')!;
+  private elCombatAlarmLabel = document.getElementById('combat-alarm-label')!;
   private elBtnPhone = document.getElementById('btn-phone') as HTMLButtonElement;
   private elBtnNextDay = document.getElementById('btn-next-day') as HTMLButtonElement;
   private elBtnSound = document.getElementById('btn-sound') as HTMLButtonElement;
@@ -231,6 +266,9 @@ export class UIController {
       if (!this.elWeatherModal.classList.contains('hidden')) {
         this.renderWeatherModal();
       }
+      if (!this.elGearModal.classList.contains('hidden')) {
+        this.renderGearModal();
+      }
     });
 
     gameEvents.on('textures-ready', () => {
@@ -238,12 +276,7 @@ export class UIController {
         this.buildInspectorTabs();
         this.inspectorTabsBuilt = true;
       }
-      if (!this.initialInspectorOpened) {
-        this.initialInspectorOpened = true;
-        if (!this.decorMode && gameStore.getState().currentScene === 'SafeHouseScene' && window.innerWidth >= 1060) {
-          this.openInspector('freezer_1');
-        }
-      } else if (this.activeContainerId) {
+      if (this.activeContainerId) {
         this.renderInspector(this.activeContainerId);
       }
       if (this.decorMode) {
@@ -258,6 +291,16 @@ export class UIController {
       if (!this.elWeatherModal.classList.contains('hidden')) {
         this.renderWeatherModal();
       }
+    });
+
+    gameEvents.on('open-gear-shop', () => {
+      if (performance.now() - this.gearClosedAt < 80) return;
+      this.openGearModal();
+    });
+
+    gameEvents.on('combat-hud-state', (hudState) => {
+      this.combatHudState = hudState;
+      this.renderCombatSkillCooldowns();
     });
 
     gameEvents.on('open-inspector', (containerId) => this.openInspector(containerId));
@@ -343,6 +386,7 @@ export class UIController {
       !this.elCodexModal.classList.contains('hidden') ||
       !this.elWeatherModal.classList.contains('hidden') ||
       !this.elRoomEventModal.classList.contains('hidden') ||
+      !this.elGearModal.classList.contains('hidden') ||
       !this.elResetConfirmModal.classList.contains('hidden') ||
       !this.elDayBanner.classList.contains('hidden')
     );
@@ -353,6 +397,7 @@ export class UIController {
     this.elBtnNextDay.disabled = dayBannerVisible;
 
     const blocked = this.isModalBlockingInput();
+    document.body.classList.toggle('modal-open', blocked);
     if (blocked !== this.modalLocked) {
       this.modalLocked = blocked;
       gameEvents.emit('modal-lock-change', blocked);
@@ -367,6 +412,42 @@ export class UIController {
   }
 
   private bindEvents(): void {
+    this.elScrapedPill.addEventListener('click', () => {
+      if (gameStore.getState().currentScene === 'SafeHouseScene') {
+        this.handleTreatScrape();
+      } else {
+        sfx.playPop(2);
+        this.showToast('🩹 轻度擦伤（移速 -18%）：返回山顶安全屋后点击顶部擦伤徽章或 1F 医药柜即可疗伤！');
+      }
+    });
+
+    this.elBtnTreatScrape.addEventListener('click', () => {
+      this.handleTreatScrape();
+    });
+
+    this.elBtnGear.addEventListener('click', () => this.toggleGearModal());
+    document.getElementById('btn-close-gear')!.addEventListener('click', () => this.closeGearModal());
+    this.elGearModal.addEventListener('click', (e) => {
+      if (e.target === this.elGearModal) {
+        this.closeGearModal();
+      }
+    });
+
+    this.elBtnCombatAttack.addEventListener('click', () => {
+      this.elBtnCombatAttack.blur();
+      gameEvents.emit('trigger-combat-action', 'attack');
+    });
+
+    this.elBtnCombatBlock.addEventListener('click', () => {
+      this.elBtnCombatBlock.blur();
+      gameEvents.emit('trigger-combat-action', 'block');
+    });
+
+    this.elBtnCombatAlarm.addEventListener('click', () => {
+      this.elBtnCombatAlarm.blur();
+      gameEvents.emit('trigger-combat-action', 'alarm');
+    });
+
     this.elBtnClearCart.addEventListener('click', (e) => {
       e.stopPropagation();
       const res = gameStore.clearCartOverflow();
@@ -571,8 +652,9 @@ export class UIController {
         if (e.key === 'Escape' || e.key === ' ' || e.code === 'Space' || e.key === 'Enter') {
           e.preventDefault();
           this.closeDayBanner();
-        } else if (e.key === 'p' || e.key === 'P' || e.key === 'Tab') {
+        } else if (e.key === 'p' || e.key === 'P' || e.key === 'g' || e.key === 'G' || e.key === 'Tab') {
           e.preventDefault();
+          e.stopImmediatePropagation();
         }
         return;
       }
@@ -581,8 +663,9 @@ export class UIController {
         if (e.key === 'Escape') {
           e.preventDefault();
           this.closeResetConfirmModal();
-        } else if (e.key === 'p' || e.key === 'P' || e.key === 'Tab') {
+        } else if (e.key === 'p' || e.key === 'P' || e.key === 'g' || e.key === 'G' || e.key === 'Tab') {
           e.preventDefault();
+          e.stopImmediatePropagation();
         }
         return;
       }
@@ -590,12 +673,18 @@ export class UIController {
       if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         this.togglePhoneModal();
+      } else if (e.key === 'g' || e.key === 'G') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.toggleGearModal();
       } else if (e.key === 'Tab') {
         e.preventDefault();
         this.toggleCodexModal();
       } else if (e.key === 'Escape') {
         if (!this.elRoomEventModal.classList.contains('hidden')) {
           this.closeRoomEventModal();
+        } else if (!this.elGearModal.classList.contains('hidden')) {
+          this.closeGearModal();
         } else if (!this.elWeatherModal.classList.contains('hidden')) {
           this.closeWeatherModal();
         } else if (!this.elPhoneModal.classList.contains('hidden')) {
@@ -676,28 +765,54 @@ export class UIController {
     }
   }
 
+  private renderCombatSkillCooldowns(): void {
+    const atkPct = Math.max(0, Math.min(100, Math.round(this.combatHudState.attackCdRatio * 100)));
+    const blkPct = Math.max(0, Math.min(100, Math.round(this.combatHudState.blockCdRatio * 100)));
+    const almPct = Math.max(0, Math.min(100, Math.round(this.combatHudState.alarmCdRatio * 100)));
+
+    this.elCdCombatAttack.style.width = `${atkPct}%`;
+    this.elCdCombatBlock.style.width = `${blkPct}%`;
+    this.elCdCombatAlarm.style.width = `${almPct}%`;
+    this.elBtnCombatBlock.classList.toggle('is-blocking', this.combatHudState.blocking);
+  }
+
+  private handleTreatScrape(): void {
+    const res = gameStore.treatScrapeAtMedCabinet();
+    if (res.ok) {
+      sfx.playFullChime();
+    } else {
+      sfx.playBonk();
+    }
+    this.showToast(res.message);
+  }
+
   private renderHUD(state: GameState, metrics: DerivedMetrics): void {
     const isApoc = state.phase === 'apocalypse';
-    this.elPhasePill.textContent = isApoc ? `Day ${state.day} · 末日降临` : `Day ${state.day} · 灾前疯抢`;
+    this.elPhasePill.textContent = isApoc ? `D${state.day} 末日` : `D${state.day} 灾前`;
+    this.elPhasePill.title = isApoc ? `Day ${state.day} · 末日降临` : `Day ${state.day} · 灾前疯抢`;
     this.elPhasePill.className = `phase-pill ${isApoc ? 'phase-apoc' : 'phase-pre'}`;
 
     if (!isApoc) {
-      this.elWeatherPill.textContent = '🌤️ 灾前晴朗';
+      this.elWeatherPill.textContent = '🌤️ 晴朗';
+      this.elWeatherPill.title = '灾前晴朗 · 点击查看末日气象站、天灾预警与满仓认证勋章';
       this.elWeatherPill.className = 'weather-pill weather-clear';
     } else if (state.weather.activeDisaster) {
       const def = DISASTER_MAP[state.weather.activeDisaster];
-      this.elWeatherPill.textContent = `${def.icon} ${def.shortName} · 剩${state.weather.daysRemaining}天`;
+      this.elWeatherPill.textContent = `${def.icon} ${def.shortName}·${state.weather.daysRemaining}天`;
+      this.elWeatherPill.title = `${def.icon} ${def.name} 进行中（剩余 ${state.weather.daysRemaining} 天）· 点击查看备灾档案`;
       this.elWeatherPill.className = `weather-pill weather-${def.id}`;
     } else if (state.weather.forecastDisaster) {
       const fDef = DISASTER_MAP[state.weather.forecastDisaster];
-      this.elWeatherPill.textContent = `📡 明日预警：${fDef.icon} ${fDef.shortName}`;
+      this.elWeatherPill.textContent = `📡 预警:${fDef.icon}${fDef.shortName}`;
+      this.elWeatherPill.title = `📡 明日天灾预警：${fDef.icon} ${fDef.name} · 点击查看备灾清单`;
       this.elWeatherPill.className = 'weather-pill weather-forecast';
     } else {
-      this.elWeatherPill.textContent = '🌧️ 末日阴雨';
+      this.elWeatherPill.textContent = '🌧️ 阴雨';
+      this.elWeatherPill.title = '末日阴雨 · 点击查看末日气象站、天灾预警与满仓认证勋章';
       this.elWeatherPill.className = 'weather-pill weather-rain';
     }
 
-    this.elStatDays.textContent = `${metrics.comfortableDays.toFixed(1)} 天`;
+    this.elStatDays.textContent = `${metrics.comfortableDays.toFixed(1)}天`;
     if (this.lastSafeDays >= 0 && metrics.comfortableDays > this.lastSafeDays) {
       this.elSafeDaysCard.classList.remove('stat-pulse');
       void this.elSafeDaysCard.offsetWidth;
@@ -719,7 +834,16 @@ export class UIController {
 
     this.elStatCodex.textContent = `${metrics.discoveredCount}/${metrics.totalItemsCount}`;
     this.elStatCash.textContent = state.cash.toLocaleString('zh-CN');
-    this.elCashPill.style.opacity = isApoc ? '0.55' : '1';
+    this.elCashPill.style.opacity = '1';
+
+    const inHome = state.currentScene === 'SafeHouseScene';
+    this.elScrapedPill.classList.toggle('hidden', !state.scraped);
+    if (state.scraped) {
+      const medCount = gameStore.getMedSupplyCount();
+      this.elScrapedPill.title = inHome
+        ? `轻度擦伤（移速 -18%）：点击立即用 1F 医药柜治疗（当前可用医用物资 ×${medCount}）`
+        : '轻度擦伤（移速 -18%）：返回山顶安全屋点击 1F 医药柜消耗医用物资即可治愈';
+    }
 
     const isCartFull = metrics.cartCount >= state.cartCapacity;
     const hasBlockedCartItem =
@@ -736,20 +860,55 @@ export class UIController {
       });
     const showClearCart = isCartFull || hasBlockedCartItem;
 
-    this.elStatCart.textContent = `${metrics.cartCount} / ${state.cartCapacity}`;
+    this.elStatCart.textContent = `${metrics.cartCount}/${state.cartCapacity}`;
     this.elCartPill.classList.toggle('cart-has-items', metrics.cartCount > 0 && !showClearCart);
     this.elCartPill.classList.toggle('cart-full', showClearCart);
     this.elBtnClearCart.classList.toggle('hidden', !showClearCart);
 
-    const inHome = state.currentScene === 'SafeHouseScene';
     const nextNavMode = inHome ? 'SafeHouseScene' : 'DistrictScene';
     if (nextNavMode !== this.navSceneMode) {
       if (inHome) {
         this.currentDistrictLocation = 'home_gate';
         this.activeDistrictFocus = 'overview';
+        this.combatHudState = {
+          attackCdRatio: 0,
+          blockCdRatio: 0,
+          blocking: false,
+          alarmCdRatio: 0,
+          nearbyDroppedCount: 0,
+        };
+        this.renderCombatSkillCooldowns();
       }
       this.rebuildNavBarForScene(inHome);
     }
+
+    // Dynamic scene action bar: swap home actions (R/B) for commercial street combat skills (F/Space/Q)
+    this.elBtnStockAll.classList.toggle('hidden', !inHome);
+    this.elBtnDecor.classList.toggle('hidden', !inHome);
+    this.elBtnCombatAttack.classList.toggle('hidden', inHome);
+    this.elBtnCombatBlock.classList.toggle('hidden', inHome);
+    this.elBtnCombatAlarm.classList.toggle('hidden', inHome);
+
+    this.elBtnStockAll.disabled = !inHome;
+    this.elBtnDecor.disabled = !inHome;
+    this.elBtnDecor.classList.toggle('active', inHome && this.decorMode);
+
+    // Sync live combat skill readouts (weapon icon, armor shield, alarm count)
+    const weapon = WEAPON_MAP[state.equippedWeapon];
+    const armor = ARMOR_MAP[state.equippedArmor];
+    const alarmCount = gameStore.getAlarmClockCount();
+    this.elCombatAttackIcon.textContent = weapon.icon;
+    this.elBtnCombatAttack.title = `按 F 挥击【${weapon.name}】（伤害 ${weapon.damage} · 范围 ${weapon.range}m · 眩晕 ${weapon.stunSec}s）`;
+    this.elCombatBlockLabel.textContent = armor.maxShield > 0 ? `${state.armorShield}/${armor.maxShield}` : '弹反';
+    this.elBtnCombatBlock.title =
+      armor.maxShield > 0
+        ? `当前防装【${armor.name}】护盾 ${state.armorShield}/${armor.maxShield} · 按 Space 主动举盾 1.0s 触发金色完美弹反`
+        : '按 Space 主动举盾 1.0s 触发金色完美弹反（0伤0掉货，震晕周围丧尸）';
+    this.elCombatAlarmLabel.textContent = alarmCount > 0 ? `⏰×${alarmCount}` : '🪨石';
+    this.elBtnCombatAlarm.title =
+      alarmCount > 0
+        ? `按 Q 抛出【引怪发条闹钟】（剩余 ${alarmCount} 个，6s 远距引怪）`
+        : '发条闹钟已用完：按 Q 扔应急小石子（2.2s 短距引怪，可在五金装备铺 ¥120 补给 3 连包）';
 
     this.updateSceneBadge(state);
     this.elBtnTravel.textContent = inHome
@@ -757,9 +916,6 @@ export class UIController {
         ? '⚠️ 下山零元购'
         : '🏘️ 下山进镇'
       : '⛰️ 返回山顶安全屋';
-    this.elBtnStockAll.disabled = !inHome;
-    this.elBtnDecor.disabled = !inHome;
-    this.elBtnDecor.classList.toggle('active', inHome && this.decorMode);
     this.elRoomNavBar.classList.remove('hidden');
 
     if (!inHome && this.decorMode) {
@@ -1119,6 +1275,7 @@ export class UIController {
       this.elPhoneModal.classList.add('hidden');
       this.elCodexModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
+      this.elGearModal.classList.add('hidden');
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.syncModalLockState();
@@ -1432,6 +1589,16 @@ export class UIController {
     this.elInspectorTitle.textContent = def.name;
     this.elInspectorSubtitle.textContent = def.subtitle;
 
+    const showMedHeal = containerId === 'med_1' && state.scraped;
+    this.elInspectorMedBanner.classList.toggle('hidden', !showMedHeal);
+    if (showMedHeal) {
+      const medCount = gameStore.getMedSupplyCount();
+      this.elInspectorMedCount.textContent =
+        medCount > 0
+          ? `可用医用物资 ×${medCount}（消耗 1 份清零擦伤 + 提振心情）`
+          : '当前暂无医用物资 · 前往 24H 仁心大药房即可搜集消毒/维C/急救药';
+    }
+
     // Apply visual cabinet shell class
     const shellMap: Record<ContainerKind, string> = {
       freezer: 'cabinet-freezer',
@@ -1565,6 +1732,7 @@ export class UIController {
     if (isHidden) {
       this.elCodexModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
+      this.elGearModal.classList.add('hidden');
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elPhoneModal.classList.remove('hidden');
@@ -1751,6 +1919,7 @@ export class UIController {
     if (isHidden) {
       this.elPhoneModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
+      this.elGearModal.classList.add('hidden');
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elCodexModal.classList.remove('hidden');
@@ -1764,6 +1933,7 @@ export class UIController {
   private openWeatherModal(): void {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
     this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
     sfx.playOpenFridge();
@@ -1785,10 +1955,293 @@ export class UIController {
     }
   }
 
+  private openGearModal(): void {
+    if (!this.elDayBanner.classList.contains('hidden')) return;
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
+    this.elResetConfirmModal.classList.add('hidden');
+    this.closeRoomEventModal();
+    sfx.playOpenFridge();
+    this.elGearModal.classList.remove('hidden');
+    this.renderGearModal();
+    this.syncModalLockState();
+  }
+
+  private closeGearModal(): void {
+    if (this.elGearModal.classList.contains('hidden')) return;
+    this.gearClosedAt = performance.now();
+    this.elGearModal.classList.add('hidden');
+    this.syncModalLockState();
+  }
+
+  private toggleGearModal(): void {
+    if (this.elGearModal.classList.contains('hidden')) {
+      this.openGearModal();
+    } else {
+      this.closeGearModal();
+    }
+  }
+
+  private travelToHardwareGearShop(): void {
+    sfx.playOpenFridge();
+    this.closeGearModal();
+    if (gameStore.getState().currentScene === 'SafeHouseScene') {
+      if (this.decorMode) {
+        gameEvents.emit('toggle-decor-mode', false);
+      }
+      gameEvents.emit('travel-scene', 'DistrictScene');
+      window.setTimeout(() => {
+        gameEvents.emit('focus-district-shop', 'hardware');
+      }, 240);
+    } else {
+      gameEvents.emit('focus-district-shop', 'hardware');
+    }
+    this.showToast('🧭 已前往山下商业街【🔧 铁匠铺五金建材】，进店或按 [G] 即可选购防身装备！');
+  }
+
+  private renderGearModal(): void {
+    const state = gameStore.getState();
+    const inDistrict = state.currentScene !== 'SafeHouseScene';
+    const barterPool = gameStore.getBarterPoolCount();
+    const alarmCount = gameStore.getAlarmClockCount();
+    const plateCount = gameStore.getTotalItemCount('armor_plate');
+    const equippedArmorDef = ARMOR_MAP[state.equippedArmor];
+
+    this.elGearStatusLine.textContent = `严禁热兵器 · DIY 物理/电击防身器具护航零元购 · 累计击倒丧尸：${state.zombiesDefeatedTotal} 只`;
+
+    this.elGearLocationBar.classList.toggle('is-home-notice', !inDistrict);
+    if (!inDistrict) {
+      this.elGearLocationBar.innerHTML = `
+        <span>📍 当前在山顶安全屋：可查看属性、切换已拥有装备或维修护盾；购买新装备请前往商业街【🔧 铁匠铺五金建材】！</span>
+        <button id="btn-gear-goto-hardware" type="button" class="px-btn px-btn-gold px-btn-sm">
+          🏘️ 下山前往五金装备铺
+        </button>
+      `;
+      this.elGearLocationBar
+        .querySelector('#btn-gear-goto-hardware')
+        ?.addEventListener('click', () => this.travelToHardwareGearShop());
+    } else {
+      const shieldText =
+        equippedArmorDef.maxShield > 0
+          ? `${state.armorShield}/${equippedArmorDef.maxShield}`
+          : '0（未穿护甲）';
+      this.elGearLocationBar.innerHTML = `
+        <div class="gear-status-chips">
+          <span class="gear-status-chip">💰 现金 ¥${state.cash.toLocaleString('zh-CN')}</span>
+          <span class="gear-status-chip" title="可用泡面 / 冰镇可乐 / 加厚卷纸直接以物易物">🤝 可易物物资 ×${barterPool}</span>
+          <span class="gear-status-chip">🛡️ 护盾 ${shieldText}</span>
+          <span class="gear-status-chip">⏰ 发条闹钟 ×${alarmCount}</span>
+        </div>
+        <span style="font-size:11px;color:#b8c2cf;">商业街内可随时现金或易物购置并立刻换装</span>
+      `;
+    }
+
+    // 1. Weapons Grid
+    this.elGearWeaponsGrid.innerHTML = '';
+    for (const weapon of WEAPONS) {
+      const owned = state.ownedWeapons.includes(weapon.id);
+      const equipped = state.equippedWeapon === weapon.id;
+      const card = document.createElement('div');
+      card.className = `gear-card${equipped ? ' is-equipped' : ''}`;
+      card.style.setProperty('--gear-accent', weapon.accentHex);
+
+      const perkHtml = weapon.chainStunRadius
+        ? `<span class="gear-stat-chip is-perk">⚡ 连锁电晕 ${weapon.chainStunRadius}m</span>`
+        : '';
+
+      let actionsHtml = '';
+      if (equipped) {
+        actionsHtml = `<button type="button" class="px-btn shop-btn-owned" disabled>✓ 当前手持</button>`;
+      } else if (owned) {
+        actionsHtml = `<button type="button" class="px-btn px-btn-gold" data-act="equip">⚔️ 立即装备</button>`;
+      } else {
+        const canCash = inDistrict && state.cash >= weapon.price;
+        const canBarter = inDistrict && barterPool >= weapon.barterCost;
+        actionsHtml = `
+          <button type="button" class="px-btn px-btn-gold${canCash ? '' : ' unaffordable'}" data-act="cash" title="${
+            inDistrict ? `花费 ¥${weapon.price} 购买并立即装备` : '需前往商业街购买'
+          }">¥${weapon.price}</button>
+          <button type="button" class="px-btn px-btn-warm${canBarter ? '' : ' unaffordable'}" data-act="barter" title="${
+            inDistrict
+              ? `消耗 ${weapon.barterCost} 份泡面/可乐/卷纸易物兑换（当前可用 ×${barterPool}）`
+              : '需前往商业街以物易物'
+          }">🤝 易物×${weapon.barterCost}</button>
+        `;
+      }
+
+      card.innerHTML = `
+        <div class="gear-card-top">
+          <span class="gear-card-icon">${weapon.icon}</span>
+          <span class="gear-card-tag">${equipped ? '✓ 装备中' : owned ? '已拥有' : weapon.tag}</span>
+        </div>
+        <div class="gear-card-name">${weapon.name}</div>
+        <div class="gear-stats-row">
+          <span class="gear-stat-chip">伤害 ${weapon.damage}</span>
+          <span class="gear-stat-chip">距离 ${weapon.range}m</span>
+          <span class="gear-stat-chip">眩晕 ${weapon.stunSec}s</span>
+          <span class="gear-stat-chip">冷却 ${weapon.cooldownSec}s</span>
+          ${perkHtml}
+        </div>
+        <p class="gear-card-desc">${weapon.description}</p>
+        <div class="gear-card-actions">${actionsHtml}</div>
+      `;
+
+      card.querySelectorAll<HTMLButtonElement>('button[data-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.act;
+          const res =
+            act === 'barter'
+              ? gameStore.buyOrEquipWeapon(weapon.id, 'barter')
+              : gameStore.buyOrEquipWeapon(weapon.id, 'cash');
+          if (res.ok) {
+            sfx.playFullChime();
+          } else {
+            sfx.playBonk();
+          }
+          this.showToast(res.message);
+        });
+      });
+
+      this.elGearWeaponsGrid.appendChild(card);
+    }
+
+    // 2. Armors Grid
+    this.elGearArmorsGrid.innerHTML = '';
+    const displayArmors = ARMORS.filter((a) => a.id !== 'none');
+    for (const armor of displayArmors) {
+      const owned = state.ownedArmors.includes(armor.id);
+      const equipped = state.equippedArmor === armor.id;
+      const card = document.createElement('div');
+      card.className = `gear-card${equipped ? ' is-equipped' : ''}`;
+      card.style.setProperty('--gear-accent', armor.accentHex);
+
+      const perkHtml = armor.aoeCounterRadius
+        ? `<span class="gear-stat-chip is-perk">⚡ 范围反震 ${armor.aoeCounterRadius}m</span>`
+        : '';
+
+      let actionsHtml = '';
+      if (equipped) {
+        actionsHtml = `<button type="button" class="px-btn shop-btn-owned" disabled>✓ 穿戴中 (${state.armorShield}/${armor.maxShield})</button>`;
+      } else if (owned) {
+        actionsHtml = `<button type="button" class="px-btn px-btn-gold" data-act="equip">🛡️ 立即穿戴</button>`;
+      } else {
+        const canCash = inDistrict && state.cash >= armor.price;
+        const canBarter = inDistrict && barterPool >= armor.barterCost;
+        actionsHtml = `
+          <button type="button" class="px-btn px-btn-gold${canCash ? '' : ' unaffordable'}" data-act="cash" title="${
+            inDistrict ? `花费 ¥${armor.price} 购买并立即穿戴（满护盾 ${armor.maxShield} 层）` : '需前往商业街购买'
+          }">¥${armor.price}</button>
+          <button type="button" class="px-btn px-btn-warm${canBarter ? '' : ' unaffordable'}" data-act="barter" title="${
+            inDistrict
+              ? `消耗 ${armor.barterCost} 份泡面/可乐/卷纸易物兑换（当前可用 ×${barterPool}）`
+              : '需前往商业街以物易物'
+          }">🤝 易物×${armor.barterCost}</button>
+        `;
+      }
+
+      card.innerHTML = `
+        <div class="gear-card-top">
+          <span class="gear-card-icon">${armor.icon}</span>
+          <span class="gear-card-tag">${equipped ? `✓ ${state.armorShield}/${armor.maxShield} 盾` : owned ? '已拥有' : armor.tag}</span>
+        </div>
+        <div class="gear-card-name">${armor.name}</div>
+        <div class="gear-stats-row">
+          <span class="gear-stat-chip">护盾 ${armor.maxShield} 层</span>
+          <span class="gear-stat-chip">反震 ${armor.counterStunSec}s</span>
+          <span class="gear-stat-chip">满修 ¥${armor.repairPrice}</span>
+          ${perkHtml}
+        </div>
+        <p class="gear-card-desc">${armor.description}</p>
+        <div class="gear-card-actions">${actionsHtml}</div>
+      `;
+
+      card.querySelectorAll<HTMLButtonElement>('button[data-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.act;
+          const res =
+            act === 'barter'
+              ? gameStore.buyOrEquipArmor(armor.id, 'barter')
+              : gameStore.buyOrEquipArmor(armor.id, 'cash');
+          if (res.ok) {
+            sfx.playFullChime();
+          } else {
+            sfx.playBonk();
+          }
+          this.showToast(res.message);
+        });
+      });
+
+      this.elGearArmorsGrid.appendChild(card);
+    }
+
+    // 3. Footer: Shield Repair, Unequip Armor & Alarm 3-Pack
+    const needsRepair = equippedArmorDef.maxShield > 0 && state.armorShield < equippedArmorDef.maxShield;
+    let repairHtml = '';
+    if (equippedArmorDef.maxShield <= 0) {
+      repairHtml = `<span style="color:#b8c2cf;">🛡️ 当前穿着便服 · 商业街按 <kbd>Space</kbd> 也可触发完美弹反</span>`;
+    } else if (!needsRepair) {
+      repairHtml = `
+        <span style="color:#a8ffd2;">🛡️ 【${equippedArmorDef.shortName}】护盾满格（${state.armorShield}/${equippedArmorDef.maxShield}）</span>
+        <button id="btn-unequip-armor" type="button" class="px-btn px-btn-sm px-btn-subtle" title="脱下当前防暴护甲，换回轻松便服">🧥 脱下防装</button>
+      `;
+    } else {
+      repairHtml = `
+        <span>🛡️ 【${equippedArmorDef.shortName}】护盾 ${state.armorShield}/${equippedArmorDef.maxShield}：</span>
+        <button id="btn-repair-cash" type="button" class="px-btn px-btn-gold px-btn-sm${
+          state.cash >= equippedArmorDef.repairPrice ? '' : ' unaffordable'
+        }">🔧 现金满修 ¥${equippedArmorDef.repairPrice}</button>
+        <button id="btn-repair-plate" type="button" class="px-btn px-btn-materials px-btn-sm${
+          plateCount > 0 ? '' : ' unaffordable'
+        }">🔩 钢板满修 (余${plateCount})</button>
+        <button id="btn-unequip-armor" type="button" class="px-btn px-btn-sm px-btn-subtle" title="脱下当前防暴护甲，换回轻松便服">🧥 脱下防装</button>
+      `;
+    }
+
+    this.elGearModalFooter.innerHTML = `
+      <div class="gear-footer-group">${repairHtml}</div>
+      <div class="gear-footer-group">
+        <span>⏰ 闹钟 ×${alarmCount}</span>
+        <button id="btn-buy-alarm-pack" type="button" class="px-btn px-btn-warm px-btn-sm${
+          state.cash >= ALARM_PACK_PRICE ? '' : ' unaffordable'
+        }">⏰ 补给 ${ALARM_PACK_QTY} 连包 ¥${ALARM_PACK_PRICE}</button>
+      </div>
+    `;
+
+    this.elGearModalFooter.querySelector('#btn-unequip-armor')?.addEventListener('click', () => {
+      const res = gameStore.buyOrEquipArmor('none');
+      if (res.ok) sfx.playOpenFridge();
+      else sfx.playBonk();
+      this.showToast(res.message);
+    });
+
+    this.elGearModalFooter.querySelector('#btn-repair-cash')?.addEventListener('click', () => {
+      const res = gameStore.repairEquippedArmor('cash');
+      if (res.ok) sfx.playFullChime();
+      else sfx.playBonk();
+      this.showToast(res.message);
+    });
+
+    this.elGearModalFooter.querySelector('#btn-repair-plate')?.addEventListener('click', () => {
+      const res = gameStore.repairEquippedArmor('plate');
+      if (res.ok) sfx.playFullChime();
+      else sfx.playBonk();
+      this.showToast(res.message);
+    });
+
+    this.elGearModalFooter.querySelector('#btn-buy-alarm-pack')?.addEventListener('click', () => {
+      const res = gameStore.buyAlarmPack();
+      if (res.ok) sfx.playBuy();
+      else sfx.playBonk();
+      this.showToast(res.message);
+    });
+  }
+
   private openResetConfirmModal(): void {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
     this.closeRoomEventModal();
     this.elResetConfirmModal.classList.remove('hidden');
     this.syncModalLockState();
@@ -1804,6 +2257,7 @@ export class UIController {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
     this.elDayBanner.classList.add('hidden');
     this.closeRoomEventModal();
     if (this.decorMode) {
@@ -2037,6 +2491,7 @@ export class UIController {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
     this.elResetConfirmModal.classList.add('hidden');
 
     const state = gameStore.getState();
@@ -2255,6 +2710,7 @@ export class UIController {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
     this.elResetConfirmModal.classList.add('hidden');
     this.activeRoomEventSource = null;
     this.elRoomEventModal.classList.add('hidden');

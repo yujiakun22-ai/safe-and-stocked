@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { sfx } from '../audio/sfx';
 import type { WeatherVisualMode } from '../data/disasters';
+import { ARMOR_MAP, WEAPON_MAP } from '../data/gear';
 import { ITEM_MAP, type ContainerKind, type ItemId } from '../data/items';
 import {
   HOME_GATE_POS,
@@ -12,9 +13,17 @@ import {
   type ShopBuildingDef,
   type ShopId,
 } from '../data/locations';
-import { gameEvents } from '../events/gameEvents';
+import { gameEvents, type CombatHudState } from '../events/gameEvents';
 import { gameStore } from '../state/gameStore';
-import { createToyShoppingCart, createToySurvivor, createToyZombie } from './actors';
+import {
+  attachSurvivorGear,
+  createToyShoppingCart,
+  createToySurvivor,
+  createToyZombie,
+  createZombieCombatOverlay,
+  type SurvivorGearRig,
+  type ZombieCombatOverlay,
+} from './actors';
 import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
 import { createItemModel } from './itemModels';
 import {
@@ -27,7 +36,7 @@ import type { WorldLabelDef } from './SafeHouseDiorama';
 import { WeatherController } from './WeatherController';
 
 export interface DistrictInteractiveTarget {
-  type: 'aisle' | 'home_gate' | 'shop_door' | 'blueprint_crate';
+  type: 'aisle' | 'home_gate' | 'shop_door' | 'blueprint_crate' | 'gear_counter' | 'dropped_pack';
   id: string;
   shopId?: ShopId;
 }
@@ -68,6 +77,7 @@ interface ShopRuntime3D {
   def: ShopBuildingDef;
   root: THREE.Group;
   cutawayRoofGroup: THREE.Group;
+  backroomPartitionGroup: THREE.Group;
   cutawayMats: CutawayMatEntry[];
   interiorLightColors: [number, number];
   interiorBaseIntensities: [number, number];
@@ -82,13 +92,40 @@ interface ShopRuntime3D {
 interface PatrolZombie3D {
   group: THREE.Group;
   cone: THREE.Mesh;
+  overlay: ZombieCombatOverlay;
   home: THREE.Vector3;
   shopId: ShopId | null;
   axis: 'x' | 'z';
   range: number;
   dir: number;
   speed: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  koAnimTimer: number;
+  respawnTimer: number;
   stunTimer: number;
+  hitFlashTimer: number;
+  knockbackVel: THREE.Vector3;
+}
+
+interface DroppedPack3D {
+  id: string;
+  itemId: ItemId;
+  pos: THREE.Vector3;
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  age: number;
+}
+
+interface CombatTempVfx {
+  mesh: THREE.Object3D;
+  mat: THREE.MeshBasicMaterial;
+  elapsed: number;
+  duration: number;
+  startScale: number;
+  endScale: number;
+  baseOpacity: number;
 }
 
 interface FlyingCartItem {
@@ -386,6 +423,7 @@ export class NeighborhoodDiorama {
   public readonly targetMap = new Map<THREE.Object3D, DistrictInteractiveTarget>();
 
   private playerGroup!: THREE.Group;
+  private gearRig!: SurvivorGearRig;
   private cartCtrl!: { group: THREE.Group; setFillTier: (tier: 0 | 1 | 2) => void };
 
   private shops: ShopRuntime3D[] = [];
@@ -394,6 +432,12 @@ export class NeighborhoodDiorama {
   private blueprintCrates: BlueprintCrate3D[] = [];
   private zombies: PatrolZombie3D[] = [];
   private flyingItems: FlyingCartItem[] = [];
+  private droppedPacks: DroppedPack3D[] = [];
+  private combatVfx: CombatTempVfx[] = [];
+  private droppedInteractiveMeshes: THREE.Object3D[] = [];
+  private gearCounterPos = new THREE.Vector3(SHOP_MAP.hardware.centerX + 1.8, 0, SHOP_MAP.hardware.centerZ + 0.45);
+  private gearCounterRing: THREE.Mesh | null = null;
+  private droppedPackCounter = 0;
   private streetInteractiveMeshes: THREE.Object3D[] = [];
   private homeGateMeshes: THREE.Object3D[] = [];
   private ambientHemi!: THREE.HemisphereLight;
@@ -417,15 +461,25 @@ export class NeighborhoodDiorama {
   private lastContextHint = '';
 
   private activeAlarm: {
+    startPos: THREE.Vector3;
     pos: THREE.Vector3;
     shopId: ShopId | null;
+    isRealAlarm: boolean;
+    attractRadius: number;
+    throwElapsed: number;
+    throwDuration: number;
+    landed: boolean;
     timer: number;
-    mesh: THREE.Group;
+    mesh: THREE.Object3D;
     ring: THREE.Mesh;
   } | null = null;
-  private batSlashMesh: THREE.Mesh | null = null;
-  private batSlashTimer = 0;
-  private batCooldown = 0;
+  private attackCooldown = 0;
+  private attackCooldownMax = 1.05;
+  private blockTimer = 0;
+  private blockCooldown = 0;
+  private blockCooldownMax = 2.2;
+  private alarmCooldown = 0;
+  private alarmCooldownMax = 1.5;
   private playerInvuln = 0;
   private walkClock = 0;
   private popStep = 0;
@@ -454,6 +508,10 @@ export class NeighborhoodDiorama {
     this.blueprintCrates = [];
     this.zombies = [];
     this.flyingItems = [];
+    this.droppedPacks = [];
+    this.combatVfx = [];
+    this.droppedInteractiveMeshes = [];
+    this.gearCounterRing = null;
     this.streetInteractiveMeshes = [];
     this.homeGateMeshes = [];
     this.streetLights = [];
@@ -467,9 +525,13 @@ export class NeighborhoodDiorama {
     this.hilltopFencePulses = [];
     this.lastHilltopWeatherMode = null;
     this.activeAlarm = null;
-    this.batSlashMesh = null;
-    this.batSlashTimer = 0;
-    this.batCooldown = 0;
+    this.attackCooldown = 0;
+    this.attackCooldownMax = 1.05;
+    this.blockTimer = 0;
+    this.blockCooldown = 0;
+    this.blockCooldownMax = 2.2;
+    this.alarmCooldown = 0;
+    this.alarmCooldownMax = 1.5;
     this.playerInvuln = 0;
     this.activeShop = null;
     this.currentLocationId = 'home_gate';
@@ -505,12 +567,14 @@ export class NeighborhoodDiorama {
       puddleMeshes: this.puddleMeshes,
       isOccluded: (x: number, z: number) => {
         const s = this.getActiveShopDef();
-        return s
-          ? x > s.centerX - s.width / 2 &&
-              x < s.centerX + s.width / 2 &&
-              z > s.centerZ - s.depth / 2 &&
-              z < s.centerZ + s.depth / 2
-          : false;
+        if (!s) return false;
+        // Clip BOTH shop interior AND south-east camera foreground corridor so rain streaks never cross over open shelves!
+        return (
+          x > s.centerX - s.width / 2 - 0.85 &&
+          x < s.centerX + s.width / 2 + 3.4 &&
+          z > s.centerZ - s.depth / 2 &&
+          z < 6.4
+        );
       },
       onLightningFlash: () => sfx.playThunder(),
     });
@@ -542,9 +606,9 @@ export class NeighborhoodDiorama {
 
   public getInteractiveMeshes(): THREE.Object3D[] {
     if (this.activeShop === null) {
-      return this.streetInteractiveMeshes;
+      return [...this.streetInteractiveMeshes, ...this.droppedInteractiveMeshes];
     }
-    const result: THREE.Object3D[] = [...this.homeGateMeshes];
+    const result: THREE.Object3D[] = [...this.homeGateMeshes, ...this.droppedInteractiveMeshes];
     for (const shop of this.shops) {
       if (shop.def.id === this.activeShop) {
         result.push(...shop.interiorInteractiveMeshes);
@@ -553,6 +617,26 @@ export class NeighborhoodDiorama {
       }
     }
     return result;
+  }
+
+  public getCombatHudState(): CombatHudState {
+    return {
+      attackCdRatio: this.attackCooldownMax > 0 ? Math.min(1, this.attackCooldown / this.attackCooldownMax) : 0,
+      blockCdRatio: this.blockCooldownMax > 0 ? Math.min(1, this.blockCooldown / this.blockCooldownMax) : 0,
+      blocking: this.blockTimer > 0,
+      alarmCdRatio: this.alarmCooldownMax > 0 ? Math.min(1, this.alarmCooldown / this.alarmCooldownMax) : 0,
+      nearbyDroppedCount: this.droppedPacks.length,
+    };
+  }
+
+  /**
+   * Ensures any remaining dropped item bags are safely recovered back to cart/storage before leaving DistrictScene
+   * (zero permanent item loss guarantee!).
+   */
+  public recoverRemainingDroppedPacks(): void {
+    for (let i = this.droppedPacks.length - 1; i >= 0; i--) {
+      this.collectDroppedPack(this.droppedPacks[i], true);
+    }
   }
 
   public getPlayerFocusState(): {
@@ -592,15 +676,6 @@ export class NeighborhoodDiorama {
     this.shopFrontLight = new THREE.PointLight(0xffefc9, 0, 8.2, 1.45);
     this.shopBackLight = new THREE.PointLight(0x52ccff, 0, 7.2, 1.5);
     this.scene.add(this.shopFrontLight, this.shopBackLight);
-
-    // Pooled bat slash ring mesh (reused on every F swing with zero geometry/material leaks!)
-    this.batSlashMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.6, 1.48, 22),
-      new THREE.MeshBasicMaterial({ color: 0xfff0b5, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
-    );
-    this.batSlashMesh.rotation.x = -Math.PI / 2;
-    this.batSlashMesh.visible = false;
-    this.scene.add(this.batSlashMesh);
   }
 
   private buildStreetPedestal(): void {
@@ -1606,7 +1681,8 @@ export class NeighborhoodDiorama {
 
     root.add(backWall, leftWall, rightWall, accentBand);
 
-    // 3. Internal Backroom Partition (at localZ = def.backroomZ - def.centerZ = -0.5)
+    // 3. Internal Backroom Partition (grouped so it smoothly cuts down to a low 0.65m dwarf wall when shop roof opens!)
+    const backroomPartitionGroup = new THREE.Group();
     const partLocalZ = def.backroomZ - def.centerZ;
     const backDoorW = 1.8;
     const partSegW = (def.width - 0.44 - backDoorW) / 2;
@@ -1614,17 +1690,17 @@ export class NeighborhoodDiorama {
 
     const partLeft = new THREE.Mesh(new RoundedBoxGeometry(partSegW, 2.68, 0.18, 2, 0.02), partMat);
     partLeft.position.set(-backDoorW / 2 - partSegW / 2, 1.34, partLocalZ);
-    partLeft.castShadow = true;
+    partLeft.castShadow = false;
     partLeft.receiveShadow = true;
 
     const partRight = new THREE.Mesh(new RoundedBoxGeometry(partSegW, 2.68, 0.18, 2, 0.02), partMat);
     partRight.position.set(backDoorW / 2 + partSegW / 2, 1.34, partLocalZ);
-    partRight.castShadow = true;
+    partRight.castShadow = false;
     partRight.receiveShadow = true;
 
     const partHeader = new THREE.Mesh(new RoundedBoxGeometry(backDoorW + 0.16, 0.56, 0.2, 2, 0.02), partMat);
     partHeader.position.set(0, 2.4, partLocalZ);
-    partHeader.castShadow = true;
+    partHeader.castShadow = false;
 
     // Glowing backroom neon header tube
     const backNeonColor =
@@ -1634,11 +1710,11 @@ export class NeighborhoodDiorama {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: backNeonColor,
-        emissiveIntensity: this.isApoc ? 2.6 : 0.9,
+        emissiveIntensity: this.isApoc ? 2.4 : 0.9,
       })
     );
     backNeon.position.set(0, 2.18, partLocalZ + 0.12);
-    root.add(partLeft, partRight, partHeader, backNeon);
+    backroomPartitionGroup.add(partLeft, partRight, partHeader, backNeon);
 
     // Backroom Security Gate / Shutter (closed pre-apoc, swung open into backroom in apoc!)
     const gatePivot = new THREE.Group();
@@ -1670,7 +1746,11 @@ export class NeighborhoodDiorama {
       // Swung wide open cleanly inside the backroom!
       gatePivot.rotation.y = Math.PI * 0.62;
     }
-    root.add(gatePivot);
+    backroomPartitionGroup.add(gatePivot);
+    root.add(backroomPartitionGroup);
+
+    const doorInteractiveMeshes: THREE.Object3D[] = [];
+    const interiorInteractiveMeshes: THREE.Object3D[] = [];
 
     // Backroom Floor Accent Glow Plate
     const backroomZone = new THREE.Mesh(
@@ -1686,7 +1766,7 @@ export class NeighborhoodDiorama {
     root.add(backroomZone);
 
     // 4. Themed Interior Centerpiece Props per Shop
-    this.buildShopInteriorCenterpiece(def, root);
+    this.buildShopInteriorCenterpiece(def, root, interiorInteractiveMeshes);
 
     // 5. Shop Interior Light Palette (driven by 2 shared scene-level PointLights — ZERO shader recompilations!)
     const frontLightHex =
@@ -1733,9 +1813,6 @@ export class NeighborhoodDiorama {
       }
     });
 
-    const doorInteractiveMeshes: THREE.Object3D[] = [];
-    const interiorInteractiveMeshes: THREE.Object3D[] = [];
-
     // Register clickable shop_door on the cutaway facade & signboard
     this.registerInteractive(
       cutawayRoofGroup,
@@ -1762,6 +1839,7 @@ export class NeighborhoodDiorama {
       def,
       root,
       cutawayRoofGroup,
+      backroomPartitionGroup,
       cutawayMats,
       interiorLightColors: [frontLightHex, backLightHex],
       interiorBaseIntensities: [this.isApoc ? 2.1 : 2.65, this.isApoc ? 2.0 : 1.05],
@@ -1776,7 +1854,11 @@ export class NeighborhoodDiorama {
     this.shopMap.set(def.id, runtime);
   }
 
-  private buildShopInteriorCenterpiece(def: ShopBuildingDef, root: THREE.Group): void {
+  private buildShopInteriorCenterpiece(
+    def: ShopBuildingDef,
+    root: THREE.Group,
+    interiorBucket: THREE.Object3D[]
+  ): void {
     if (def.id === 'supermarket') {
       // Compact Supermarket Checkout Counter tucked against east front wall (localX = +3.1, localZ = +2.85)
       const g = new THREE.Group();
@@ -1900,27 +1982,85 @@ export class NeighborhoodDiorama {
       sawBlade.position.set(0.46, 1.42, -0.28);
       sawBlade.rotation.z = -0.1;
 
-      // Tabletop glowing amber industrial cage lamp + red toolbox
+      // Tabletop glowing amber industrial cage lamp + DIY melee & armor display props!
       const tb = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.24, 0.28, 3, 0.03), mat(0xd1382d, 0.34, 0.28));
-      tb.position.set(-0.35, 1.06, 0.06);
+      tb.position.set(-0.48, 1.06, 0.06);
+      const displayBat = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.028, 0.62, 10), mat(0xe3b272, 0.4));
+      displayBat.rotation.z = Math.PI / 2 - 0.14;
+      displayBat.position.set(0.05, 1.0, 0.14);
+      const displayBaton = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.034, 0.034, 0.44, 10),
+        new THREE.MeshStandardMaterial({ color: 0x304154, emissive: 0x4ef2ff, emissiveIntensity: 1.4, roughness: 0.25 })
+      );
+      displayBaton.rotation.z = Math.PI / 2 + 0.1;
+      displayBaton.position.set(0.08, 1.01, -0.08);
+      const displayHelmet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        mat(0x3a4c62, 0.32, 0.7)
+      );
+      displayHelmet.position.set(0.56, 0.96, 0.14);
+
       const lamp = new THREE.Mesh(
         new THREE.SphereGeometry(0.11, 12, 10),
         new THREE.MeshStandardMaterial({
           color: 0xfff2cc,
           emissive: 0xff9b38,
-          emissiveIntensity: 2.8,
+          emissiveIntensity: 2.3,
         })
       );
-      lamp.position.set(0.58, 1.06, 0.04);
+      lamp.position.set(0.62, 1.06, -0.14);
 
-      g.add(benchBody, top, pegboard, wrench, hammerHead, hammerHandle, sawBlade, tb, lamp);
+      // Glowing golden-amber interactive floor ring flagging the DIY Self-Defense Gear Counter!
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.95, 1.16, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xffc857,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(0, 0.04, 0.35);
+      this.gearCounterRing = ring;
+
+      // Invisible generous click hitbox around the gear counter
+      const gearHitbox = new THREE.Mesh(
+        new THREE.BoxGeometry(2.1, 1.9, 1.4),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      gearHitbox.position.set(0, 0.95, 0.1);
+
+      g.add(
+        benchBody,
+        top,
+        pegboard,
+        wrench,
+        hammerHead,
+        hammerHandle,
+        sawBlade,
+        tb,
+        displayBat,
+        displayBaton,
+        displayHelmet,
+        lamp,
+        ring,
+        gearHitbox
+      );
       g.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
+          o.castShadow = false;
           o.receiveShadow = true;
         }
       });
       root.add(g);
+      this.gearCounterPos.set(def.centerX + 1.8, 0, def.centerZ + 0.45);
+      this.registerInteractive(
+        g,
+        { type: 'gear_counter', id: 'gear_counter', shopId: 'hardware' },
+        interiorBucket
+      );
     }
   }
 
@@ -2147,14 +2287,14 @@ export class NeighborhoodDiorama {
         new THREE.MeshStandardMaterial({
           color: 0xbaffde,
           emissive: 0x38e094,
-          emissiveIntensity: 1.8,
+          emissiveIntensity: 1.25,
           roughness: 0.14,
         })
       );
       skylightGlass.position.set(0, wallH + 0.38, -0.75);
       cutawayGroup.add(skylightFrame, skylightGlass);
 
-      // Iconic 3D Blooming Neon Green Cross `+` standing proudly above the roof front!
+      // Iconic 3D Blooming Neon Green Cross `+` standing proudly above the roof front (tuned Bloom intensity!)
       const crossGroup = new THREE.Group();
       crossGroup.position.set(0, wallH + 1.48, halfD - 0.65);
 
@@ -2163,7 +2303,7 @@ export class NeighborhoodDiorama {
       const neonCrossMat = new THREE.MeshStandardMaterial({
         color: 0xe6fff5,
         emissive: 0x4df0a0,
-        emissiveIntensity: 3.2,
+        emissiveIntensity: 2.05,
         roughness: 0.12,
       });
       const vBar = new THREE.Mesh(new RoundedBoxGeometry(0.36, 1.18, 0.24, 3, 0.05), neonCrossMat);
@@ -2443,12 +2583,12 @@ export class NeighborhoodDiorama {
       const group = createToyZombie();
       group.position.set(s.x, 0.04, s.z);
 
-      // Fair, crystal-clear translucent crimson 3D floor vision cone!
-      const coneGeo = new THREE.CircleGeometry(2.15, 20, -0.45, 0.9);
+      // True 1:1 Forward Crimson 3D Floor Vision Cone (radius = 2.35m, half-angle = 0.55 rad)!
+      const coneGeo = new THREE.CircleGeometry(2.35, 22, -0.55, 1.1);
       const coneMat = new THREE.MeshBasicMaterial({
         color: 0xff4c4c,
         transparent: true,
-        opacity: 0.26,
+        opacity: 0.24,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -2458,28 +2598,43 @@ export class NeighborhoodDiorama {
       cone.position.y = 0.08;
       group.add(cone);
 
+      const overlay = createZombieCombatOverlay();
+      group.add(overlay.group);
+
       // Hide interior zombies while their shop roof is closed so cones never poke through closed roofs
       if (s.shopId !== null) {
         group.visible = false;
       }
 
+      const maxHp = s.shopId === null ? 3 : 4;
+      overlay.setHp(maxHp, maxHp);
+
       this.scene.add(group);
       this.zombies.push({
         group,
         cone,
+        overlay,
         home: new THREE.Vector3(s.x, 0.04, s.z),
         shopId: s.shopId,
         axis: s.axis,
         range: s.range,
         dir: 1,
         speed: s.speed,
+        hp: maxHp,
+        maxHp,
+        alive: true,
+        koAnimTimer: 0,
+        respawnTimer: 0,
         stunTimer: 0,
+        hitFlashTimer: 0,
+        knockbackVel: new THREE.Vector3(),
       });
     }
   }
 
   private buildPlayer(): void {
     this.playerGroup = createToySurvivor();
+    this.gearRig = attachSurvivorGear(this.playerGroup);
     this.playerGroup.position.set(-11.4, 0.04, HOME_GATE_POS.z);
     this.playerGroup.rotation.y = Math.PI / 2; // Facing east down the glowing commercial street!
     this.scene.add(this.playerGroup);
@@ -2489,6 +2644,7 @@ export class NeighborhoodDiorama {
     this.cartCtrl.group.rotation.y = 0;
     this.scene.add(this.cartCtrl.group);
     this.syncCartVisual();
+    this.syncGearVisual();
   }
 
   public syncCartVisual(): void {
@@ -2496,10 +2652,32 @@ export class NeighborhoodDiorama {
     this.cartCtrl.setFillTier(count === 0 ? 0 : count < 10 ? 1 : 2);
   }
 
+  public syncGearVisual(): void {
+    if (!this.gearRig) return;
+    const state = gameStore.getState();
+    this.gearRig.setWeapon(state.equippedWeapon);
+    this.gearRig.setArmor(state.equippedArmor);
+    this.gearRig.setScraped(state.scraped);
+  }
+
   public handleObjectClick(target: DistrictInteractiveTarget): void {
     if (target.type === 'home_gate') {
       sfx.playOpenFridge();
       gameEvents.emit('travel-scene', 'SafeHouseScene');
+      return;
+    }
+
+    if (target.type === 'gear_counter') {
+      sfx.playOpenFridge();
+      gameEvents.emit('open-gear-shop');
+      return;
+    }
+
+    if (target.type === 'dropped_pack') {
+      const pack = this.droppedPacks.find((p) => p.id === target.id);
+      if (pack) {
+        this.collectDroppedPack(pack, false);
+      }
       return;
     }
 
@@ -2627,26 +2805,189 @@ export class NeighborhoodDiorama {
     }
   }
 
+  private spawnCombatVfx(
+    mesh: THREE.Object3D,
+    mat: THREE.MeshBasicMaterial,
+    duration: number,
+    startScale: number,
+    endScale: number
+  ): void {
+    this.scene.add(mesh);
+    this.combatVfx.push({
+      mesh,
+      mat,
+      elapsed: 0,
+      duration,
+      startScale,
+      endScale,
+      baseOpacity: mat.opacity,
+    });
+  }
+
+  private spawnSlashArcVfx(range: number, arcRad: number, colorHex: number): void {
+    const innerR = Math.max(0.45, range * 0.42);
+    const arcGeo = new THREE.RingGeometry(innerR, range, 20, 1, -arcRad * 0.5, arcRad);
+    const arcMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const arcMesh = new THREE.Mesh(arcGeo, arcMat);
+    arcMesh.rotation.order = 'YXZ';
+    // Circle/Ring spans around +X; rotate -PI/2 around X then align with player forward (+Z)
+    arcMesh.rotation.x = -Math.PI / 2;
+    arcMesh.rotation.z = -Math.PI / 2 + this.playerGroup.rotation.y;
+    arcMesh.position.set(this.playerGroup.position.x, 0.58, this.playerGroup.position.z);
+    this.spawnCombatVfx(arcMesh, arcMat, 0.22, 0.85, 1.12);
+  }
+
+  private spawnElectricArcBolt(from: THREE.Vector3, to: THREE.Vector3, colorHex = 0x59ecff): void {
+    const dir = new THREE.Vector3().subVectors(to, from);
+    const len = dir.length();
+    if (len < 0.05) return;
+    const boltMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, len, 6), boltMat);
+    bolt.position.copy(from).addScaledVector(dir, 0.5);
+    bolt.position.y = 0.78;
+    bolt.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().setY(0).normalize());
+    this.spawnCombatVfx(bolt, boltMat, 0.24, 1.0, 0.45);
+  }
+
+  private spawnShockwaveRing(center: THREE.Vector3, radius: number, colorHex: number, duration = 0.36): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.32, radius * 0.44, 28), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(center.x, 0.26, center.z);
+    this.spawnCombatVfx(ring, ringMat, duration, 0.45, 2.35);
+  }
+
+  private spawnDroppedPack(itemId: ItemId, origin: THREE.Vector3, indexOffset: number): void {
+    const angle = (indexOffset * 2.1 + 0.7) % (Math.PI * 2);
+    let tx = origin.x + Math.cos(angle) * 0.85;
+    let tz = origin.z + Math.sin(angle) * 0.85;
+    if (!this.isWalkable(tx, tz)) {
+      tx = origin.x;
+      tz = origin.z;
+    }
+
+    const pos = new THREE.Vector3(tx, 0.06, tz);
+    const group = new THREE.Group();
+    group.position.copy(pos);
+
+    const itemMesh = createItemModel(itemId);
+    itemMesh.scale.setScalar(0.75);
+    itemMesh.position.y = 0.26;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.32, 0.46, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe26b,
+        transparent: true,
+        opacity: 0.86,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.55, 8, 6),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitSphere.position.y = 0.35;
+
+    group.add(itemMesh, ring, hitSphere);
+    this.scene.add(group);
+
+    const id = `drop_${++this.droppedPackCounter}`;
+    this.registerInteractive(group, { type: 'dropped_pack', id }, this.droppedInteractiveMeshes);
+    this.droppedPacks.push({ id, itemId, pos, group, ring, age: 0 });
+  }
+
+  private collectDroppedPack(pack: DroppedPack3D, silent = false): void {
+    const idx = this.droppedPacks.indexOf(pack);
+    if (idx < 0) return;
+    this.droppedPacks.splice(idx, 1);
+
+    pack.group.traverse((child) => {
+      const mIdx = this.droppedInteractiveMeshes.indexOf(child);
+      if (mIdx >= 0) this.droppedInteractiveMeshes.splice(mIdx, 1);
+      const allIdx = this.interactiveMeshes.indexOf(child);
+      if (allIdx >= 0) this.interactiveMeshes.splice(allIdx, 1);
+      this.targetMap.delete(child);
+    });
+
+    this.scene.remove(pack.group);
+    disposeObject3D(pack.group);
+
+    gameStore.recoverDroppedItem(pack.itemId);
+    this.syncCartVisual();
+
+    if (!silent) {
+      const def = ITEM_MAP[pack.itemId];
+      sfx.playPickup();
+      this.onFloatMsg(pack.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), `✓ 捡回 ${def?.name ?? '物资'}`, '#8effb2');
+    }
+  }
+
+  private findSafeLandingSpot(origin: THREE.Vector3, desired: THREE.Vector3): THREE.Vector3 {
+    const clamped = desired.clone();
+    const currentShop = this.activeShop;
+    if (currentShop) {
+      const s = SHOP_MAP[currentShop];
+      clamped.x = THREE.MathUtils.clamp(clamped.x, s.centerX - s.width / 2 + 0.55, s.centerX + s.width / 2 - 0.55);
+      clamped.z = THREE.MathUtils.clamp(clamped.z, s.centerZ - s.depth / 2 + 0.55, s.centerZ + s.depth / 2 - 0.45);
+    } else {
+      clamped.x = THREE.MathUtils.clamp(clamped.x, -12.4, 13.0);
+      clamped.z = THREE.MathUtils.clamp(clamped.z, 1.8, 5.7);
+    }
+    clamped.y = 0.08;
+
+    // Walk back along throw ray until landing spot is guaranteed walkable (never stuck inside a shelf!)
+    for (let step = 0; step <= 8; step++) {
+      const t = 1 - step / 8;
+      const candX = THREE.MathUtils.lerp(origin.x, clamped.x, t);
+      const candZ = THREE.MathUtils.lerp(origin.z, clamped.z, t);
+      if (this.isWalkable(candX, candZ)) {
+        return new THREE.Vector3(candX, 0.08, candZ);
+      }
+    }
+    return new THREE.Vector3(origin.x, 0.08, origin.z);
+  }
+
   public throwAlarmDecoy(): void {
     if (!this.isApoc) {
       gameStore.notifyToast('灾前和平期无需引怪，发条闹钟留着末日零元购时引开丧尸！');
       return;
     }
+    if (this.alarmCooldown > 0) return;
 
-    const used = gameStore.consumeAlarmClock();
+    const usedRealAlarm = gameStore.consumeAlarmClock();
+    this.alarmCooldown = usedRealAlarm ? 1.5 : 4.0;
+    this.alarmCooldownMax = this.alarmCooldown;
+
     const forward = new THREE.Vector3(Math.sin(this.playerGroup.rotation.y), 0, Math.cos(this.playerGroup.rotation.y));
-    const target = this.playerGroup.position.clone().add(forward.multiplyScalar(2.6));
-
-    const currentShop = this.activeShop;
-    if (currentShop) {
-      const s = SHOP_MAP[currentShop];
-      target.x = THREE.MathUtils.clamp(target.x, s.centerX - s.width / 2 + 0.55, s.centerX + s.width / 2 - 0.55);
-      target.z = THREE.MathUtils.clamp(target.z, s.centerZ - s.depth / 2 + 0.55, s.centerZ + s.depth / 2 - 0.45);
-    } else {
-      target.x = THREE.MathUtils.clamp(target.x, -12.4, 13.0);
-      target.z = THREE.MathUtils.clamp(target.z, 1.8, 5.7);
-    }
-    target.y = 0.08;
+    const throwDist = usedRealAlarm ? 2.85 : 2.35;
+    const rawTarget = this.playerGroup.position.clone().add(forward.multiplyScalar(throwDist));
+    const target = this.findSafeLandingSpot(this.playerGroup.position, rawTarget);
+    const startPos = this.playerGroup.position.clone().add(new THREE.Vector3(0, 0.85, 0));
 
     if (this.activeAlarm) {
       this.scene.remove(this.activeAlarm.mesh, this.activeAlarm.ring);
@@ -2654,109 +2995,308 @@ export class NeighborhoodDiorama {
       disposeObject3D(this.activeAlarm.ring);
     }
 
-    sfx.playAlarm();
-    const mesh = createItemModel('alarm_clock');
-    mesh.position.copy(target);
+    const mesh: THREE.Object3D = usedRealAlarm
+      ? createItemModel('alarm_clock')
+      : new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.13, 0),
+          new THREE.MeshStandardMaterial({ color: 0x9aa4b0, roughness: 0.85 })
+        );
+    mesh.position.copy(startPos);
+
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 0.62, 24),
-      new THREE.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+      new THREE.RingGeometry(0.42, 0.6, 24),
+      new THREE.MeshBasicMaterial({
+        color: usedRealAlarm ? 0xffe46b : 0xb8d4e8,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.set(target.x, 0.12, target.z);
+    ring.visible = false;
     this.scene.add(mesh, ring);
 
-    this.activeAlarm = { pos: target, shopId: currentShop, timer: 5.5, mesh, ring };
-    this.onFloatMsg(target.clone().add(new THREE.Vector3(0, 1.2, 0)), '⏰ 叮铃铃！引开丧尸', '#ffe878');
-    gameStore.notifyToast(
-      used
-        ? '⏰ 丢出发条闹钟！附近丧尸已被声音吸引过去，快趁机搬空后仓！'
-        : '⏰ 丢出应急小石子制造声响引开丧尸！'
-    );
+    this.activeAlarm = {
+      startPos,
+      pos: target,
+      shopId: this.activeShop,
+      isRealAlarm: usedRealAlarm,
+      attractRadius: usedRealAlarm ? 5.8 : 2.8,
+      throwElapsed: 0,
+      throwDuration: 0.3,
+      landed: false,
+      timer: usedRealAlarm ? 6.0 : 2.2,
+      mesh,
+      ring,
+    };
+
+    if (usedRealAlarm) {
+      gameStore.notifyToast('⏰ 抛出发条闹钟（6秒 / 5.8m 大范围引怪）！快趁机搬空后仓！');
+    } else {
+      gameStore.notifyToast('🪨 闹钟已用完，丢出应急小石子（2.2秒 / 2.8m 短距引怪，去五金装备铺可补货闹钟）');
+    }
+  }
+
+  public startBlock(): void {
+    if (this.blockTimer > 0 || this.blockCooldown > 0) return;
+    this.blockTimer = 1.0;
+    this.blockCooldown = 2.2;
+    this.blockCooldownMax = 2.2;
+    this.gearRig.setBlocking(true);
+    sfx.playShieldRaise();
+    this.onFloatMsg(this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.75, 0)), '🛡️ 举盾格挡！', '#7ef2ff');
+  }
+
+  public performMeleeAttack(): void {
+    if (this.attackCooldown > 0) return;
+    const weapon = WEAPON_MAP[gameStore.getState().equippedWeapon];
+    this.attackCooldown = weapon.cooldownSec;
+    this.attackCooldownMax = weapon.cooldownSec;
+
+    this.gearRig.triggerSwing(weapon.id);
+    sfx.playMeleeSwing(weapon.id);
+    this.spawnSlashArcVfx(weapon.range, weapon.arcRad, weapon.accentColor);
+
+    const playerPos = this.playerGroup.position;
+    const fwdX = Math.sin(this.playerGroup.rotation.y);
+    const fwdZ = Math.cos(this.playerGroup.rotation.y);
+    const minCos = Math.cos(weapon.arcRad * 0.54);
+
+    const hitZombies: PatrolZombie3D[] = [];
+
+    for (const z of this.zombies) {
+      if (!z.alive || !z.group.visible) continue;
+      if (z.shopId !== this.activeShop) continue;
+
+      const dx = z.group.position.x - playerPos.x;
+      const dz = z.group.position.z - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > weapon.range) continue;
+
+      // Forward cone hit detection (plus tiny 0.95m point-blank grace when nose-to-nose)
+      const dot = dist > 0.001 ? (dx * fwdX + dz * fwdZ) / dist : 1;
+      if (dist > 0.95 && dot < minCos) continue;
+
+      hitZombies.push(z);
+      this.applyZombieDamage(z, weapon.damage, weapon.stunSec, weapon.knockback, playerPos, weapon.id === 'shock_baton');
+    }
+
+    if (hitZombies.length > 0) {
+      sfx.playZombieHit(weapon.id === 'shock_baton');
+
+      // High-Voltage Shock Baton: chain-lightning stun nearby zombies within chainStunRadius (2.2m)!
+      if (weapon.chainStunRadius && weapon.chainStunRadius > 0) {
+        const alreadyChained = new Set<PatrolZombie3D>(hitZombies);
+        for (const src of hitZombies) {
+          for (const other of this.zombies) {
+            if (!other.alive || !other.group.visible || alreadyChained.has(other)) continue;
+            if (other.shopId !== this.activeShop) continue;
+            const dChain = src.group.position.distanceTo(other.group.position);
+            if (dChain <= weapon.chainStunRadius) {
+              alreadyChained.add(other);
+              this.spawnElectricArcBolt(src.group.position, other.group.position, 0x59ecff);
+              this.applyZombieDamage(other, 1, 2.8, 0.9, src.group.position, true);
+            }
+          }
+        }
+      }
+    }
   }
 
   public swingBat(): void {
-    if (this.batCooldown > 0) return;
-    this.batCooldown = 0.45;
-    sfx.playBonk();
+    this.performMeleeAttack();
+  }
 
-    if (this.batSlashMesh) {
-      this.batSlashMesh.position.set(this.playerGroup.position.x, 0.55, this.playerGroup.position.z);
-      this.batSlashMesh.visible = true;
-      this.batSlashTimer = 0.16;
-    }
+  private applyZombieDamage(
+    z: PatrolZombie3D,
+    damage: number,
+    stunSec: number,
+    knockbackDist: number,
+    fromPos: THREE.Vector3,
+    isElectric: boolean
+  ): void {
+    z.hp = Math.max(0, z.hp - damage);
+    z.stunTimer = Math.max(z.stunTimer, stunSec);
+    z.hitFlashTimer = 0.2;
+    z.overlay.setHp(z.hp, z.maxHp);
+    z.overlay.setStunned(true);
 
-    for (const z of this.zombies) {
-      if (!z.group.visible) continue;
-      if (z.shopId !== this.activeShop) continue;
-      const dist = z.group.position.distanceTo(this.playerGroup.position);
-      if (dist < 2.3) {
-        const push = z.group.position.clone().sub(this.playerGroup.position).setY(0);
-        if (push.lengthSq() < 0.001) push.set(1, 0, 0);
-        push.normalize();
-        const pushed = z.group.position.clone().add(push.multiplyScalar(1.55));
-        this.clampZombiePos(z, pushed);
-        z.group.position.x = pushed.x;
-        z.group.position.z = pushed.z;
-        z.stunTimer = 3.2;
-        this.onFloatMsg(z.group.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 'BONK! 敲晕 3 秒', '#ffe278');
-      }
+    const push = z.group.position.clone().sub(fromPos).setY(0);
+    if (push.lengthSq() < 0.001) push.set(Math.sin(this.playerGroup.rotation.y), 0, Math.cos(this.playerGroup.rotation.y));
+    push.normalize();
+    z.knockbackVel.copy(push.multiplyScalar(knockbackDist * 5.2));
+
+    if (z.hp <= 0) {
+      z.alive = false;
+      z.koAnimTimer = 0.45;
+      z.respawnTimer = 28.0;
+      z.cone.visible = false;
+      z.overlay.setStunned(false);
+      z.overlay.setHp(0, z.maxHp);
+      sfx.playZombieKO();
+
+      const reward = gameStore.recordZombieDefeated();
+      this.onFloatMsg(
+        z.group.position.clone().add(new THREE.Vector3(0, 1.85, 0)),
+        reward.bonusItem ? `🎉 击倒！+¥${reward.bonusCash} +掉物` : `🎉 击倒！+¥${reward.bonusCash}`,
+        '#8effb2'
+      );
+      gameStore.notifyToast(reward.message);
+    } else {
+      const label = isElectric ? `⚡ 电击 -${damage} (晕${stunSec.toFixed(1)}s)` : `BONK! -${damage} (晕${stunSec.toFixed(1)}s)`;
+      this.onFloatMsg(
+        z.group.position.clone().add(new THREE.Vector3(0, 1.65, 0)),
+        label,
+        isElectric ? '#78f6ff' : '#ffe278'
+      );
     }
   }
 
   private clampZombiePos(z: PatrolZombie3D, pos: THREE.Vector3): void {
+    const curX = z.group.position.x;
+    const curZ = z.group.position.z;
+
     if (z.shopId === null) {
       pos.x = THREE.MathUtils.clamp(pos.x, -9.6, 13.0);
       pos.z = THREE.MathUtils.clamp(pos.z, 1.9, 5.7);
-    } else {
-      const s = SHOP_MAP[z.shopId];
-      pos.x = THREE.MathUtils.clamp(pos.x, s.centerX - s.width / 2 + 0.55, s.centerX + s.width / 2 - 0.55);
-      pos.z = THREE.MathUtils.clamp(pos.z, s.centerZ - s.depth / 2 + 0.6, s.centerZ + s.depth / 2 - 0.65);
+      return;
+    }
 
-      // Keep interior zombies from clipping through solid backroom partition wall sections
-      const curZ = z.group.position.z;
-      const crossingPartition =
-        (curZ <= s.backroomZ - 0.2 && pos.z > s.backroomZ - 0.35) ||
-        (curZ >= s.backroomZ + 0.2 && pos.z < s.backroomZ + 0.35);
-      if (crossingPartition && Math.abs(pos.x - s.centerX) > 0.72) {
-        pos.z = curZ <= s.backroomZ ? s.backroomZ - 0.38 : s.backroomZ + 0.38;
+    const s = SHOP_MAP[z.shopId];
+    pos.x = THREE.MathUtils.clamp(pos.x, s.centerX - s.width / 2 + 0.55, s.centerX + s.width / 2 - 0.55);
+    pos.z = THREE.MathUtils.clamp(pos.z, s.centerZ - s.depth / 2 + 0.6, s.centerZ + s.depth / 2 - 0.65);
+
+    // Keep interior zombies from clipping through solid backroom partition wall sections
+    const crossingPartition =
+      (curZ <= s.backroomZ - 0.2 && pos.z > s.backroomZ - 0.35) ||
+      (curZ >= s.backroomZ + 0.2 && pos.z < s.backroomZ + 0.35);
+    if (crossingPartition && Math.abs(pos.x - s.centerX) > 0.72) {
+      pos.z = curZ <= s.backroomZ ? s.backroomZ - 0.38 : s.backroomZ + 0.38;
+    }
+
+    // Prevent zombies from walking straight through shop shelves, blueprint crates, or counters!
+    if (this.hitsShopProp(z.shopId, pos.x, pos.z)) {
+      if (!this.hitsShopProp(z.shopId, pos.x, curZ)) {
+        pos.z = curZ;
+      } else if (!this.hitsShopProp(z.shopId, curX, pos.z)) {
+        pos.x = curX;
+      } else {
+        pos.x = curX;
+        pos.z = curZ;
       }
     }
   }
 
+  public handleWorldChipClick(chipId: string): boolean {
+    if (chipId === 'lbl_home_gate') {
+      this.handleObjectClick({ type: 'home_gate', id: 'home_gate' });
+      return true;
+    }
+    if (chipId === 'lbl_gear_counter') {
+      this.handleObjectClick({ type: 'gear_counter', id: 'gear_counter', shopId: 'hardware' });
+      return true;
+    }
+    if (chipId === 'lbl_shop_exit' && this.activeShop) {
+      const shop = SHOP_MAP[this.activeShop];
+      const doorX = shop.centerX + shop.doorLocalX;
+      const doorZ = shop.centerZ + shop.depth / 2;
+      this.playerGroup.position.set(doorX, 0.04, doorZ + 0.62);
+      this.playerGroup.rotation.y = 0;
+      this.cartCtrl.group.position.set(doorX, 0.04, doorZ - 0.15);
+      sfx.playOpenFridge();
+      this.syncPlayerLocation();
+      return true;
+    }
+    if (chipId.startsWith('lbl_shop_')) {
+      const shopId = chipId.slice('lbl_shop_'.length) as ShopId;
+      if (SHOP_MAP[shopId]) {
+        this.handleObjectClick({ type: 'shop_door', id: `door_${shopId}`, shopId });
+        return true;
+      }
+    }
+    if (chipId.startsWith('lbl_drop_')) {
+      const packId = chipId.slice('lbl_'.length);
+      const pack = this.droppedPacks.find((p) => p.id === packId);
+      if (pack) {
+        this.collectDroppedPack(pack, false);
+        return true;
+      }
+    }
+    if (chipId.startsWith('lbl_')) {
+      const targetId = chipId.slice('lbl_'.length);
+      const crate = this.blueprintCrates.find((c) => c.id === targetId);
+      if (crate) {
+        this.handleObjectClick({ type: 'blueprint_crate', id: crate.id, shopId: crate.shopId });
+        return true;
+      }
+      const aisle = this.aisles.find((a) => a.id === targetId);
+      if (aisle) {
+        this.handleObjectClick({ type: 'aisle', id: aisle.id, shopId: aisle.shopId });
+        return true;
+      }
+    }
+    return false;
+  }
+
   public getWorldLabels(): WorldLabelDef[] {
+    const labels: WorldLabelDef[] = [];
+
+    // Dropped item recovery chips (always visible & clickable!)
+    for (const pack of this.droppedPacks) {
+      const def = ITEM_MAP[pack.itemId];
+      labels.push({
+        id: `lbl_${pack.id}`,
+        position: pack.pos.clone().add(new THREE.Vector3(0, 1.05, 0)),
+        text: `🎁 捡回 ${def?.name ?? '物资'}`,
+        className: 'chip-door',
+        clickable: true,
+      });
+    }
+
     // 1. Outside on the Commercial Street: crisp clutter-free storefront headers + Home Gate ONLY!
     if (this.activeShop === null) {
-      const labels: WorldLabelDef[] = [
-        {
-          id: 'lbl_home_gate',
-          position: new THREE.Vector3(HOME_GATE_POS.x - 0.35, 3.08, HOME_GATE_POS.z),
-          text: '⛰️ 返回山顶安全屋 [E]',
-          className: 'chip-full',
-        },
-      ];
+      labels.push({
+        id: 'lbl_home_gate',
+        position: new THREE.Vector3(HOME_GATE_POS.x - 0.35, 3.08, HOME_GATE_POS.z),
+        text: '⛰️ 返回山顶安全屋 [E]',
+        className: 'chip-full',
+        clickable: true,
+      });
 
       for (const shop of SHOP_BUILDINGS) {
         labels.push({
           id: `lbl_shop_${shop.id}`,
           position: new THREE.Vector3(shop.centerX, 4.35, shop.centerZ + 1.95),
-          text: `${shop.icon} ${shop.name}`,
+          text: shop.id === 'hardware' ? `${shop.icon} ${shop.name} · 装备铺` : `${shop.icon} ${shop.name}`,
           className:
             shop.id === 'pharmacy' ? 'chip-full' : shop.id === 'hardware' ? 'chip-door' : undefined,
+          clickable: true,
         });
       }
       return labels;
     }
 
-    // 2. Inside an active physical shop: ONLY that shop's aisles + blueprint crate + exit hint!
+    // 2. Inside an active physical shop: ONLY that shop's aisles + blueprint crate + gear counter + exit hint!
     const shop = SHOP_MAP[this.activeShop];
-    const labels: WorldLabelDef[] = [
-      {
-        id: 'lbl_shop_exit',
-        position: new THREE.Vector3(shop.centerX + shop.doorLocalX, 1.25, shop.centerZ + shop.depth / 2 + 0.15),
-        text: '🚪 走出门店回到商业街',
-        className: 'chip-full',
-      },
-    ];
+    labels.push({
+      id: 'lbl_shop_exit',
+      position: new THREE.Vector3(shop.centerX + shop.doorLocalX, 1.25, shop.centerZ + shop.depth / 2 + 0.15),
+      text: '🚪 走出门店回到商业街',
+      className: 'chip-full',
+      clickable: true,
+    });
+
+    if (this.activeShop === 'hardware') {
+      labels.push({
+        id: 'lbl_gear_counter',
+        position: this.gearCounterPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
+        text: '🛠️ 防身装备铺 [E/G]',
+        className: 'chip-door',
+        clickable: true,
+      });
+    }
 
     for (const a of this.aisles) {
       if (a.shopId !== this.activeShop) continue;
@@ -2777,6 +3317,7 @@ export class NeighborhoodDiorama {
               : a.kind === 'freezer'
                 ? 'chip-ice'
                 : undefined,
+        clickable: true,
       });
     }
 
@@ -2792,6 +3333,7 @@ export class NeighborhoodDiorama {
             ? '✓ 今日装修蓝图已领'
             : '🎁 稀有家装蓝图箱 [E]',
         className: this.isApoc && !claimed ? 'chip-door' : undefined,
+        clickable: true,
       });
     }
 
@@ -2874,14 +3416,21 @@ export class NeighborhoodDiorama {
   }
 
   private computeMoveSpeed(weatherMode: WeatherVisualMode): number {
-    if (this.activeShop !== null) return 5.1;
-    if (weatherMode === 'acid_rain') {
-      return gameStore.getTotalItemCount('n95_mask') > 0 ? 5.1 : 4.35;
+    let base = 5.1;
+    if (this.activeShop === null) {
+      if (weatherMode === 'acid_rain' && gameStore.getTotalItemCount('n95_mask') <= 0) {
+        base = 4.35;
+      } else if (weatherMode === 'blizzard') {
+        base = 4.55;
+      }
     }
-    if (weatherMode === 'blizzard') {
-      return 4.55;
+    if (gameStore.getState().scraped) {
+      base *= 0.82; // Light scrape gentle -18% speed dip (zero death, treat at 1F med cabinet!)
     }
-    return 5.1;
+    if (this.blockTimer > 0) {
+      base *= 0.72; // Braced shield stance
+    }
+    return base;
   }
 
   private movePlayerSmoothly(moveX: number, moveZ: number, dt: number, weatherMode: WeatherVisualMode): void {
@@ -2999,6 +3548,9 @@ export class NeighborhoodDiorama {
         shop.cutawayRoofGroup.position.y = ease * 1.85;
         shop.cutawayRoofGroup.visible = ease < 0.96;
 
+        // Smoothly cut down internal 2.68m backroom partition to a low 0.64m dwarf wall so backroom shelves & crates are 100% visible!
+        shop.backroomPartitionGroup.scale.y = THREE.MathUtils.lerp(1.0, 0.24, ease);
+
         for (const entry of shop.cutawayMats) {
           const alpha = entry.baseOpacity * (1 - ease);
           entry.mat.opacity = alpha;
@@ -3038,6 +3590,12 @@ export class NeighborhoodDiorama {
       this.shopBackLight.intensity = 0;
     }
 
+    // Gentle pulse on Hardware Gear Counter floor beacon
+    if (this.gearCounterRing) {
+      const s = 0.98 + Math.sin(nowSec * 3.6) * 0.06;
+      this.gearCounterRing.scale.setScalar(s);
+    }
+
     // Gentle hover animation on unclaimed blueprint beacons
     for (const c of this.blueprintCrates) {
       if (c.beacon.visible) {
@@ -3074,19 +3632,30 @@ export class NeighborhoodDiorama {
 
   public update(
     dt: number,
-    input: { moveX: number; moveZ: number; interactPressed: boolean; alarmPressed: boolean; batPressed: boolean }
+    input: {
+      moveX: number;
+      moveZ: number;
+      interactPressed: boolean;
+      alarmPressed: boolean;
+      batPressed: boolean;
+      blockPressed?: boolean;
+    }
   ): void {
     const safeDt = Math.min(dt, 0.08);
     const nowSec = performance.now() * 0.001;
 
-    if (this.batCooldown > 0) this.batCooldown = Math.max(0, this.batCooldown - safeDt);
-    if (this.batSlashTimer > 0) {
-      this.batSlashTimer = Math.max(0, this.batSlashTimer - safeDt);
-      if (this.batSlashTimer <= 0 && this.batSlashMesh) {
-        this.batSlashMesh.visible = false;
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - safeDt);
+    if (this.blockCooldown > 0) this.blockCooldown = Math.max(0, this.blockCooldown - safeDt);
+    if (this.alarmCooldown > 0) this.alarmCooldown = Math.max(0, this.alarmCooldown - safeDt);
+    if (this.blockTimer > 0) {
+      this.blockTimer = Math.max(0, this.blockTimer - safeDt);
+      if (this.blockTimer <= 0) {
+        this.gearRig.setBlocking(false);
       }
     }
     if (this.playerInvuln > 0) this.playerInvuln = Math.max(0, this.playerInvuln - safeDt);
+
+    this.gearRig.update(safeDt);
 
     // 0. Live weather mode sync (transforms 3D street weather & Hilltop Fortress Vista live on day advance!)
     const weatherMode = gameStore.getWeatherVisualMode();
@@ -3109,7 +3678,7 @@ export class NeighborhoodDiorama {
     this.weatherCtrl?.update(safeDt, true);
     this.updateShopCutawaysAndAmbient(safeDt, nowSec);
 
-    // 3. Flying items into shopping cart + aisle squash-bounce
+    // 3. Flying items into shopping cart + aisle squash-bounce + combat VFX + dropped item bags
     for (let i = this.flyingItems.length - 1; i >= 0; i--) {
       const f = this.flyingItems[i];
       f.elapsed += safeDt;
@@ -3126,6 +3695,32 @@ export class NeighborhoodDiorama {
       }
     }
 
+    for (let i = this.combatVfx.length - 1; i >= 0; i--) {
+      const v = this.combatVfx[i];
+      v.elapsed += safeDt;
+      const u = Math.min(1, v.elapsed / v.duration);
+      const s = THREE.MathUtils.lerp(v.startScale, v.endScale, u);
+      v.mesh.scale.setScalar(s);
+      v.mat.opacity = Math.max(0, v.baseOpacity * (1 - u));
+      if (u >= 1) {
+        this.scene.remove(v.mesh);
+        disposeObject3D(v.mesh);
+        this.combatVfx.splice(i, 1);
+      }
+    }
+
+    for (let i = this.droppedPacks.length - 1; i >= 0; i--) {
+      const pack = this.droppedPacks[i];
+      pack.age += safeDt;
+      pack.group.children[0].rotation.y += safeDt * 2.6;
+      pack.group.children[0].position.y = 0.28 + Math.sin(nowSec * 4.5 + i) * 0.08;
+      pack.ring.scale.setScalar(0.95 + Math.sin(nowSec * 5.2 + i) * 0.12);
+      // Auto-recover when player walks over bag after brief 0.45s drop grace
+      if (pack.age > 0.45 && this.playerGroup.position.distanceTo(pack.pos) < 1.25) {
+        this.collectDroppedPack(pack, false);
+      }
+    }
+
     for (const a of this.aisles) {
       if (a.bouncePhase > 0) {
         a.bouncePhase = Math.max(0, a.bouncePhase - safeDt * 5);
@@ -3136,52 +3731,153 @@ export class NeighborhoodDiorama {
       }
     }
 
-    // 4. Active alarm decoy pulse
+    // 4. Active alarm / pebble decoy flight & pulse
     if (this.activeAlarm) {
-      this.activeAlarm.timer -= safeDt;
-      const pulse = 1 + ((nowSec * 4) % 1) * 2.4;
-      this.activeAlarm.ring.scale.setScalar(pulse);
-      (this.activeAlarm.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 - (pulse - 1) * 0.32);
-      if (this.activeAlarm.timer <= 0) {
-        this.scene.remove(this.activeAlarm.mesh, this.activeAlarm.ring);
-        disposeObject3D(this.activeAlarm.mesh);
-        disposeObject3D(this.activeAlarm.ring);
-        this.activeAlarm = null;
+      if (!this.activeAlarm.landed) {
+        this.activeAlarm.throwElapsed += safeDt;
+        const u = Math.min(1, this.activeAlarm.throwElapsed / this.activeAlarm.throwDuration);
+        const pos = new THREE.Vector3().lerpVectors(this.activeAlarm.startPos, this.activeAlarm.pos, u);
+        pos.y += Math.sin(u * Math.PI) * 1.45;
+        this.activeAlarm.mesh.position.copy(pos);
+        this.activeAlarm.mesh.rotation.y += safeDt * 12;
+        if (u >= 1) {
+          this.activeAlarm.landed = true;
+          this.activeAlarm.mesh.position.copy(this.activeAlarm.pos);
+          this.activeAlarm.ring.visible = true;
+          if (this.activeAlarm.isRealAlarm) {
+            sfx.playAlarm();
+            this.onFloatMsg(this.activeAlarm.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), '⏰ 叮铃铃！引开丧尸', '#ffe878');
+          } else {
+            sfx.playPebbleToss();
+            this.onFloatMsg(this.activeAlarm.pos.clone().add(new THREE.Vector3(0, 1.1, 0)), '🪨 啪嗒！小石子引怪', '#cfe6f7');
+          }
+        }
+      } else {
+        this.activeAlarm.timer -= safeDt;
+        const pulse = 1 + ((nowSec * 4) % 1) * (this.activeAlarm.isRealAlarm ? 2.6 : 1.5);
+        this.activeAlarm.ring.scale.setScalar(pulse);
+        (this.activeAlarm.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(
+          0,
+          0.8 - (pulse - 1) * (this.activeAlarm.isRealAlarm ? 0.3 : 0.48)
+        );
+        if (this.activeAlarm.timer <= 0) {
+          this.scene.remove(this.activeAlarm.mesh, this.activeAlarm.ring);
+          disposeObject3D(this.activeAlarm.mesh);
+          disposeObject3D(this.activeAlarm.ring);
+          this.activeAlarm = null;
+        }
       }
     }
 
-    // 5. Slow patrolling 3D toy zombies (2 street + 3 shop backroom/mid)
+    // 5. True-Cone Vision + HP + Knockback + KO/Respawn Combat Zombies (2 street + 3 shop backroom/mid)
     for (const z of this.zombies) {
+      if (!z.alive) {
+        if (z.koAnimTimer > 0) {
+          z.koAnimTimer = Math.max(0, z.koAnimTimer - safeDt);
+          const u = 1 - z.koAnimTimer / 0.45;
+          z.group.rotation.z = u * (Math.PI * 0.48);
+          z.group.rotation.y += safeDt * 9;
+          const shrink = Math.max(0.01, 1 - u * 0.92);
+          z.group.scale.setScalar(shrink);
+          if (z.koAnimTimer <= 0) {
+            z.group.visible = false;
+          }
+        } else {
+          z.respawnTimer -= safeDt;
+          if (z.respawnTimer <= 0) {
+            const safeDist = z.home.distanceTo(this.playerGroup.position) > 3.2;
+            if (safeDist) {
+              z.alive = true;
+              z.hp = z.maxHp;
+              z.stunTimer = 0;
+              z.hitFlashTimer = 0;
+              z.knockbackVel.set(0, 0, 0);
+              z.group.position.copy(z.home);
+              z.group.rotation.set(0, 0, 0);
+              z.group.scale.setScalar(1);
+              z.overlay.setHp(z.hp, z.maxHp);
+              z.overlay.setStunned(false);
+              if (z.shopId === null) {
+                z.group.visible = true;
+              }
+            } else {
+              z.respawnTimer = 4.0;
+            }
+          }
+        }
+        continue;
+      }
+
       if (z.shopId !== null) {
         const shopRt = this.shopMap.get(z.shopId);
         z.group.visible = Boolean(shopRt && shopRt.revealProgress > 0.18);
+      } else {
+        z.group.visible = true;
       }
 
+      // Smooth physics-style knockback decay
+      if (z.knockbackVel.lengthSq() > 0.01) {
+        const stepPos = z.group.position.clone().addScaledVector(z.knockbackVel, safeDt);
+        this.clampZombiePos(z, stepPos);
+        z.group.position.x = stepPos.x;
+        z.group.position.z = stepPos.z;
+        z.knockbackVel.multiplyScalar(Math.max(0, 1 - safeDt * 9.5));
+      }
+
+      if (z.hitFlashTimer > 0) {
+        z.hitFlashTimer = Math.max(0, z.hitFlashTimer - safeDt);
+        const s = 1 + Math.sin((z.hitFlashTimer / 0.2) * Math.PI) * 0.14;
+        z.group.scale.set(s, 1 / Math.sqrt(s), s);
+      } else {
+        z.group.scale.set(1, 1, 1);
+      }
+
+      z.overlay.update(safeDt);
+
       if (z.stunTimer > 0) {
-        z.stunTimer -= safeDt;
+        z.stunTimer = Math.max(0, z.stunTimer - safeDt);
         z.cone.visible = false;
-        z.group.rotation.y += safeDt * 5;
+        z.overlay.setStunned(z.stunTimer > 0);
+        z.group.rotation.y += safeDt * 4.6;
         continue;
       }
+      z.overlay.setStunned(false);
       z.cone.visible = z.group.visible;
 
       const target = z.home.clone();
       const bloodMoonMult = weatherMode === 'blood_moon' && z.shopId === null ? 1.18 : 1.0;
       let speed = z.speed * bloodMoonMult;
 
-      const alarmMatchesZone = this.activeAlarm && this.activeAlarm.shopId === z.shopId;
+      const alarmMatchesZone =
+        Boolean(this.activeAlarm && this.activeAlarm.landed && this.activeAlarm.shopId === z.shopId);
       const playerInSameZone = this.activeShop === z.shopId;
-      const playerSafeAtHomeGate =
-        z.shopId === null && this.playerGroup.position.x < -10.1;
+      const playerSafeAtHomeGate = z.shopId === null && this.playerGroup.position.x < -10.1;
 
-      if (alarmMatchesZone && this.activeAlarm) {
+      const alarmDist =
+        alarmMatchesZone && this.activeAlarm ? z.group.position.distanceTo(this.activeAlarm.pos) : Infinity;
+
+      // True Forward Vision Cone Detection (2.35m within 63° forward cone OR 1.05m rear bump)!
+      let spottedPlayer = false;
+      if (playerInSameZone && !playerSafeAtHomeGate) {
+        const toPx = this.playerGroup.position.x - z.group.position.x;
+        const toPz = this.playerGroup.position.z - z.group.position.z;
+        const pDist = Math.hypot(toPx, toPz);
+        if (pDist < 1.05) {
+          spottedPlayer = true;
+        } else if (pDist < 2.35) {
+          const zFwdX = Math.sin(z.group.rotation.y);
+          const zFwdZ = Math.cos(z.group.rotation.y);
+          const dot = (toPx * zFwdX + toPz * zFwdZ) / pDist;
+          if (dot >= Math.cos(0.58)) {
+            spottedPlayer = true;
+          }
+        }
+      }
+
+      if (alarmMatchesZone && this.activeAlarm && alarmDist <= this.activeAlarm.attractRadius) {
         target.copy(this.activeAlarm.pos);
         speed = 1.55 * bloodMoonMult;
-      } else if (
-        playerInSameZone &&
-        !playerSafeAtHomeGate &&
-        z.group.position.distanceTo(this.playerGroup.position) < 2.85
-      ) {
+      } else if (spottedPlayer) {
         target.copy(this.playerGroup.position);
         speed = 1.58 * bloodMoonMult;
       } else if (z.axis === 'x') {
@@ -3203,29 +3899,101 @@ export class NeighborhoodDiorama {
         z.group.position.y = 0.04 + Math.abs(Math.sin(nowSec * 7.2)) * 0.06;
       }
 
+      // Zombie Contact -> Perfect Parry / Armor Shield Block / Cozy Scrape & Recoverable Drop!
       if (
         z.group.visible &&
         this.playerInvuln <= 0 &&
         playerInSameZone &&
         !playerSafeAtHomeGate &&
-        z.group.position.distanceTo(this.playerGroup.position) < 0.82
+        z.group.position.distanceTo(this.playerGroup.position) < 0.86
       ) {
-        this.playerInvuln = 1.6;
-        sfx.playBonk();
-        const escapeDir = this.playerGroup.position.clone().sub(z.group.position).setY(0);
-        if (escapeDir.lengthSq() < 0.001) escapeDir.set(-1, 0, 0);
-        escapeDir.normalize();
-        const knockX = this.playerGroup.position.x + escapeDir.x * 1.1;
-        const knockZ = this.playerGroup.position.z + escapeDir.z * 1.1;
-        if (this.isWalkable(knockX, knockZ)) {
-          this.playerGroup.position.x = knockX;
-          this.playerGroup.position.z = knockZ;
+        const perfectBlock = this.blockTimer > 0;
+        const res = gameStore.resolveZombieAttack(perfectBlock);
+        this.syncCartVisual();
+        this.syncGearVisual();
+
+        if (res.outcome === 'parry') {
+          this.playerInvuln = 1.4;
+          this.blockTimer = 0;
+          this.gearRig.setBlocking(false);
+          this.gearRig.triggerParryFlash();
+          sfx.playParry();
+          this.spawnShockwaveRing(this.playerGroup.position, res.aoeCounterRadius || 2.4, 0xffe46b, 0.4);
+
+          const radius = res.aoeCounterRadius || 2.4;
+          for (const other of this.zombies) {
+            if (!other.alive || !other.group.visible || other.shopId !== this.activeShop) continue;
+            if (other.group.position.distanceTo(this.playerGroup.position) <= radius) {
+              other.stunTimer = Math.max(other.stunTimer, res.counterStunSec);
+              other.overlay.setStunned(true);
+              const away = other.group.position.clone().sub(this.playerGroup.position).setY(0);
+              if (away.lengthSq() < 0.001) away.set(1, 0, 0);
+              away.normalize();
+              other.knockbackVel.copy(away.multiplyScalar(8.2));
+            }
+          }
+          this.onFloatMsg(
+            this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.85, 0)),
+            `✨ 完美弹反！震晕 ${res.counterStunSec.toFixed(1)}s`,
+            '#ffe878'
+          );
+          gameStore.notifyToast(res.message);
+        } else if (res.outcome === 'armor_blocked') {
+          this.playerInvuln = 1.5;
+          const armor = ARMOR_MAP[gameStore.getState().equippedArmor];
+          const isTesla = armor.id === 'tesla_suit';
+          this.gearRig.triggerArmorHitFlash(armor.accentColor);
+          sfx.playArmorBlock(isTesla);
+
+          if (res.counterStunSec > 0) {
+            z.stunTimer = Math.max(z.stunTimer, res.counterStunSec);
+            z.overlay.setStunned(true);
+            const away = z.group.position.clone().sub(this.playerGroup.position).setY(0);
+            if (away.lengthSq() < 0.001) away.set(1, 0, 0);
+            away.normalize();
+            z.knockbackVel.copy(away.multiplyScalar(6.5));
+          }
+
+          if (res.aoeCounterRadius > 0) {
+            this.spawnShockwaveRing(this.playerGroup.position, res.aoeCounterRadius, armor.accentColor, 0.38);
+            for (const other of this.zombies) {
+              if (!other.alive || !other.group.visible || other.shopId !== this.activeShop || other === z) continue;
+              if (other.group.position.distanceTo(this.playerGroup.position) <= res.aoeCounterRadius) {
+                other.stunTimer = Math.max(other.stunTimer, res.counterStunSec);
+                other.overlay.setStunned(true);
+                this.spawnElectricArcBolt(this.playerGroup.position, other.group.position, armor.accentColor);
+              }
+            }
+          }
+
+          this.onFloatMsg(
+            this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.8, 0)),
+            `🛡️ 护甲挡下！（剩 ${res.remainingShield} 盾）`,
+            armor.accentHex
+          );
+          gameStore.notifyToast(res.message);
+        } else {
+          // Light scrape (zero death, drop 1-2 cart items right at feet for 100% recovery!)
+          this.playerInvuln = 1.8;
+          sfx.playScrape();
+          const escapeDir = this.playerGroup.position.clone().sub(z.group.position).setY(0);
+          if (escapeDir.lengthSq() < 0.001) escapeDir.set(-1, 0, 0);
+          escapeDir.normalize();
+          const dropOrigin = this.playerGroup.position.clone();
+          const knockX = this.playerGroup.position.x + escapeDir.x * 1.1;
+          const knockZ = this.playerGroup.position.z + escapeDir.z * 1.1;
+          if (this.isWalkable(knockX, knockZ)) {
+            this.playerGroup.position.x = knockX;
+            this.playerGroup.position.z = knockZ;
+          }
+          res.droppedItems.forEach((itemId, idx) => this.spawnDroppedPack(itemId, dropOrigin, idx));
+          this.onFloatMsg(
+            this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.75, 0)),
+            res.droppedItems.length > 0 ? '🩹 轻度擦伤！尾货掉在脚边可捡回' : '🩹 轻度擦伤！回屋医药柜可治疗',
+            '#ff9b8e'
+          );
+          gameStore.notifyToast(res.message);
         }
-        this.onFloatMsg(
-          this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.6, 0)),
-          '险些被抓！按 [F] 球棒敲晕',
-          '#ff9b8e'
-        );
       }
     }
 
@@ -3238,7 +4006,8 @@ export class NeighborhoodDiorama {
 
     if (input.interactPressed) nearest.action?.();
     if (input.alarmPressed) this.throwAlarmDecoy();
-    if (input.batPressed) this.swingBat();
+    if (input.batPressed) this.performMeleeAttack();
+    if (input.blockPressed) this.startBlock();
   }
 
   private findNearestAction(weatherMode: WeatherVisualMode): { hint: string; action?: () => void } {
@@ -3248,6 +4017,17 @@ export class NeighborhoodDiorama {
       this.activeShop === null && weatherMode === 'acid_rain' && hasN95Mask
         ? '😷 防毒口罩生效中（免疫酸雨毒雾）· '
         : '';
+
+    // 0. Nearby dropped item bag takes highest priority for instant 100% pickup!
+    for (const pack of this.droppedPacks) {
+      if (p.distanceTo(pack.pos) < 2.2) {
+        const def = ITEM_MAP[pack.itemId];
+        return {
+          hint: `[E / 走近 / 点击] 捡回掉落物资【${def?.name ?? '物资'}】（100% 完整找回！）`,
+          action: () => this.collectDroppedPack(pack, false),
+        };
+      }
+    }
 
     // 1. Mountain-Road Checkpoint Return Gate
     const distHome = Math.hypot(p.x - HOME_GATE_POS.x, p.z - HOME_GATE_POS.z);
@@ -3261,9 +4041,19 @@ export class NeighborhoodDiorama {
       };
     }
 
-    // 2. Inside an active shop: check blueprint crate, aisles, and closed backroom gate
+    // 2. Inside an active shop: check hardware gear counter, blueprint crate, aisles, and closed backroom gate
     if (this.activeShop !== null) {
       const shop = SHOP_MAP[this.activeShop];
+
+      if (this.activeShop === 'hardware' && p.distanceTo(this.gearCounterPos) < 2.35) {
+        return {
+          hint: '[E / G / 点击装备柜台] 打开【DIY 防身装备铺】购置/换装非枪支冷兵器与防暴护甲、维修护盾与补货闹钟！',
+          action: () => {
+            sfx.playOpenFridge();
+            gameEvents.emit('open-gear-shop');
+          },
+        };
+      }
 
       // Blueprint crate priority when right next to it
       for (const c of this.blueprintCrates) {
@@ -3385,6 +4175,14 @@ export class NeighborhoodDiorama {
       disposeObject3D(f.mesh);
     }
     this.flyingItems.length = 0;
+    for (const v of this.combatVfx) {
+      disposeObject3D(v.mesh);
+    }
+    this.combatVfx.length = 0;
+    for (const pack of this.droppedPacks) {
+      disposeObject3D(pack.group);
+    }
+    this.droppedPacks.length = 0;
     disposeSceneChildren(this.scene);
   }
 }

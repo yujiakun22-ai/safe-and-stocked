@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { ArmorId, WeaponId } from '../data/gear';
 import {
   getCardboardTexture,
   getHazardStripeTexture,
@@ -1050,4 +1051,495 @@ export function createSecurityMonitor(withLight = false): THREE.Group {
     }
   });
   return g;
+}
+
+export interface SurvivorGearRig {
+  setWeapon: (weapon: WeaponId) => void;
+  setArmor: (armor: ArmorId) => void;
+  setScraped: (scraped: boolean) => void;
+  setBlocking: (active: boolean) => void;
+  triggerSwing: (weapon: WeaponId) => void;
+  triggerParryFlash: () => void;
+  triggerArmorHitFlash: (colorHex: number) => void;
+  update: (dt: number) => void;
+}
+
+/**
+ * Attaches live-synced blind-box 3D non-firearm melee weapons, DIY protective armor kits,
+ * an active energy block shield dome, parry/armor shock rings, and a cute cheek band-aid to a survivor!
+ */
+export function attachSurvivorGear(survivor: THREE.Group): SurvivorGearRig {
+  const gearRoot = new THREE.Group();
+  gearRoot.name = 'survivor_gear_rig';
+  survivor.add(gearRoot);
+
+  // ==================== 1. Right-Hand Melee Weapon Pivot ====================
+  const weaponPivot = new THREE.Group();
+  weaponPivot.position.set(-0.37, 0.48, 0.14);
+  gearRoot.add(weaponPivot);
+
+  const restRotX = 0.42;
+  const restRotY = -0.18;
+  const restRotZ = 0.22;
+  weaponPivot.rotation.set(restRotX, restRotY, restRotZ);
+
+  // 1A. Wooden Baseball Bat
+  const batGroup = new THREE.Group();
+  const batGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.24, 10), mat(0x3a2618, 0.72));
+  batGrip.position.y = 0.08;
+  const batKnob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), mat(0x4f3420, 0.65));
+  batKnob.position.y = -0.04;
+  const batBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.034, 0.62, 12), mat(0xe3b272, 0.42));
+  batBarrel.position.y = 0.48;
+  const batCap = new THREE.Mesh(new THREE.SphereGeometry(0.068, 12, 10), mat(0xe3b272, 0.42));
+  batCap.position.y = 0.79;
+  const batStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.052, 0.065, 12), mat(0xd9382e, 0.35));
+  batStripe.position.y = 0.56;
+  batGroup.add(batKnob, batGrip, batBarrel, batCap, batStripe);
+
+  // 1B. Heavy Red Firefighter Crowbar
+  const crowbarGroup = new THREE.Group();
+  const crowRed = mat(0xd6362b, 0.34, 0.52);
+  const crowSteel = mat(0xdbe6f0, 0.22, 0.88);
+  const crowRubber = mat(0x232a32, 0.78);
+  const crowHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.28, 10), crowRubber);
+  crowHandle.position.y = 0.08;
+  const crowShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.034, 0.68, 8), crowRed);
+  crowShaft.position.y = 0.5;
+  const crowHook = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 8, 14, Math.PI * 1.05), crowRed);
+  crowHook.position.set(0, 0.84, 0.11);
+  crowHook.rotation.y = Math.PI / 2;
+  const crowClawL = new THREE.Mesh(new RoundedBoxGeometry(0.028, 0.13, 0.055, 2, 0.008), crowSteel);
+  crowClawL.position.set(-0.028, 0.78, 0.22);
+  crowClawL.rotation.x = 0.45;
+  const crowClawR = crowClawL.clone();
+  crowClawR.position.x = 0.028;
+  const crowPryTip = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.08, 0.032, 2, 0.008), crowSteel);
+  crowPryTip.position.set(0, -0.07, 0);
+  crowbarGroup.add(crowHandle, crowShaft, crowHook, crowClawL, crowClawR, crowPryTip);
+
+  // 1C. High-Voltage Riot Shock Baton
+  const batonGroup = new THREE.Group();
+  const batonBodyMat = mat(0x273240, 0.36, 0.74);
+  const batonGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xe6fdff,
+    emissive: 0x4ef2ff,
+    emissiveIntensity: 3.0,
+    roughness: 0.12,
+  });
+  const batonGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.26, 10), mat(0x1b222b, 0.72));
+  batonGrip.position.y = 0.08;
+  const batonGuard = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.062, 0.05, 12), batonBodyMat);
+  batonGuard.position.y = 0.22;
+  const batonShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.54, 12), batonBodyMat);
+  batonShaft.position.y = 0.51;
+  const batonBand1 = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 8, 16), batonGlowMat);
+  batonBand1.rotation.x = Math.PI / 2;
+  batonBand1.position.y = 0.44;
+  const batonBand2 = batonBand1.clone();
+  batonBand2.position.y = 0.66;
+  const batonHead = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.1, 0.1, 2, 0.02), batonBodyMat);
+  batonHead.position.y = 0.81;
+  const prongL = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.022, 0.15, 8), batonGlowMat);
+  prongL.position.set(-0.045, 0.91, 0);
+  const prongR = prongL.clone();
+  prongR.position.x = 0.045;
+  const sparkCore = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), batonGlowMat);
+  sparkCore.position.set(0, 0.94, 0);
+  batonGroup.add(batonGrip, batonGuard, batonShaft, batonBand1, batonBand2, batonHead, prongL, prongR, sparkCore);
+
+  batGroup.visible = true;
+  crowbarGroup.visible = false;
+  batonGroup.visible = false;
+  weaponPivot.add(batGroup, crowbarGroup, batonGroup);
+
+  // ==================== 2. Wearable 3D Armor Kits ====================
+  // 2A. High-Vis Work Armor Vest
+  const workVestGroup = new THREE.Group();
+  const vestMat = mat(0xf5a623, 0.52, 0.08);
+  const reflectMat = mat(0xeaf8ff, 0.24, 0.25, { emissive: 0x9ce2ff, emissiveIntensity: 0.55 });
+  const vestShell = new THREE.Mesh(new THREE.CylinderGeometry(0.325, 0.345, 0.4, 16), vestMat);
+  vestShell.scale.set(1.04, 1, 0.92);
+  vestShell.position.y = 0.53;
+  const stripeTop = new THREE.Mesh(new THREE.CylinderGeometry(0.338, 0.342, 0.055, 16), reflectMat);
+  stripeTop.scale.set(1.04, 1, 0.93);
+  stripeTop.position.y = 0.62;
+  const stripeBot = new THREE.Mesh(new THREE.CylinderGeometry(0.346, 0.352, 0.055, 16), reflectMat);
+  stripeBot.scale.set(1.04, 1, 0.93);
+  stripeBot.position.y = 0.44;
+  const vestBuckle = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.08, 0.06, 2, 0.015), mat(0x28323e, 0.45, 0.5));
+  vestBuckle.position.set(0, 0.53, 0.31);
+  workVestGroup.add(vestShell, stripeTop, stripeBot, vestBuckle);
+  workVestGroup.visible = false;
+
+  // 2B. Riot Steel Chest Plate + Engineering Riot Helmet Visor
+  const riotPlateGroup = new THREE.Group();
+  const plateMat = mat(0x303c4d, 0.34, 0.72);
+  const plateTrim = mat(0x5daeff, 0.28, 0.5, { emissive: 0x2b7de0, emissiveIntensity: 0.5 });
+  const chestPlate = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.42, 0.54, 3, 0.08), plateMat);
+  chestPlate.position.y = 0.54;
+  const chestBadge = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.14, 0.05, 2, 0.02), plateTrim);
+  chestBadge.position.set(0, 0.59, 0.27);
+  const riotHelmet = new THREE.Mesh(
+    new THREE.SphereGeometry(0.365, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    plateMat
+  );
+  riotHelmet.position.set(0, 1.13, -0.01);
+  const riotVisor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.355, 0.355, 0.2, 16, 1, true, -0.82, 1.64),
+    new THREE.MeshStandardMaterial({
+      color: 0x8cd6ff,
+      emissive: 0x3898e6,
+      emissiveIntensity: 0.45,
+      transparent: true,
+      opacity: 0.48,
+      roughness: 0.1,
+      metalness: 0.2,
+      side: THREE.DoubleSide,
+    })
+  );
+  riotVisor.position.set(0, 1.02, 0.02);
+  for (const sx of [-0.36, 0.36]) {
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 10), plateMat);
+    pad.scale.set(1.0, 0.72, 1.05);
+    pad.position.set(sx, 0.71, 0.02);
+    riotPlateGroup.add(pad);
+  }
+  riotPlateGroup.add(chestPlate, chestBadge, riotHelmet, riotVisor);
+  riotPlateGroup.visible = false;
+
+  // 2C. High-Voltage Insulated Riot Tesla Suit (armored vest + helmet + glowing cyan shoulder coils!)
+  const teslaSuitGroup = new THREE.Group();
+  const teslaDark = mat(0x212d42, 0.3, 0.76);
+  const teslaGlow = new THREE.MeshStandardMaterial({
+    color: 0xe6fdff,
+    emissive: 0x4ef5ff,
+    emissiveIntensity: 2.7,
+    roughness: 0.14,
+  });
+  const teslaChest = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.44, 0.56, 3, 0.08), teslaDark);
+  teslaChest.position.y = 0.54;
+  const teslaCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), teslaGlow);
+  teslaCore.position.set(0, 0.56, 0.29);
+  const teslaHelmet = new THREE.Mesh(
+    new THREE.SphereGeometry(0.37, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    teslaDark
+  );
+  teslaHelmet.position.set(0, 1.13, -0.01);
+  const teslaRim = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.022, 8, 22), teslaGlow);
+  teslaRim.rotation.x = Math.PI / 2;
+  teslaRim.position.set(0, 1.13, -0.01);
+  const teslaVisor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.358, 0.358, 0.2, 16, 1, true, -0.82, 1.64),
+    new THREE.MeshStandardMaterial({
+      color: 0x9cf7ff,
+      emissive: 0x4ef5ff,
+      emissiveIntensity: 0.85,
+      transparent: true,
+      opacity: 0.44,
+      roughness: 0.08,
+      metalness: 0.2,
+      side: THREE.DoubleSide,
+    })
+  );
+  teslaVisor.position.set(0, 1.02, 0.02);
+
+  const teslaCoilOrbs: THREE.Mesh[] = [];
+  for (const sx of [-0.41, 0.41]) {
+    const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), teslaDark);
+    pauldron.scale.set(1.0, 0.72, 1.05);
+    pauldron.position.set(sx * 0.9, 0.71, 0.02);
+    const coilPost = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.22, 10), teslaDark);
+    coilPost.position.set(sx, 0.82, -0.02);
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.014, 8, 14), teslaGlow);
+    ring1.rotation.x = Math.PI / 2;
+    ring1.position.set(sx, 0.82, -0.02);
+    const ring2 = ring1.clone();
+    ring2.position.y = 0.88;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), teslaGlow);
+    orb.position.set(sx, 0.95, -0.02);
+    teslaCoilOrbs.push(orb);
+    teslaSuitGroup.add(pauldron, coilPost, ring1, ring2, orb);
+  }
+  teslaSuitGroup.add(teslaChest, teslaCore, teslaHelmet, teslaRim, teslaVisor);
+  teslaSuitGroup.visible = false;
+
+  gearRoot.add(workVestGroup, riotPlateGroup, teslaSuitGroup);
+
+  // ==================== 3. Cute Cheek Band-Aid for Light Scrape ====================
+  const bandAidGroup = new THREE.Group();
+  bandAidGroup.position.set(0.175, 0.94, 0.292);
+  bandAidGroup.rotation.set(0.06, 0.52, -0.22);
+  const stripA = new THREE.Mesh(new RoundedBoxGeometry(0.15, 0.048, 0.018, 2, 0.008), mat(0xffd7b0, 0.65));
+  const stripB = new THREE.Mesh(new RoundedBoxGeometry(0.048, 0.15, 0.018, 2, 0.008), mat(0xffd7b0, 0.65));
+  const gauze = new THREE.Mesh(new RoundedBoxGeometry(0.056, 0.056, 0.022, 1, 0.005), mat(0xfffaf2, 0.72));
+  bandAidGroup.add(stripA, stripB, gauze);
+  bandAidGroup.visible = false;
+  gearRoot.add(bandAidGroup);
+
+  // ==================== 4. Active Space Block Energy Shield & Parry Flash Ring ====================
+  const blockShieldGroup = new THREE.Group();
+  blockShieldGroup.position.set(0, 0.68, 0.12);
+  const shieldDomeMat = new THREE.MeshBasicMaterial({
+    color: 0x6ef2ff,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const shieldRimMat = new THREE.MeshBasicMaterial({
+    color: 0xfff1a6,
+    transparent: true,
+    opacity: 0.86,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const shieldWall = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.62, 0.62, 0.96, 18, 1, true, -0.82, 1.64),
+    shieldDomeMat
+  );
+  const shieldTopRim = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.024, 8, 20, 1.64), shieldRimMat);
+  shieldTopRim.rotation.x = Math.PI / 2;
+  shieldTopRim.rotation.z = Math.PI / 2 - 0.82;
+  shieldTopRim.position.y = 0.48;
+  const shieldBotRim = shieldTopRim.clone();
+  shieldBotRim.position.y = -0.48;
+  blockShieldGroup.add(shieldWall, shieldTopRim, shieldBotRim);
+  blockShieldGroup.visible = false;
+  gearRoot.add(blockShieldGroup);
+
+  const flashRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffe46b,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const flashRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.92, 28), flashRingMat);
+  flashRing.rotation.x = -Math.PI / 2;
+  flashRing.position.y = 0.56;
+  flashRing.visible = false;
+  gearRoot.add(flashRing);
+
+  // Disable shadow casting on small emissive/shield gear parts to stay 60fps
+  gearRoot.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = false;
+      o.receiveShadow = true;
+    }
+  });
+
+  // Animation state
+  let currentWeapon: WeaponId = 'baseball_bat';
+  let isBlocking = false;
+  let swingElapsed = 0;
+  let swingDuration = 0;
+  let flashElapsed = 0;
+  let flashDuration = 0;
+  let clock = 0;
+
+  return {
+    setWeapon(weapon: WeaponId) {
+      currentWeapon = weapon;
+      batGroup.visible = weapon === 'baseball_bat';
+      crowbarGroup.visible = weapon === 'fire_crowbar';
+      batonGroup.visible = weapon === 'shock_baton';
+    },
+    setArmor(armor: ArmorId) {
+      workVestGroup.visible = armor === 'work_vest';
+      riotPlateGroup.visible = armor === 'riot_plate';
+      teslaSuitGroup.visible = armor === 'tesla_suit';
+    },
+    setScraped(scraped: boolean) {
+      bandAidGroup.visible = scraped;
+    },
+    setBlocking(active: boolean) {
+      isBlocking = active;
+      blockShieldGroup.visible = active;
+    },
+    triggerSwing(weapon: WeaponId) {
+      this.setWeapon(weapon);
+      swingElapsed = 0.0001;
+      swingDuration = weapon === 'fire_crowbar' ? 0.38 : weapon === 'shock_baton' ? 0.3 : 0.34;
+    },
+    triggerParryFlash() {
+      flashRingMat.color.setHex(0xffe46b);
+      flashElapsed = 0.0001;
+      flashDuration = 0.38;
+      flashRing.visible = true;
+    },
+    triggerArmorHitFlash(colorHex: number) {
+      flashRingMat.color.setHex(colorHex);
+      flashElapsed = 0.0001;
+      flashDuration = 0.32;
+      flashRing.visible = true;
+    },
+    update(dt: number) {
+      clock += dt;
+
+      // 1. Weapon slash sweep animation or subtle idle / braced stance
+      if (swingElapsed > 0) {
+        swingElapsed += dt;
+        const u = Math.min(1, swingElapsed / swingDuration);
+        if (u >= 1) {
+          swingElapsed = 0;
+          weaponPivot.rotation.set(restRotX, restRotY, restRotZ);
+        } else if (u < 0.2) {
+          // Quick windup back
+          const k = u / 0.2;
+          weaponPivot.rotation.set(
+            THREE.MathUtils.lerp(restRotX, 0.2, k),
+            THREE.MathUtils.lerp(restRotY, -0.95, k),
+            THREE.MathUtils.lerp(restRotZ, -0.65, k)
+          );
+        } else if (u < 0.62) {
+          // Explosive forward horizontal sweep across front arc!
+          const k = (u - 0.2) / 0.42;
+          const ease = 1 - Math.pow(1 - k, 3);
+          weaponPivot.rotation.set(
+            THREE.MathUtils.lerp(0.2, 1.38, ease),
+            THREE.MathUtils.lerp(-0.95, 1.45, ease),
+            THREE.MathUtils.lerp(-0.65, 0.95, ease)
+          );
+        } else {
+          // Smooth recoil back to ready pose
+          const k = (u - 0.62) / 0.38;
+          weaponPivot.rotation.set(
+            THREE.MathUtils.lerp(1.38, restRotX, k),
+            THREE.MathUtils.lerp(1.45, restRotY, k),
+            THREE.MathUtils.lerp(0.95, restRotZ, k)
+          );
+        }
+      } else if (isBlocking) {
+        weaponPivot.rotation.set(0.9, 0.72, 0.55);
+      } else {
+        weaponPivot.rotation.set(
+          restRotX + Math.sin(clock * 2.4) * 0.04,
+          restRotY,
+          restRotZ + Math.cos(clock * 2.4) * 0.03
+        );
+      }
+
+      // 2. Shock baton spark core pulse
+      if (currentWeapon === 'shock_baton') {
+        const s = 0.85 + Math.sin(clock * 18) * 0.32;
+        sparkCore.scale.setScalar(s);
+      }
+
+      // 3. Tesla suit shoulder coil pulse
+      if (teslaSuitGroup.visible) {
+        const s = 0.9 + Math.sin(clock * 10) * 0.18;
+        for (const orb of teslaCoilOrbs) {
+          orb.scale.setScalar(s);
+        }
+      }
+
+      // 4. Active Space block shield breathing pulse
+      if (isBlocking) {
+        const pulse = 0.98 + Math.sin(clock * 11) * 0.04;
+        blockShieldGroup.scale.setScalar(pulse);
+        shieldDomeMat.opacity = 0.3 + Math.sin(clock * 14) * 0.07;
+      }
+
+      // 5. Parry / Armor hit expanding shockwave ring
+      if (flashElapsed > 0) {
+        flashElapsed += dt;
+        const u = Math.min(1, flashElapsed / flashDuration);
+        if (u >= 1) {
+          flashElapsed = 0;
+          flashRing.visible = false;
+        } else {
+          flashRing.scale.setScalar(0.8 + u * 2.6);
+          flashRingMat.opacity = (1 - u) * 0.88;
+        }
+      }
+    },
+  };
+}
+
+export interface ZombieCombatOverlay {
+  group: THREE.Group;
+  setHp: (hp: number, maxHp: number) => void;
+  setStunned: (stunned: boolean) => void;
+  update: (dt: number) => void;
+}
+
+/**
+ * Miniature overhead HP bar + orbiting golden stun stars attached to each combat zombie.
+ */
+export function createZombieCombatOverlay(): ZombieCombatOverlay {
+  const group = new THREE.Group();
+
+  // 1. Mini overhead HP bar (hidden while full HP so calm patrol stays clean!)
+  const hpGroup = new THREE.Group();
+  hpGroup.position.set(0, 1.56, 0);
+  const bg = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.68, 0.1),
+    new THREE.MeshBasicMaterial({ color: 0x121821, transparent: true, opacity: 0.82, side: THREE.DoubleSide })
+  );
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0x62f09c, side: THREE.DoubleSide });
+  const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.062), fillMat);
+  fill.position.z = 0.008;
+  hpGroup.add(bg, fill);
+  hpGroup.visible = false;
+
+  // 2. Orbiting golden stun stars above head when bonked/parried/zapped!
+  const starsGroup = new THREE.Group();
+  starsGroup.position.set(0, 1.4, 0);
+  const starGeo = new THREE.OctahedronGeometry(0.068, 0);
+  const starMat = new THREE.MeshStandardMaterial({
+    color: 0xfff4b0,
+    emissive: 0xffd24d,
+    emissiveIntensity: 2.6,
+    roughness: 0.18,
+  });
+  for (let i = 0; i < 3; i++) {
+    const ang = (i / 3) * Math.PI * 2;
+    const star = new THREE.Mesh(starGeo, starMat);
+    star.position.set(Math.cos(ang) * 0.28, 0, Math.sin(ang) * 0.28);
+    star.castShadow = false;
+    starsGroup.add(star);
+  }
+  starsGroup.visible = false;
+
+  group.add(hpGroup, starsGroup);
+
+  let isStunned = false;
+  let starClock = 0;
+
+  return {
+    group,
+    setHp(hp: number, maxHp: number) {
+      const ratio = Math.max(0, Math.min(1, maxHp > 0 ? hp / maxHp : 0));
+      hpGroup.visible = ratio > 0 && ratio < 0.999;
+      fill.scale.x = Math.max(0.001, ratio);
+      fill.position.x = -(1 - ratio) * 0.31;
+      if (ratio > 0.6) {
+        fillMat.color.setHex(0x62f09c);
+      } else if (ratio > 0.34) {
+        fillMat.color.setHex(0xffcb47);
+      } else {
+        fillMat.color.setHex(0xff5a66);
+      }
+    },
+    setStunned(stunned: boolean) {
+      isStunned = stunned;
+      starsGroup.visible = stunned;
+    },
+    update(dt: number) {
+      // Keep HP bar facing generally SE camera even as zombie rotates
+      if (hpGroup.visible && group.parent) {
+        hpGroup.rotation.y = -group.parent.rotation.y + Math.PI * 0.09;
+        hpGroup.rotation.x = -0.25;
+      }
+      if (isStunned) {
+        starClock += dt * 5.2;
+        starsGroup.rotation.y = starClock;
+        starsGroup.position.y = 1.4 + Math.sin(starClock * 1.6) * 0.04;
+      }
+    },
+  };
 }

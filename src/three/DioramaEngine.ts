@@ -85,6 +85,8 @@ export class DioramaEngine {
   private viewportWidth = 1280;
   private viewportHeight = 720;
   private lastHoverRaycastTime = 0;
+  private lastCombatHudEmitTime = 0;
+  private lastCombatHudSig = '';
   private readonly projVec = new THREE.Vector3();
 
   private keysDown = new Set<string>();
@@ -292,6 +294,16 @@ export class DioramaEngine {
   private onWindowKeyDown = (e: KeyboardEvent): void => {
     if (this.isModalLocked || isTextInputElement(e.target)) return;
 
+    if (e.code === 'Space') {
+      if (this.activeScene === 'DistrictScene' && !this.isTransitioning) {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.queuedPress.add('space');
+        }
+      }
+      return;
+    }
+
     const k = e.key.toLowerCase();
     if (!this.keysDown.has(k)) {
       this.queuedPress.add(k);
@@ -299,6 +311,12 @@ export class DioramaEngine {
     this.keysDown.add(k);
 
     if (!e.repeat && !this.isTransitioning) {
+      // Hotkey G opens DIY Self-Defense Gear Shop (view/equip/repair anywhere, buy in Commercial Street!)
+      if (k === 'g') {
+        gameEvents.emit('open-gear-shop');
+        return;
+      }
+
       // Hotkey V works in BOTH SafeHouseScene and DistrictScene!
       if (k === 'v') {
         const next: CameraMode = this.cameraMode === 'follow' ? 'overview' : 'follow';
@@ -334,10 +352,22 @@ export class DioramaEngine {
     this.panPointerId = null;
   };
 
+  private onLabelLayerClick = (e: MouseEvent): void => {
+    if (this.isModalLocked || this.isTransitioning) return;
+    const target = e.target as HTMLElement | null;
+    const chip = target?.closest('.world-chip.is-clickable') as HTMLElement | null;
+    if (!chip) return;
+    const chipId = chip.dataset.chipId;
+    if (!chipId) return;
+    e.stopPropagation();
+    gameEvents.emit('world-chip-click', chipId);
+  };
+
   private bindEvents(): void {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
     window.addEventListener('resize', this.onWindowResize);
+    this.labelsLayer.addEventListener('click', this.onLabelLayerClick);
 
     const canvas = this.renderer.domElement;
 
@@ -525,6 +555,25 @@ export class DioramaEngine {
       gameStore.subscribe(() => {
         this.safeHouse.syncWithStore();
         this.district.syncCartVisual();
+        this.district.syncGearVisual();
+      }),
+      gameEvents.on('world-chip-click', (chipId: string) => {
+        if (this.isModalLocked || this.isTransitioning) return;
+        if (this.activeScene === 'SafeHouseScene') {
+          this.safeHouse.handleWorldChipClick(chipId);
+        } else {
+          this.district.handleWorldChipClick(chipId);
+        }
+      }),
+      gameEvents.on('trigger-combat-action', (action) => {
+        if (this.activeScene !== 'DistrictScene' || this.isModalLocked || this.isTransitioning) return;
+        if (action === 'attack') {
+          this.district.performMeleeAttack();
+        } else if (action === 'block') {
+          this.district.startBlock();
+        } else if (action === 'alarm') {
+          this.district.throwAlarmDecoy();
+        }
       })
     );
 
@@ -756,6 +805,11 @@ export class DioramaEngine {
   }
 
   private commitSceneSwitch(normalized: ActiveScene): void {
+    if (this.activeScene === 'DistrictScene' && normalized === 'SafeHouseScene') {
+      // Auto-recover any uncollected dropped packs so leaving town NEVER permanently loses items!
+      this.district.recoverRemainingDroppedPacks();
+    }
+
     this.activeScene = normalized;
     gameStore.setScene(normalized);
     this.clearWorldLabels();
@@ -763,6 +817,7 @@ export class DioramaEngine {
     this.currentPanOffset.set(0, 0, 0);
     this.temporaryFocusTarget = null;
     this.temporaryFocusZoom = null;
+    this.lastCombatHudSig = '';
 
     if (normalized === 'SafeHouseScene') {
       this.cameraMode = gameStore.getState().cameraMode;
@@ -775,10 +830,7 @@ export class DioramaEngine {
       gameEvents.emit('camera-mode', this.cameraMode);
       this.suppressCameraModeEvent = false;
       gameEvents.emit('current-room-changed', this.safeHouse.getPlayerFocusState().roomId);
-
-      if (window.innerWidth >= 1060 && !this.safeHouse.decorRenderer.isDecorMode()) {
-        gameEvents.emit('open-inspector', 'freezer_1');
-      }
+      // Do NOT force-open freezer_1 inspector on return home; keep full 3D diorama clean until player clicks a shelf/chip!
     } else {
       if (this.safeHouse.decorRenderer.isDecorMode()) {
         gameEvents.emit('toggle-decor-mode', false);
@@ -905,12 +957,14 @@ export class DioramaEngine {
     const activeIds = new Set<string>();
     for (const def of defs) {
       activeIds.add(def.id);
-      const nextClass = def.className ? `world-chip ${def.className}` : 'world-chip';
+      const clickClass = def.clickable && !def.className?.includes('is-clickable') ? ' is-clickable' : '';
+      const nextClass = `${def.className ? `world-chip ${def.className}` : 'world-chip'}${clickClass}`;
       let rec = this.labelElements.get(def.id);
       if (!rec) {
         const el = document.createElement('div');
         el.className = nextClass;
         el.textContent = def.text;
+        el.dataset.chipId = def.id;
         el.style.left = '0px';
         el.style.top = '0px';
         el.style.willChange = 'transform';
@@ -931,7 +985,7 @@ export class DioramaEngine {
       const pt = this.projectToScreen(def.position);
       if (rec.visible !== pt.visible) {
         rec.visible = pt.visible;
-        rec.el.style.display = pt.visible ? 'block' : 'none';
+        rec.el.style.display = pt.visible ? '' : 'none';
       }
       if (pt.visible) {
         const rx = Math.round(pt.x * 2) * 0.5;
@@ -978,6 +1032,7 @@ export class DioramaEngine {
     const stockAllPressed = inputAllowed && this.queuedPress.has('r');
     const alarmPressed = inputAllowed && this.queuedPress.has('q');
     const batPressed = inputAllowed && this.queuedPress.has('f');
+    const blockPressed = inputAllowed && this.queuedPress.has('space');
     this.queuedPress.clear();
 
     if (this.activeScene === 'SafeHouseScene') {
@@ -1011,7 +1066,16 @@ export class DioramaEngine {
       this.updateCameraRig(Math.min(1, dt * 6.5));
       this.syncWorldLabels(this.safeHouse.getWorldLabels());
     } else {
-      this.district.update(dt, { moveX, moveZ, interactPressed, alarmPressed, batPressed });
+      this.district.update(dt, { moveX, moveZ, interactPressed, alarmPressed, batPressed, blockPressed });
+
+      // Throttled combat HUD skill cooldown & shield/drop state broadcast (~15Hz or instant on state flip)
+      const combatState = this.district.getCombatHudState();
+      const combatSig = `${Math.round(combatState.attackCdRatio * 20)}:${Math.round(combatState.blockCdRatio * 20)}:${combatState.blocking ? 1 : 0}:${Math.round(combatState.alarmCdRatio * 20)}:${combatState.nearbyDroppedCount}`;
+      if (combatSig !== this.lastCombatHudSig && (now - this.lastCombatHudEmitTime >= 60 || combatState.blocking)) {
+        this.lastCombatHudSig = combatSig;
+        this.lastCombatHudEmitTime = now;
+        gameEvents.emit('combat-hud-state', combatState);
+      }
 
       // Shop-aware Follow Camera & Street Overview in DistrictScene!
       if (this.cameraMode === 'follow') {
@@ -1058,6 +1122,7 @@ export class DioramaEngine {
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.labelsLayer.removeEventListener('click', this.onLabelLayerClick);
     window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onWindowKeyDown);
     window.removeEventListener('keyup', this.onWindowKeyUp);

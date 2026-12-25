@@ -21,6 +21,7 @@ export interface DecorWorldLabel {
   position: THREE.Vector3;
   text: string;
   className?: string;
+  clickable?: boolean;
 }
 
 interface SlotRecord {
@@ -375,12 +376,13 @@ export class DecorationRenderer {
         offsetY = hasDecor ? 1.02 : 0.44;
       }
 
-      const className = isSelected ? 'chip-door' : hasDecor ? 'chip-full' : 'chip-ice';
+      const baseChip = isSelected ? 'chip-door is-selected' : hasDecor ? 'chip-full' : 'chip-ice';
       labels.push({
         id: `decor-slot-${rec.slot.id}`,
         position: new THREE.Vector3(rec.slot.x, rec.slot.y + offsetY, rec.slot.z),
         text: `🛋️ ${rec.slot.name}`,
-        className,
+        className: `${baseChip} is-clickable is-decor-pin`,
+        clickable: true,
       });
     }
     return labels;

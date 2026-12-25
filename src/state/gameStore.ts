@@ -15,6 +15,14 @@ import {
   type ReadinessCheckItem,
   type WeatherVisualMode,
 } from '../data/disasters';
+import {
+  ALARM_PACK_PRICE,
+  ALARM_PACK_QTY,
+  ARMOR_MAP,
+  WEAPON_MAP,
+  type ArmorId,
+  type WeaponId,
+} from '../data/gear';
 import { ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_MAP, type ShopId } from '../data/locations';
 import type { SafeHouseFloor } from '../data/rooms';
@@ -35,6 +43,14 @@ export interface WeatherState {
 
 function isValidDisasterId(val: unknown): val is DisasterId {
   return typeof val === 'string' && val in DISASTER_MAP;
+}
+
+function isValidWeaponId(val: unknown): val is WeaponId {
+  return typeof val === 'string' && val in WEAPON_MAP;
+}
+
+function isValidArmorId(val: unknown): val is ArmorId {
+  return typeof val === 'string' && val in ARMOR_MAP;
 }
 
 function normalizeSceneKey(scene: SceneKey): 'SafeHouseScene' | 'DistrictScene' {
@@ -90,6 +106,13 @@ export interface GameState {
   decorActiveToggles: Partial<Record<string, boolean>>; // fireplace lit / vinyl playing
   claimedBlueprintsToday: Partial<Record<ShopId, boolean>>;
   shopShelfStocksToday: Record<string, number>;
+  ownedWeapons: WeaponId[];
+  equippedWeapon: WeaponId;
+  ownedArmors: ArmorId[];
+  equippedArmor: ArmorId;
+  armorShield: number;
+  scraped: boolean;
+  zombiesDefeatedTotal: number;
   weather: WeatherState;
 }
 
@@ -109,6 +132,10 @@ export interface DerivedMetrics {
 }
 
 const STORAGE_KEY = 'safe-and-stocked-p0-save-v1';
+
+const BARTER_POOL_ITEMS: ItemId[] = ['instant_noodles', 'iced_cola', 'toilet_paper'];
+const MED_TREATMENT_ORDER: ItemId[] = ['disinfectant', 'vitamin_pack', 'medkit', 'antibiotics'];
+const ZOMBIE_DROP_POOL: ItemId[] = ['alarm_clock', 'disinfectant', 'vitamin_pack', 'medkit'];
 
 const CONSUMABLE_ITEM_FLAVOR: Partial<Record<ItemId, string>> = {
   // 冷饮与鲜果（含水培红颜草莓）
@@ -272,6 +299,13 @@ function createInitialState(): GameState {
     decorActiveToggles: { slot_lounge_fireplace: true },
     claimedBlueprintsToday: {},
     shopShelfStocksToday: {},
+    ownedWeapons: ['baseball_bat'],
+    equippedWeapon: 'baseball_bat',
+    ownedArmors: ['none'],
+    equippedArmor: 'none',
+    armorShield: 0,
+    scraped: false,
+    zombiesDefeatedTotal: 0,
     weather: {
       activeDisaster: null,
       daysRemaining: 0,
@@ -470,6 +504,52 @@ class GameStore {
           label: '📦 满仓暂存箱',
           items: legacyOverflow,
         });
+      }
+
+      // Safe migration for Phase 2 melee weapons, protective armor, scrape status & defeat counter
+      const cleanedWeapons = new Set<WeaponId>(['baseball_bat']);
+      if (Array.isArray(parsed.ownedWeapons)) {
+        for (const rawW of parsed.ownedWeapons) {
+          if (isValidWeaponId(rawW)) cleanedWeapons.add(rawW);
+        }
+      }
+      parsed.ownedWeapons = Array.from(cleanedWeapons);
+      parsed.equippedWeapon =
+        isValidWeaponId(parsed.equippedWeapon) && cleanedWeapons.has(parsed.equippedWeapon)
+          ? parsed.equippedWeapon
+          : 'baseball_bat';
+
+      const cleanedArmors = new Set<ArmorId>(['none']);
+      if (Array.isArray(parsed.ownedArmors)) {
+        for (const rawA of parsed.ownedArmors) {
+          if (isValidArmorId(rawA)) cleanedArmors.add(rawA);
+        }
+      }
+      parsed.ownedArmors = Array.from(cleanedArmors);
+      parsed.equippedArmor =
+        isValidArmorId(parsed.equippedArmor) && cleanedArmors.has(parsed.equippedArmor)
+          ? parsed.equippedArmor
+          : 'none';
+
+      const equippedMaxShield = ARMOR_MAP[parsed.equippedArmor].maxShield;
+      if (typeof parsed.armorShield !== 'number' || !Number.isFinite(parsed.armorShield)) {
+        parsed.armorShield = equippedMaxShield;
+      } else {
+        parsed.armorShield = Math.max(0, Math.min(equippedMaxShield, Math.trunc(parsed.armorShield)));
+      }
+
+      if (typeof parsed.scraped !== 'boolean') {
+        parsed.scraped = false;
+      }
+
+      if (
+        typeof parsed.zombiesDefeatedTotal !== 'number' ||
+        !Number.isFinite(parsed.zombiesDefeatedTotal) ||
+        parsed.zombiesDefeatedTotal < 0
+      ) {
+        parsed.zombiesDefeatedTotal = 0;
+      } else {
+        parsed.zombiesDefeatedTotal = Math.trunc(parsed.zombiesDefeatedTotal);
       }
 
       // Safe migration for Phase 3 disaster weather state
@@ -1946,13 +2026,384 @@ class GameStore {
       this.emit();
       return true;
     }
-    if ((this.state.containers.hardware_1.alarm_clock ?? 0) > 0) {
-      this.state.containers.hardware_1.alarm_clock! -= 1;
-      if (this.state.containers.hardware_1.alarm_clock! <= 0) delete this.state.containers.hardware_1.alarm_clock;
+    for (const c of SAFE_HOUSE_CONTAINERS) {
+      const map = this.state.containers[c.id];
+      if ((map?.alarm_clock ?? 0) > 0) {
+        map.alarm_clock! -= 1;
+        if (map.alarm_clock! <= 0) delete map.alarm_clock;
+        this.emit();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public getBarterPoolCount(): number {
+    return BARTER_POOL_ITEMS.reduce((sum, id) => sum + this.getTotalItemCount(id), 0);
+  }
+
+  public getAlarmClockCount(): number {
+    return this.getTotalItemCount('alarm_clock');
+  }
+
+  public getMedSupplyCount(): number {
+    return MED_TREATMENT_ORDER.reduce((sum, id) => sum + this.getTotalItemCount(id), 0);
+  }
+
+  private consumeBarterUnits(cost: number): { ok: boolean; paidLabel: string } {
+    if (cost <= 0) return { ok: true, paidLabel: '' };
+    const singlePick = BARTER_POOL_ITEMS.find((id) => this.getTotalItemCount(id) >= cost);
+    if (singlePick) {
+      this.consumeItemAnywhere(singlePick, cost);
+      return { ok: true, paidLabel: `${cost} 份【${ITEM_MAP[singlePick].name}】` };
+    }
+    const available = this.getBarterPoolCount();
+    if (available < cost) {
+      return { ok: false, paidLabel: '' };
+    }
+    let need = cost;
+    const parts: string[] = [];
+    for (const id of BARTER_POOL_ITEMS) {
+      if (need <= 0) break;
+      const taken = this.consumeItemAnywhere(id, need);
+      if (taken > 0) {
+        need -= taken;
+        parts.push(`${ITEM_MAP[id].name}×${taken}`);
+      }
+    }
+    return { ok: true, paidLabel: parts.join(' + ') };
+  }
+
+  public buyOrEquipWeapon(id: WeaponId, payMode: 'cash' | 'barter' = 'cash'): { ok: boolean; message: string } {
+    const def = WEAPON_MAP[id];
+    if (!def) {
+      return { ok: false, message: '未找到该防身武器数据' };
+    }
+
+    if (this.state.ownedWeapons.includes(id)) {
+      if (this.state.equippedWeapon === id) {
+        return { ok: true, message: `当前已装备【${def.icon} ${def.name}】` };
+      }
+      this.state.equippedWeapon = id;
+      this.emit();
+      return { ok: true, message: `⚔️ 已换装【${def.icon} ${def.name}】（伤害 ${def.damage} · 眩晕 ${def.stunSec}s）！` };
+    }
+
+    if (this.state.currentScene !== 'DistrictScene') {
+      return {
+        ok: false,
+        message: '购买新防身武器需前往商业街【铁匠铺五金建材】装备铺哦！（已拥有武器可随时换装）',
+      };
+    }
+
+    let payNote = '';
+    if (def.price > 0 || def.barterCost > 0) {
+      if (payMode === 'barter') {
+        const res = this.consumeBarterUnits(def.barterCost);
+        if (!res.ok) {
+          return {
+            ok: false,
+            message: `以物易物库存不足！需要 ${def.barterCost} 份【泡面 / 可乐 / 卷纸】（当前 ${this.getBarterPoolCount()} 份）`,
+          };
+        }
+        payNote = `以 ${res.paidLabel} 换得`;
+      } else {
+        if (this.state.cash < def.price) {
+          return {
+            ok: false,
+            message: `资金不足！需要 ¥${def.price.toLocaleString('zh-CN')}（可改用以物易物或击倒丧尸赚零钱）`,
+          };
+        }
+        this.state.cash -= def.price;
+        payNote = `花费 ¥${def.price.toLocaleString('zh-CN')} 购得`;
+      }
+    }
+
+    this.state.ownedWeapons.push(id);
+    this.state.equippedWeapon = id;
+    this.state.mood = Math.min(100, this.state.mood + 4);
+    this.emit();
+    return {
+      ok: true,
+      message: `⚔️ ${payNote || '获得'}并装备【${def.icon} ${def.name}】！按 [F] 挥击击退游荡丧尸（幸福度 +4%）`,
+    };
+  }
+
+  public buyOrEquipArmor(id: ArmorId, payMode: 'cash' | 'barter' = 'cash'): { ok: boolean; message: string } {
+    const def = ARMOR_MAP[id];
+    if (!def) {
+      return { ok: false, message: '未找到该防身护具数据' };
+    }
+
+    if (this.state.ownedArmors.includes(id)) {
+      if (this.state.equippedArmor === id) {
+        return {
+          ok: true,
+          message:
+            def.maxShield > 0
+              ? `当前已穿戴【${def.icon} ${def.name}】（护盾 ${this.state.armorShield}/${def.maxShield}）`
+              : `当前穿着【${def.icon} ${def.name}】`,
+        };
+      }
+      this.state.equippedArmor = id;
+      this.state.armorShield = def.maxShield;
+      this.emit();
+      return {
+        ok: true,
+        message:
+          def.maxShield > 0
+            ? `🛡️ 已穿戴【${def.icon} ${def.name}】（护盾充满至 ${def.maxShield}/${def.maxShield}）！`
+            : `🧥 已换回【${def.icon} ${def.name}】`,
+      };
+    }
+
+    if (this.state.currentScene !== 'DistrictScene') {
+      return {
+        ok: false,
+        message: '购买新防暴护具需前往商业街【铁匠铺五金建材】装备铺哦！（已拥有护具可随时换穿）',
+      };
+    }
+
+    let payNote = '';
+    if (def.price > 0 || def.barterCost > 0) {
+      if (payMode === 'barter') {
+        const res = this.consumeBarterUnits(def.barterCost);
+        if (!res.ok) {
+          return {
+            ok: false,
+            message: `以物易物库存不足！需要 ${def.barterCost} 份【泡面 / 可乐 / 卷纸】（当前 ${this.getBarterPoolCount()} 份）`,
+          };
+        }
+        payNote = `以 ${res.paidLabel} 换得`;
+      } else {
+        if (this.state.cash < def.price) {
+          return {
+            ok: false,
+            message: `资金不足！需要 ¥${def.price.toLocaleString('zh-CN')}（可改用以物易物或击倒丧尸赚零钱）`,
+          };
+        }
+        this.state.cash -= def.price;
+        payNote = `花费 ¥${def.price.toLocaleString('zh-CN')} 购得`;
+      }
+    }
+
+    this.state.ownedArmors.push(id);
+    this.state.equippedArmor = id;
+    this.state.armorShield = def.maxShield;
+    this.state.mood = Math.min(100, this.state.mood + 4);
+    this.emit();
+    return {
+      ok: true,
+      message: `🛡️ ${payNote || '获得'}并穿戴【${def.icon} ${def.name}】（护盾 ${def.maxShield}/${def.maxShield}，幸福度 +4%）！`,
+    };
+  }
+
+  public repairEquippedArmor(payMode: 'cash' | 'plate' = 'cash'): { ok: boolean; message: string } {
+    const def = ARMOR_MAP[this.state.equippedArmor];
+    if (!def || def.maxShield <= 0) {
+      return { ok: false, message: '当前未穿戴防暴护甲，无需维修护盾！' };
+    }
+    if (this.state.armorShield >= def.maxShield) {
+      return { ok: false, message: `【${def.name}】护盾已满（${this.state.armorShield}/${def.maxShield}），无需维修！` };
+    }
+
+    if (payMode === 'plate') {
+      if (this.getTotalItemCount('armor_plate') < 1) {
+        return {
+          ok: false,
+          message: '库存不足！需要至少 1 块【装甲门加固钢板】才能免费满修护甲护盾',
+        };
+      }
+      this.consumeItemAnywhere('armor_plate', 1);
+      this.state.armorShield = def.maxShield;
+      this.emit();
+      return {
+        ok: true,
+        message: `🛡️ 消耗 1 块加固钢板完成补强，【${def.name}】护盾已充满至 ${def.maxShield}/${def.maxShield}！`,
+      };
+    }
+
+    if (this.state.cash < def.repairPrice) {
+      return {
+        ok: false,
+        message: `资金不足！现金维修需要 ¥${def.repairPrice}（也可用 1 块加固钢板免费满修）`,
+      };
+    }
+    this.state.cash -= def.repairPrice;
+    this.state.armorShield = def.maxShield;
+    this.emit();
+    return {
+      ok: true,
+      message: `🔧 花费 ¥${def.repairPrice} 检修完成，【${def.name}】护盾已充满至 ${def.maxShield}/${def.maxShield}！`,
+    };
+  }
+
+  public buyAlarmPack(): { ok: boolean; message: string } {
+    if (this.state.cash < ALARM_PACK_PRICE) {
+      return {
+        ok: false,
+        message: `资金不足！购买发条闹钟 ${ALARM_PACK_QTY} 连包需要 ¥${ALARM_PACK_PRICE}`,
+      };
+    }
+
+    this.state.cash -= ALARM_PACK_PRICE;
+    const dep = this.depositItem('alarm_clock', ALARM_PACK_QTY, true, true);
+    this.emit();
+
+    const destNote =
+      dep.toPorch > 0
+        ? `（余 ${dep.toPorch} 个暂存 1F 玄关快递箱）`
+        : dep.toCart > 0
+          ? '（已装入推车/五金架）'
+          : '（已存入五金架）';
+    return {
+      ok: true,
+      message: `⏰ 花费 ¥${ALARM_PACK_PRICE} 购入【引怪发条闹钟 ×${ALARM_PACK_QTY}】${destNote}，当前可用 ×${this.getAlarmClockCount()}！`,
+    };
+  }
+
+  public resolveZombieAttack(perfectBlock: boolean): {
+    outcome: 'parry' | 'armor_blocked' | 'scraped';
+    droppedItems: ItemId[];
+    remainingShield: number;
+    counterStunSec: number;
+    aoeCounterRadius: number;
+    message: string;
+  } {
+    if (perfectBlock) {
+      this.state.mood = Math.min(100, this.state.mood + 2);
+      this.emit();
+      return {
+        outcome: 'parry',
+        droppedItems: [],
+        remainingShield: this.state.armorShield,
+        counterStunSec: 3.0,
+        aoeCounterRadius: 2.4,
+        message: '✨ 完美弹反！金色能量盾浪震晕周围丧尸 3 秒（0 护盾消耗 · 0 擦伤）！',
+      };
+    }
+
+    if (this.state.armorShield > 0) {
+      const armor = ARMOR_MAP[this.state.equippedArmor];
+      this.state.armorShield = Math.max(0, this.state.armorShield - 1);
+      this.emit();
+      const counterStunSec = armor?.counterStunSec ?? 0.6;
+      const aoeCounterRadius = armor?.aoeCounterRadius ?? 0;
+
+      let message: string;
+      if (this.state.armorShield === 0) {
+        message = `🛡️ 【${armor.name}】挡下抓击并反震丧尸！护盾已耗尽（0/${armor.maxShield}），记得按 [G] 维修护盾！`;
+      } else if (aoeCounterRadius > 0) {
+        message = `⚡ 【${armor.name}】护盾吸伤并释放 ${aoeCounterRadius}m 电击反震！（剩余护盾 ${this.state.armorShield}/${armor.maxShield}）`;
+      } else {
+        message = `🛡️ 【${armor.name}】稳稳挡住丧尸扑抓！（剩余护盾 ${this.state.armorShield}/${armor.maxShield}）`;
+      }
+
+      return {
+        outcome: 'armor_blocked',
+        droppedItems: [],
+        remainingShield: this.state.armorShield,
+        counterStunSec,
+        aoeCounterRadius,
+        message,
+      };
+    }
+
+    // No shield left: mild scrape (-18% speed) + pop 1-2 tail cart items as glowing recoverable drops!
+    this.state.scraped = true;
+    const droppedItems: ItemId[] = [];
+    const totalInCart = this.getCartCount();
+    const targetDropCount = totalInCart <= 0 ? 0 : totalInCart >= 4 ? 2 : 1;
+    const cartEntries = Object.entries(this.state.cart).filter(([, qty]) => (qty ?? 0) > 0);
+
+    for (let i = cartEntries.length - 1; i >= 0 && droppedItems.length < targetDropCount; i--) {
+      const itemId = cartEntries[i][0] as ItemId;
+      while ((this.state.cart[itemId] ?? 0) > 0 && droppedItems.length < targetDropCount) {
+        this.state.cart[itemId]! -= 1;
+        if (this.state.cart[itemId]! <= 0) delete this.state.cart[itemId];
+        droppedItems.push(itemId);
+      }
+    }
+
+    this.emit();
+
+    const dropText =
+      droppedItems.length > 0
+        ? `推车尾部颠落【${droppedItems.map((id) => ITEM_MAP[id]?.name ?? id).join('、')}】在脚边（靠近可 100% 捡回），`
+        : '';
+    return {
+      outcome: 'scraped',
+      droppedItems,
+      remainingShield: 0,
+      counterStunSec: 0,
+      aoeCounterRadius: 0,
+      message: `🩹 轻微擦伤（移速略降 -18%），${dropText}回安全屋 1F 医药柜处理即可痊愈！`,
+    };
+  }
+
+  public recoverDroppedItem(itemId: ItemId): boolean {
+    const itemDef = ITEM_MAP[itemId];
+    if (!itemDef) return false;
+
+    const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
+    if (cartFree > 0) {
+      this.state.cart[itemId] = (this.state.cart[itemId] ?? 0) + 1;
+      this.markDiscovered(itemId);
       this.emit();
       return true;
     }
-    return false;
+
+    // Cart is full: safely route into matching container or 1F porch overflow crate so nothing is ever lost!
+    this.depositItem(itemId, 1, true, true);
+    this.emit();
+    return true;
+  }
+
+  public recordZombieDefeated(): { bonusCash: number; bonusItem?: ItemId; message: string } {
+    this.state.zombiesDefeatedTotal += 1;
+    const bonusCash = 40 + Math.floor(Math.random() * 41); // ¥40 ~ ¥80
+    this.state.cash += bonusCash;
+
+    let bonusItem: ItemId | undefined;
+    if (this.state.zombiesDefeatedTotal % 3 === 0 || Math.random() < 0.25) {
+      bonusItem = ZOMBIE_DROP_POOL[Math.floor(Math.random() * ZOMBIE_DROP_POOL.length)];
+      this.depositItem(bonusItem, 1, true, true);
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + 2);
+    this.emit();
+
+    const message = bonusItem
+      ? `💥 放倒游荡丧尸（累计 ${this.state.zombiesDefeatedTotal} 只）！拾获零钱 +¥${bonusCash} & 【${ITEM_MAP[bonusItem].name} ×1】！`
+      : `💥 放倒游荡丧尸（累计 ${this.state.zombiesDefeatedTotal} 只）！拾获零钱 +¥${bonusCash}（可在装备铺置办武器防装）！`;
+    return { bonusCash, bonusItem, message };
+  }
+
+  public treatScrapeAtMedCabinet(): { ok: boolean; usedItem?: ItemId; message: string } {
+    if (!this.state.scraped) {
+      return { ok: false, message: '当前状态神清气爽，没有任何擦伤需要处理！' };
+    }
+
+    const picked = MED_TREATMENT_ORDER.find((id) => this.getTotalItemCount(id) >= 1);
+    if (!picked) {
+      return {
+        ok: false,
+        message: '医药柜与推车暂无疗伤医用物资！快去商业街【💊 24H 仁心大药房】搜集消毒喷雾、维C、急救箱或后仓消炎药吧！',
+      };
+    }
+
+    this.consumeItemAnywhere(picked, 1);
+    this.state.scraped = false;
+    const moodGain = picked === 'antibiotics' || picked === 'medkit' ? 10 : 6;
+    this.state.mood = Math.min(100, this.state.mood + moodGain);
+    this.emit();
+
+    const itemName = ITEM_MAP[picked].name;
+    const message =
+      moodGain >= 10
+        ? `🩺 使用【${itemName}】专业消毒包扎！轻度擦伤瞬间痊愈，安心满满（幸福度 +${moodGain}%）！`
+        : `🩹 使用【${itemName}】处理好轻度擦伤！移速恢复如初（幸福度 +${moodGain}%）！`;
+    return { ok: true, usedItem: picked, message };
   }
 
   public advanceDay(): DayAdvancePayload {
