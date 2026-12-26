@@ -1122,6 +1122,9 @@ class GameStore {
         const hotpotCount = hotpotFoodIds.reduce((sum, itemId) => sum + this.getTotalItemCount(itemId), 0);
         const fireplacePlaced = Object.values(this.state.placedDecorations).includes('furn_fireplace');
         const warmthOk = hotpotCount >= 1 || fireplacePlaced;
+        const canopyTip = this.state.farmCanopyClosed
+          ? ' · 🛡️前院菜棚已保温'
+          : ' · 💡前院可拉防寒菜棚';
         return {
           ready: powerOk && warmthOk,
           checks: [
@@ -1129,11 +1132,12 @@ class GameStore {
             {
               label: '火锅食材或壁炉',
               ok: warmthOk,
-              detail: fireplacePlaced
-                ? '暖光模拟壁炉已点亮'
-                : hotpotCount > 0
-                  ? `已囤火锅食材 ${hotpotCount} 份`
-                  : '建议囤肥牛卷或摆放壁炉',
+              detail:
+                (fireplacePlaced
+                  ? '暖光模拟壁炉已点亮'
+                  : hotpotCount > 0
+                    ? `已囤火锅食材 ${hotpotCount} 份`
+                    : '建议囤肥牛卷或摆放壁炉') + canopyTip,
             },
           ],
         };
@@ -1142,6 +1146,12 @@ class GameStore {
         const powerOk = metrics.powerDays >= 4;
         const storedFreezerItems = this.getContainerCount('freezer_1') + this.getContainerCount('freezer_2');
         const freezerOk = storedFreezerItems >= 1;
+        const hasGlowingOrchid = this.state.gardenSlots.some(
+          (s) => s.speciesId === 'moon_orchid' && s.stage >= 3
+        );
+        const hasLantern = Object.values(this.state.placedDecorations).includes('acc_stone_lantern');
+        const yardGlowNote =
+          hasGlowingOrchid || hasLantern ? ' · ✨庭院微光自亮中' : '';
         return {
           ready: powerOk && freezerOk,
           checks: [
@@ -1149,7 +1159,7 @@ class GameStore {
             {
               label: '冷库恒温保鲜',
               ok: freezerOk,
-              detail: `双门冰柜已存 ${storedFreezerItems} 件`,
+              detail: `双门冰柜已存 ${storedFreezerItems} 件${yardGlowNote}`,
             },
           ],
         };
@@ -1192,9 +1202,11 @@ class GameStore {
                       : '可去 24H 药房备齐口罩/消毒喷雾',
             },
             {
-              label: '2F 温室净土自给',
+              label: '2F 温室 & 前院防雨棚',
               ok: true,
-              detail: '密封水培温室常亮运转中',
+              detail: this.state.farmCanopyClosed
+                ? '🛡️ 2F 温室 + 前院防雨棚双重防护中'
+                : '2F 温室运转中（前院菜地可拉防雨棚）',
             },
           ],
         };
@@ -1203,13 +1215,16 @@ class GameStore {
         const doorOk = this.state.doorIntegrity >= 70;
         const plates = this.getTotalItemCount('armor_plate');
         const armorOk = plates >= 1 || doorOk;
+        const dogPatrolNote = this.state.dogFedToday
+          ? ' · 🐕阿柴已加餐护门（门损减半）'
+          : ' · 💡喂阿柴可使今夜门损减半';
         return {
           ready: doorOk,
           checks: [
             {
               label: '三级装甲门耐久 ≥ 70%',
               ok: doorOk,
-              detail: `当前耐久 ${this.state.doorIntegrity}%`,
+              detail: `当前耐久 ${this.state.doorIntegrity}%${dogPatrolNote}`,
             },
             {
               label: '装甲门防护就绪（≥70% 或备钢板）',
@@ -1463,13 +1478,22 @@ class GameStore {
 
     this.state.hotpotToday = true;
     const cozyBonus = this.getCozyMoodBonus();
+    const estateFreshBonus =
+      this.state.pondFishesCaughtToday > 0 ||
+      this.getFarmSummary().ripeCount > 0 ||
+      this.getGardenSummary().bloomingCount > 0
+        ? 3
+        : 0;
     const isBlizzard = this.state.weather.activeDisaster === 'blizzard';
-    const baseMoodGain = (consumed ? (hasCola ? 18 : 12) : 6) + cozyBonus;
+    const baseMoodGain = (consumed ? (hasCola ? 18 : 12) : 6) + cozyBonus + estateFreshBonus;
     const moodGain = isBlizzard ? Math.round(baseMoodGain * 1.6) : baseMoodGain;
     this.state.mood = Math.min(100, this.state.mood + moodGain);
     this.emit();
 
-    const cozyNote = cozyBonus > 0 ? `，含装修温馨加成 +${cozyBonus}%` : '';
+    const bonusParts: string[] = [];
+    if (cozyBonus > 0) bonusParts.push(`含温馨加成 +${cozyBonus}%`);
+    if (estateFreshBonus > 0) bonusParts.push(`庄园鲜味加料 +${estateFreshBonus}%`);
+    const cozyNote = bonusParts.length > 0 ? `，${bonusParts.join(' · ')}` : '';
     const blizzardPrefix = isBlizzard ? '❄️ 屋外暴雪肆虐，屋里热气腾腾涮火锅幸福感翻倍！' : '';
     const msg = consumed
       ? hasCola
@@ -2097,6 +2121,40 @@ class GameStore {
             this.state.phase === 'pre'
               ? `🔭 透过黄铜望远镜眺望暮色中的繁华街景，心里盘算明天再多囤几箱好货！（幸福度 +${moodGain}%）`
               : `🔭 透过黄铜望远镜俯瞰雨幕街区与微光星云，庆幸安全屋满仓灯火通明！（幸福度 +${moodGain}%）`,
+        };
+      }
+      case 'swing': {
+        this.state.decorActiveToggles[slotId] = true;
+        const moodGain = firstToday ? 4 : 1;
+        this.decorInteractedToday.add(slotId);
+        this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        const weatherMode = this.getWeatherVisualMode();
+        const weatherLine =
+          weatherMode === 'blizzard'
+            ? '裹紧毯子在雪景里轻轻荡秋千，山顶氛围感直接拉满'
+            : weatherMode === 'blackout'
+              ? '借着庄园暖灯与荧光夜兰在秋千上慢悠悠吹山风'
+              : '坐上原木秋千伴着山谷清风轻轻晃荡，听着阿柴与山泉声超放松';
+        return {
+          active: true,
+          moodGain,
+          msg: `🪑 ${weatherLine}！（幸福度 +${moodGain}%）`,
+        };
+      }
+      case 'tea_table': {
+        this.state.decorActiveToggles[slotId] = true;
+        const moodGain = firstToday ? 5 : 1;
+        this.decorInteractedToday.add(slotId);
+        this.state.mood = Math.min(100, this.state.mood + moodGain);
+        this.emit();
+        const gardenSum = this.getGardenSummary();
+        const gardenNote =
+          gardenSum.bloomingCount > 0 ? `赏着 ${gardenSum.bloomingCount} 盆盛放园林花卉` : '望着满仓山顶堡垒与山谷云海';
+        return {
+          active: true,
+          moodGain,
+          msg: `🍵 在露天遮阳茶座泡一壶山泉热茶，${gardenNote}，末日慢生活太治愈啦！（幸福度 +${moodGain}%）`,
         };
       }
     }
@@ -3155,6 +3213,18 @@ class GameStore {
     return { ok: true, usedItem: picked, message };
   }
 
+  private buildEstateDawnNote(nextWeather: WeatherVisualMode): string {
+    const farm = this.getFarmSummary();
+    const garden = this.getGardenSummary();
+    const parts: string[] = [];
+    if (farm.ripeCount > 0) parts.push(`前院 ${farm.ripeCount} 块菜地已成熟可摘`);
+    if (garden.bloomingCount > 0) parts.push(`后院 ${garden.bloomingCount} 盆花卉盛放(+${garden.cozyBonus}温馨)`);
+    if (nextWeather === 'rain_calm' && (farm.plantedCount > 0 || garden.plantedCount > 0)) {
+      parts.push('晨雨已为庄园自动浇水');
+    }
+    return parts.length > 0 ? ` 🌿 庄园晨报：${parts.join('，')}！` : '';
+  }
+
   public advanceDay(): DayAdvancePayload {
     const prevWeather = this.getWeatherVisualMode();
     const dogGuardActive = this.state.dogFedToday;
@@ -3188,6 +3258,7 @@ class GameStore {
     const nextWeather = this.getWeatherVisualMode();
     this.advanceFarmPlotsOnNewDay(prevWeather, nextWeather);
     this.advanceGardenSlotsOnNewDay(prevWeather, nextWeather);
+    const estateDawnNote = this.buildEstateDawnNote(nextWeather);
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)
     const deliveredCount = this.state.pendingTomorrowBoxes.length;
@@ -3204,9 +3275,10 @@ class GameStore {
         phase: 'pre',
         headline: 'Day -2 · 城市传言四起，快递大箱已堆满门口',
         description:
-          deliveredCount > 0
+          (deliveredCount > 0
             ? `昨日网购的 ${deliveredCount} 个大宗快递箱已送到门口！快拆箱一键飞入冰柜和货架，再去商业街扫一轮吧！`
-            : '商业街开始出现抢购风潮，趁现在货源充足，推购物车去超市、药房、五金店多囤点肥牛、口罩和太阳能板！',
+            : '商业街开始出现抢购风潮，趁现在货源充足，推购物车去超市、药房、五金店多囤点肥牛、口罩和太阳能板！') +
+          estateDawnNote,
         deliveredCount,
         activeDisaster: null,
         forecastDisaster: null,
@@ -3221,7 +3293,8 @@ class GameStore {
         phase: 'pre',
         headline: 'Day -1 · 末日前最后 24 小时！终极扫货冲刺',
         description:
-          '天空逐渐阴沉，明天全城就将断网封控。把剩下资金全部花光，用手机变卖闲置把大冰柜、医药柜和五金架塞到爆仓！',
+          '天空逐渐阴沉，明天全城就将断网封控。把剩下资金全部花光，用手机变卖闲置把大冰柜、医药柜和五金架塞到爆仓！' +
+          estateDawnNote,
         deliveredCount,
         activeDisaster: null,
         forecastDisaster: null,
@@ -3256,7 +3329,7 @@ class GameStore {
         day: 1,
         phase: 'apocalypse',
         headline: 'Day 1 · 末日降临！明日极寒暴雪气象预警',
-        description: `防盗门外冷雨倾盆、商业街已切换为破败“零元购”态！气象电台同步发出预警：明日【${DISASTER_MAP[firstForecast].icon} ${DISASTER_MAP[firstForecast].name}】将至，今天抓紧补齐电力与火锅食材，宅家涮锅撸猫压压惊吧！`,
+        description: `防盗门外冷雨倾盆、商业街已切换为破败“零元购”态！气象电台同步发出预警：明日【${DISASTER_MAP[firstForecast].icon} ${DISASTER_MAP[firstForecast].name}】将至，今天抓紧补齐电力与火锅食材，宅家涮锅撸猫压压惊吧！${estateDawnNote}`,
         deliveredCount,
         activeDisaster: null,
         forecastDisaster: firstForecast,
@@ -3293,7 +3366,7 @@ class GameStore {
         day: this.state.day,
         phase: 'apocalypse',
         headline: `Day ${this.state.day} · ${def.icon} ${def.name}持续中（剩余 ${weather.daysRemaining} 天）`,
-        description: def.activeDesc,
+        description: `${def.activeDesc}${estateDawnNote}`,
         deliveredCount,
         activeDisaster: activeId,
         forecastDisaster: null,
@@ -3385,7 +3458,7 @@ class GameStore {
         day: this.state.day,
         phase: 'apocalypse',
         headline: `Day ${this.state.day} · ${settlement.headline}`,
-        description: `${settlement.summary} 明日预警：${nextDef.icon} ${nextDef.name}，今天趁平稳去商业街补齐储备吧！`,
+        description: `${settlement.summary} 明日预警：${nextDef.icon} ${nextDef.name}，今天趁平稳去商业街补齐储备吧！${estateDawnNote}`,
         deliveredCount,
         activeDisaster: null,
         forecastDisaster: nextForecast,
@@ -3421,7 +3494,7 @@ class GameStore {
         day: this.state.day,
         phase: 'apocalypse',
         headline: `Day ${this.state.day} · ${def.activeHeadline}`,
-        description: def.activeDesc,
+        description: `${def.activeDesc}${estateDawnNote}`,
         deliveredCount,
         activeDisaster: id,
         forecastDisaster: null,
@@ -3444,7 +3517,7 @@ class GameStore {
       day: this.state.day,
       phase: 'apocalypse',
       headline: `Day ${this.state.day} · 末日安稳躺平日（明日预警：${fallbackDef.icon} ${fallbackDef.name}）`,
-      description: `昨晚街区相对平静，货架纹丝不动。气象电台播报明日将迎来【${fallbackDef.icon} ${fallbackDef.name}】，${fallbackDef.forecastTip}`,
+      description: `昨晚街区相对平静，货架纹丝不动。气象电台播报明日将迎来【${fallbackDef.icon} ${fallbackDef.name}】，${fallbackDef.forecastTip}${estateDawnNote}`,
       deliveredCount,
       activeDisaster: null,
       forecastDisaster: fallbackForecast,

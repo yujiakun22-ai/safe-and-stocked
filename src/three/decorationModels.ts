@@ -38,9 +38,10 @@ function makeDecorTex(
 }
 
 const decorMatCache = new Map<string, THREE.MeshStandardMaterial>();
+const decorLambertCache = new Map<string, THREE.MeshLambertMaterial>();
 
-function serializeDecorExtraKey(extra: Partial<THREE.MeshStandardMaterialParameters>): string {
-  const keys = Object.keys(extra) as (keyof THREE.MeshStandardMaterialParameters)[];
+function serializeDecorExtraKey(extra: Record<string, unknown>): string {
+  const keys = Object.keys(extra);
   if (keys.length === 0) return '';
   keys.sort();
   const parts: string[] = [];
@@ -66,7 +67,7 @@ function mat(
   metalness = 0.05,
   extra: Partial<THREE.MeshStandardMaterialParameters> = {}
 ): THREE.MeshStandardMaterial {
-  const extraKey = serializeDecorExtraKey(extra);
+  const extraKey = serializeDecorExtraKey(extra as Record<string, unknown>);
   if (extraKey === '__nocache__') {
     return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
   }
@@ -77,6 +78,24 @@ function mat(
   const created = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
   markShared(created);
   decorMatCache.set(key, created);
+  return created;
+}
+
+function lambertMat(
+  color: number,
+  extra: Partial<THREE.MeshLambertMaterialParameters> = {}
+): THREE.MeshLambertMaterial {
+  const extraKey = serializeDecorExtraKey(extra as Record<string, unknown>);
+  if (extraKey === '__nocache__') {
+    return new THREE.MeshLambertMaterial({ color, ...extra });
+  }
+  const key = `lam|${color}|${extraKey}`;
+  const cached = decorLambertCache.get(key);
+  if (cached) return cached;
+
+  const created = new THREE.MeshLambertMaterial({ color, ...extra });
+  markShared(created);
+  decorLambertCache.set(key, created);
   return created;
 }
 
@@ -842,10 +861,61 @@ function getMushroomSwirlTexture(): THREE.CanvasTexture {
   });
 }
 
+function getSwingCushionTexture(): THREE.CanvasTexture {
+  return makeDecorTex('decor_swing_cushion_stripe', 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#faf0dc';
+    ctx.fillRect(0, 0, w, h);
+
+    // Warm caramel-and-cream cottage outdoor canvas stripes
+    const stripeW = 32;
+    for (let x = 0; x < w; x += stripeW * 2) {
+      ctx.fillStyle = '#d47c42';
+      ctx.fillRect(x, 0, stripeW, h);
+      ctx.fillStyle = '#b9602b';
+      ctx.fillRect(x + 3, 0, 3, h);
+      ctx.fillRect(x + stripeW - 6, 0, 3, h);
+    }
+
+    // Subtle woven linen grain
+    for (let y = 0; y < h; y += 6) {
+      ctx.fillStyle = y % 12 === 0 ? 'rgba(255, 250, 240, 0.14)' : 'rgba(95, 52, 24, 0.08)';
+      ctx.fillRect(0, y, w, 2);
+    }
+  });
+}
+
+function getUmbrellaStripeTexture(): THREE.CanvasTexture {
+  return makeDecorTex('decor_umbrella_cream_stripe', 512, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#fdf5e5';
+    ctx.fillRect(0, 0, w, h);
+
+    // 12 crisp alternating cream & warm café-caramel panels around radial UV
+    const panels = 12;
+    const pw = w / panels;
+    for (let i = 0; i < panels; i++) {
+      const px = i * pw;
+      ctx.fillStyle = i % 2 === 0 ? '#fdf4e2' : '#d8824b';
+      ctx.fillRect(px, 0, pw + 0.5, h);
+
+      // Fine stitched piping seam between canopy gores
+      ctx.fillStyle = 'rgba(130, 74, 38, 0.22)';
+      ctx.fillRect(px, 0, 2, h);
+    }
+
+    // Warm golden-cream trim band along the lower umbrella hem
+    ctx.fillStyle = '#f6e7c9';
+    ctx.fillRect(0, h - 28, w, 28);
+    ctx.fillStyle = '#c46c38';
+    ctx.fillRect(0, h - 32, w, 5);
+    ctx.fillStyle = '#e7be72';
+    ctx.fillRect(0, h - 8, w, 8);
+  });
+}
+
 // ==================== Main Model Factory ====================
 
 /**
- * Builds high-craft stylized blind-box/toy 3D models for all 20 safe-house decorations.
+ * Builds high-craft stylized blind-box/toy 3D models for all 24 safe-house & hilltop estate decorations.
  * - Rugs: flat cozy rugs resting cleanly on y = 0 (height ~0.03)
  * - Wall: centered around (0, 0, 0) with back flush at z = 0 facing +Z
  * - Furniture & Accents: resting cleanly on y = 0 facing +Z
@@ -1841,7 +1911,450 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       break;
     }
 
-    // ==================== ACCENTS (4) ====================
+    case 'furn_yard_swing': {
+      // Footprint ~1.5 x 1.0 x 1.72m — warm cedar A-frame timber swing with swinging seat (ZERO PointLights!)
+      const cedar = lambertMat(0xb67847);
+      const cedarDark = lambertMat(0x84522e);
+      const cedarLight = lambertMat(0xcf9361);
+      const bronze = lambertMat(0x4b423a);
+      const hemp = lambertMat(0xd9bd8c);
+      const stripeCushionMat = lambertMat(0xffffff, { map: getSwingCushionTexture() });
+      const pillowSage = lambertMat(0x7cb48a);
+      const pillowCream = lambertMat(0xfaf0dc);
+      const vineStem = lambertMat(0x3f8446);
+      const leafBright = lambertMat(0x5eb85d);
+      const leafDeep = lambertMat(0x3b8a47);
+      const blossomPink = lambertMat(0xffa6c2);
+      const blossomGold = lambertMat(0xffe178);
+      const blossomCream = lambertMat(0xfff7e6);
+
+      // Helper to orient a timber post from p0 to p1
+      const addTimberBeam = (
+        parent: THREE.Object3D,
+        p0: THREE.Vector3,
+        p1: THREE.Vector3,
+        radiusTop: number,
+        radiusBot: number,
+        material: THREE.Material,
+        radialSegs = 8
+      ) => {
+        const dir = new THREE.Vector3().subVectors(p1, p0);
+        const len = dir.length();
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBot, len, radialSegs), material);
+        mesh.position.addVectors(p0, p1).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        parent.add(mesh);
+        return mesh;
+      };
+
+      // 1. Sturdy left & right cedar A-frame trusses
+      for (const sx of [-0.66, 0.66]) {
+        const apex = new THREE.Vector3(sx, 1.6, 0);
+        const frontFoot = new THREE.Vector3(sx, 0.03, 0.45);
+        const backFoot = new THREE.Vector3(sx, 0.03, -0.45);
+
+        addTimberBeam(g, frontFoot, apex, 0.038, 0.044, cedar);
+        addTimberBeam(g, backFoot, apex, 0.038, 0.044, cedar);
+
+        // Ground timber foot pads
+        for (const fz of [-0.45, 0.45]) {
+          const pad = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.046, 0.14, 1, 0.015), cedarDark);
+          pad.position.set(sx, 0.023, fz);
+          g.add(pad);
+        }
+
+        // Low side runner & mid A-brace crossbars
+        const lowRunner = new THREE.Mesh(new RoundedBoxGeometry(0.068, 0.055, 0.88, 1, 0.014), cedarDark);
+        lowRunner.position.set(sx, 0.08, 0);
+        const midBrace = new THREE.Mesh(new RoundedBoxGeometry(0.065, 0.06, 0.56, 1, 0.014), cedar);
+        midBrace.position.set(sx, 0.66, 0);
+        g.add(lowRunner, midBrace);
+
+        // Diagonal corner knee-brace up to top crossbeam
+        const innerX = sx > 0 ? sx - 0.18 : sx + 0.18;
+        addTimberBeam(
+          g,
+          new THREE.Vector3(sx, 1.36, 0),
+          new THREE.Vector3(innerX, 1.58, 0),
+          0.026,
+          0.026,
+          cedarDark
+        );
+
+        // Bronze corner A-frame apex bracket collar
+        const apexCap = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.12, 0.13, 1, 0.018), bronze);
+        apexCap.position.set(sx, 1.59, 0);
+        g.add(apexCap);
+      }
+
+      // 2. Top cedar crossbeam & subtle decorative pergola cap ridge (height ~1.72m)
+      const topBeam = new THREE.Mesh(new RoundedBoxGeometry(1.52, 0.095, 0.105, 2, 0.022), cedar);
+      topBeam.position.set(0, 1.59, 0);
+      const ridgeCap = new THREE.Mesh(new RoundedBoxGeometry(1.58, 0.042, 0.16, 2, 0.016), cedarDark);
+      ridgeCap.position.set(0, 1.66, 0);
+      const ridgeCrest = new THREE.Mesh(new RoundedBoxGeometry(1.54, 0.032, 0.085, 1, 0.012), cedarLight);
+      ridgeCrest.position.set(0, 1.695, 0);
+      g.add(topBeam, ridgeCap, ridgeCrest);
+
+      // Dual bronze suspension eyebolts under top crossbeam (y = 1.55)
+      for (const rx of [-0.41, 0.41]) {
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.03, 10), bronze);
+        collar.position.set(rx, 1.545, 0);
+        const eyeRing = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.008, 6, 12), bronze);
+        eyeRing.position.set(rx, 1.52, 0);
+        g.add(collar, eyeRing);
+      }
+
+      // 3. Climbing flower vine touches (small accents/foliage: noShadowCast = true!)
+      const vineCurveL = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.67, 0.18, 0.41),
+        new THREE.Vector3(-0.71, 0.65, 0.25),
+        new THREE.Vector3(-0.64, 1.15, 0.15),
+        new THREE.Vector3(-0.67, 1.58, 0.06),
+        new THREE.Vector3(-0.35, 1.67, 0.06),
+      ]);
+      const vineTube = new THREE.Mesh(new THREE.TubeGeometry(vineCurveL, 18, 0.014, 6, false), vineStem);
+      vineTube.userData.noShadowCast = true;
+      g.add(vineTube);
+
+      const foliageClusters: [number, number, number, number, boolean][] = [
+        [-0.7, 0.46, 0.32, 0.068, false],
+        [-0.64, 0.88, 0.21, 0.075, true],
+        [-0.69, 1.24, 0.13, 0.072, false],
+        [-0.67, 1.62, 0.08, 0.085, true],
+        [-0.5, 1.68, 0.07, 0.075, false],
+        [-0.32, 1.66, 0.08, 0.065, true],
+        [0.64, 1.63, 0.07, 0.078, true],
+        [0.48, 1.68, 0.07, 0.065, false],
+        [0.68, 1.32, -0.09, 0.064, false],
+      ];
+      for (const [fx, fy, fz, r, bright] of foliageClusters) {
+        const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), bright ? leafBright : leafDeep);
+        tuft.position.set(fx, fy, fz);
+        tuft.userData.noShadowCast = true;
+        g.add(tuft);
+      }
+
+      const swingBlossoms: [number, number, number, THREE.Material][] = [
+        [-0.73, 0.52, 0.34, blossomPink],
+        [-0.61, 0.94, 0.24, blossomGold],
+        [-0.71, 1.31, 0.16, blossomCream],
+        [-0.64, 1.67, 0.11, blossomPink],
+        [-0.44, 1.71, 0.09, blossomGold],
+        [-0.28, 1.69, 0.1, blossomPink],
+        [0.62, 1.69, 0.1, blossomPink],
+        [0.46, 1.71, 0.09, blossomCream],
+        [0.71, 1.36, -0.06, blossomGold],
+      ];
+      for (const [bx, by, bz, bMat] of swingBlossoms) {
+        const flower = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), bMat);
+        flower.scale.set(1.1, 0.72, 1.1);
+        flower.position.set(bx, by, bz);
+        flower.userData.noShadowCast = true;
+        g.add(flower);
+      }
+
+      // 4. Named suspended pendulum group: decor_swing_seat (pivoted at top beam y = 1.55!)
+      const swingSeat = new THREE.Group();
+      swingSeat.name = 'decor_swing_seat';
+      swingSeat.position.set(0, 1.55, 0);
+
+      // Dual hemp suspension ropes + V-harness + knots
+      for (const rx of [-0.41, 0.41]) {
+        const upperRope = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.62, 8), hemp);
+        upperRope.position.set(rx, -0.31, 0);
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), hemp);
+        knot.scale.set(1.0, 1.3, 1.0);
+        knot.position.set(rx, -0.61, 0);
+        swingSeat.add(upperRope, knot);
+
+        addTimberBeam(
+          swingSeat,
+          new THREE.Vector3(rx, -0.61, 0),
+          new THREE.Vector3(rx, -1.01, 0.19),
+          0.011,
+          0.011,
+          hemp,
+          7
+        );
+        addTimberBeam(
+          swingSeat,
+          new THREE.Vector3(rx, -0.61, 0),
+          new THREE.Vector3(rx, -1.01, -0.18),
+          0.011,
+          0.011,
+          hemp,
+          7
+        );
+      }
+
+      // Slatted wooden bench seat frame (local y = -1.02 -> world y = 0.53)
+      for (const sx of [-0.41, 0.41]) {
+        const sideRail = new THREE.Mesh(new RoundedBoxGeometry(0.048, 0.055, 0.46, 1, 0.012), cedarDark);
+        sideRail.position.set(sx, -1.02, 0.01);
+        const armPostF = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.2, 7), cedarDark);
+        armPostF.position.set(sx, -0.92, 0.19);
+        const armRest = new THREE.Mesh(new RoundedBoxGeometry(0.052, 0.036, 0.44, 1, 0.012), cedar);
+        armRest.position.set(sx, -0.82, 0);
+        swingSeat.add(sideRail, armPostF, armRest);
+      }
+
+      // 4 Slatted cedar seat planks
+      for (let i = 0; i < 4; i++) {
+        const sz = -0.15 + i * 0.105;
+        const slat = new THREE.Mesh(new RoundedBoxGeometry(0.82, 0.028, 0.088, 1, 0.008), cedarLight);
+        slat.position.set(0, -1.01, sz);
+        swingSeat.add(slat);
+      }
+
+      // Tilted cedar slatted backrest
+      const backGroup = new THREE.Group();
+      backGroup.position.set(0, -0.83, -0.2);
+      backGroup.rotation.x = -0.15;
+      for (const sx of [-0.39, 0, 0.39]) {
+        const upright = new THREE.Mesh(new RoundedBoxGeometry(0.042, 0.38, 0.038, 1, 0.01), cedarDark);
+        upright.position.set(sx, 0, -0.015);
+        backGroup.add(upright);
+      }
+      for (let i = 0; i < 3; i++) {
+        const backSlat = new THREE.Mesh(new RoundedBoxGeometry(0.82, 0.075, 0.026, 1, 0.008), cedar);
+        backSlat.position.set(0, -0.1 + i * 0.105, 0.006);
+        backGroup.add(backSlat);
+      }
+      swingSeat.add(backGroup);
+
+      // Caramel-cream striped seat cushion, back cushion & cozy throw pillows
+      const seatCushion = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.082, 0.41, 2, 0.032), stripeCushionMat);
+      seatCushion.position.set(0, -0.955, 0.015);
+      const backCushion = new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.27, 0.078, 2, 0.03), stripeCushionMat);
+      backCushion.position.set(0, -0.79, -0.145);
+      backCushion.rotation.x = -0.15;
+
+      const throwPillowL = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.21, 0.095, 2, 0.038), pillowSage);
+      throwPillowL.position.set(-0.24, -0.83, -0.055);
+      throwPillowL.rotation.set(-0.22, 0.34, 0.14);
+
+      const throwPillowR = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), pillowCream);
+      throwPillowR.scale.set(1.12, 1.0, 0.5);
+      throwPillowR.position.set(0.24, -0.84, -0.05);
+      throwPillowR.rotation.set(-0.2, -0.3, -0.12);
+
+      swingSeat.add(seatCushion, backCushion, throwPillowL, throwPillowR);
+
+      // Batch rigid pendulum seat internals cleanly while preserving swingSeat as a noMerge pivot
+      swingSeat.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
+      mergeStaticSubtree(swingSeat);
+      swingSeat.userData.noMerge = true;
+      g.add(swingSeat);
+      break;
+    }
+
+    case 'furn_tea_pavilion': {
+      // Footprint ~1.55 x 1.55 x 2.05m — cozy round tea table, 2 cedar stools, celadon tea set, striped umbrella & steam!
+      const cedar = lambertMat(0xb67a48);
+      const cedarDark = lambertMat(0x82502c);
+      const cedarLight = lambertMat(0xcf9460);
+      const bronze = lambertMat(0x4a423a);
+      const brass = lambertMat(0xd9ae52);
+      const cushionCream = lambertMat(0xf9eed8);
+      const trayRattan = lambertMat(0xcda66e);
+      const celadon = lambertMat(0x80bfa8);
+      const celadonLight = lambertMat(0xa5d8c5);
+      const teaLiquid = lambertMat(0x82b850);
+      const mochiMatcha = lambertMat(0x70ad58);
+      const mochiPink = lambertMat(0xf5a8b8);
+      const umbrellaMat = lambertMat(0xffffff, {
+        map: getUmbrellaStripeTexture(),
+        side: THREE.DoubleSide,
+      });
+
+      // 1. Cozy wooden round tea table (height 0.62m)
+      const baseFootA = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.065, 0.11, 1, 0.018), cedarDark);
+      baseFootA.position.y = 0.0325;
+      const baseFootB = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.065, 0.58, 1, 0.018), cedarDark);
+      baseFootB.position.y = 0.0325;
+      const baseHub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 0.09, 14), cedarDark);
+      baseHub.position.y = 0.065;
+      const tableColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.088, 0.5, 14), cedar);
+      tableColumn.position.y = 0.34;
+      const tabletop = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.45, 0.056, 22), cedarLight);
+      tabletop.position.y = 0.6;
+      const tableTrim = new THREE.Mesh(new THREE.TorusGeometry(0.455, 0.018, 8, 22), cedarDark);
+      tableTrim.rotation.x = Math.PI / 2;
+      tableTrim.position.y = 0.614;
+      const poleCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.062, 0.025, 12), bronze);
+      poleCollar.position.y = 0.635;
+      g.add(baseFootA, baseFootB, baseHub, tableColumn, tabletop, tableTrim, poleCollar);
+
+      // 2. Two compact low cedar stools with cream seat cushions
+      const stoolCoords: [number, number, number][] = [
+        [-0.59, 0.15, 0.22],
+        [0.59, -0.15, -2.92],
+      ];
+      for (const [sx, sz, sRot] of stoolCoords) {
+        const stool = new THREE.Group();
+        stool.position.set(sx, 0, sz);
+        stool.rotation.y = sRot;
+
+        for (let i = 0; i < 3; i++) {
+          const ang = (i / 3) * Math.PI * 2 + 0.35;
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 0.35, 8), cedarDark);
+          leg.position.set(Math.cos(ang) * 0.125, 0.17, Math.sin(ang) * 0.125);
+          leg.rotation.z = Math.cos(ang) * 0.12;
+          leg.rotation.x = -Math.sin(ang) * 0.12;
+          stool.add(leg);
+        }
+        const stretcher = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.012, 6, 16), cedarDark);
+        stretcher.rotation.x = Math.PI / 2;
+        stretcher.position.y = 0.13;
+        const stoolSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.178, 0.168, 0.045, 16), cedar);
+        stoolSeat.position.y = 0.355;
+        const stoolPad = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.162, 0.036, 16), cushionCream);
+        stoolPad.position.y = 0.39;
+        stool.add(stretcher, stoolSeat, stoolPad);
+        g.add(stool);
+      }
+
+      // 3. Woven tea tray, celadon teapot, 2 teacups & mini tea-snack plate (small accents: noShadowCast!)
+      const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.2, 0.02, 18), trayRattan);
+      tray.position.set(0.08, 0.638, 0.13);
+      tray.userData.noShadowCast = true;
+      const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.012, 6, 18), cedarDark);
+      trayRim.rotation.x = Math.PI / 2;
+      trayRim.position.set(0.08, 0.65, 0.13);
+      trayRim.userData.noShadowCast = true;
+      g.add(tray, trayRim);
+
+      // Celadon teapot offset cleanly from center pole
+      const potX = 0.08;
+      const potZ = 0.14;
+      const potBody = new THREE.Mesh(new THREE.SphereGeometry(0.082, 14, 12), celadon);
+      potBody.scale.set(1.06, 0.82, 1.06);
+      potBody.position.set(potX, 0.71, potZ);
+      potBody.userData.noShadowCast = true;
+
+      const potLid = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.022, 12), celadonLight);
+      potLid.position.set(potX, 0.772, potZ);
+      potLid.userData.noShadowCast = true;
+
+      const potKnob = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 6), celadonLight);
+      potKnob.position.set(potX, 0.79, potZ);
+      potKnob.userData.noShadowCast = true;
+
+      const potSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.024, 0.085, 8), celadon);
+      potSpout.position.set(potX - 0.085, 0.725, potZ + 0.03);
+      potSpout.rotation.z = 0.92;
+      potSpout.rotation.y = 0.35;
+      potSpout.userData.noShadowCast = true;
+
+      const potHandle = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.011, 6, 12, Math.PI * 1.15), cedarDark);
+      potHandle.position.set(potX + 0.075, 0.72, potZ - 0.025);
+      potHandle.rotation.y = 0.35;
+      potHandle.rotation.z = -Math.PI * 0.55;
+      potHandle.userData.noShadowCast = true;
+
+      g.add(potBody, potLid, potKnob, potSpout, potHandle);
+
+      // 2 Matching celadon teacups on tiny wooden coasters
+      const cupPositions: [number, number][] = [
+        [-0.16, 0.21],
+        [0.24, -0.02],
+      ];
+      for (const [cx, cz] of cupPositions) {
+        const coaster = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.058, 0.012, 12), cedarDark);
+        coaster.position.set(cx, 0.634, cz);
+        coaster.userData.noShadowCast = true;
+
+        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.03, 0.052, 12), celadonLight);
+        cup.position.set(cx, 0.664, cz);
+        cup.userData.noShadowCast = true;
+
+        const tea = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.008, 10), teaLiquid);
+        tea.position.set(cx, 0.686, cz);
+        tea.userData.noShadowCast = true;
+
+        g.add(coaster, cup, tea);
+      }
+
+      // Tiny snack saucer with 2 soft wagashi mochi sweets
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.015, 14), cushionCream);
+      plate.position.set(-0.14, 0.636, -0.15);
+      plate.userData.noShadowCast = true;
+      const mochi1 = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), mochiMatcha);
+      mochi1.scale.set(1.1, 0.7, 1.1);
+      mochi1.position.set(-0.165, 0.658, -0.14);
+      mochi1.userData.noShadowCast = true;
+      const mochi2 = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), mochiPink);
+      mochi2.scale.set(1.1, 0.7, 1.1);
+      mochi2.position.set(-0.115, 0.658, -0.16);
+      mochi2.userData.noShadowCast = true;
+      g.add(plate, mochi1, mochi2);
+
+      // 4. Tall cream-striped canvas sunshade umbrella (height ~2.05m, width ~1.54m)
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 1.94, 12), cedarDark);
+      pole.position.y = 1.0;
+      const tiltRing = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.055, 10), brass);
+      tiltRing.position.y = 1.46;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.075, 10), cedar);
+      hub.position.y = 1.75;
+      g.add(pole, tiltRing, hub);
+
+      // 8 slender wooden ribs fanning under the umbrella canopy
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.72, 6), cedar);
+        rib.position.set(Math.cos(ang) * 0.34, 1.73, Math.sin(ang) * 0.34);
+        rib.rotation.z = Math.PI / 2 - 0.16;
+        rib.rotation.y = -ang;
+        rib.userData.noShadowCast = true;
+        g.add(rib);
+      }
+
+      // Main 12-sided striped canvas umbrella canopy + hanging valance + vented wind cap + finial
+      const canopyCone = new THREE.Mesh(new THREE.ConeGeometry(0.77, 0.31, 12, 1, true), umbrellaMat);
+      canopyCone.position.y = 1.845;
+      const valance = new THREE.Mesh(new THREE.CylinderGeometry(0.77, 0.785, 0.085, 12, 1, true), umbrellaMat);
+      valance.position.y = 1.648;
+      const windCap = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.088, 12), umbrellaMat);
+      windCap.position.y = 1.985;
+      const topFinial = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), brass);
+      topFinial.scale.set(1.0, 1.35, 1.0);
+      topFinial.position.y = 2.042;
+      g.add(canopyCone, valance, windCap, topFinial);
+
+      // 5. Named animated steam wisp group: decor_tea_steam (3 tiny translucent soft spheres above teapot!)
+      const steamGroup = new THREE.Group();
+      steamGroup.name = 'decor_tea_steam';
+      steamGroup.userData.noMerge = true;
+      steamGroup.position.set(potX, 0.81, potZ);
+
+      const steamRadii = [0.032, 0.038, 0.028];
+      for (let i = 0; i < steamRadii.length; i++) {
+        const steamMat = new THREE.MeshLambertMaterial({
+          color: 0xfffdf8,
+          emissive: 0xfff4e0,
+          emissiveIntensity: 0.45,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+        });
+        steamMat.userData.noDedupe = true;
+        const wisp = new THREE.Mesh(new THREE.SphereGeometry(steamRadii[i], 10, 8), steamMat);
+        wisp.position.set((i - 1) * 0.015, i * 0.09, 0);
+        wisp.userData.noShadowCast = true;
+        wisp.userData.noShadowReceive = true;
+        steamGroup.add(wisp);
+      }
+      g.add(steamGroup);
+      break;
+    }
+
+    // ==================== ACCENTS (6) ====================
     case 'acc_monstera': {
       const terracotta = mat(0xc96c45, 0.68, 0.04);
       const soilMat = mat(0x3a281d, 0.95);
@@ -2092,6 +2605,327 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       g.add(foot, lowerStem, neckCollar, cap, underside, finial);
       break;
     }
+
+    case 'acc_stone_lantern': {
+      // Footprint ~0.58 x 0.58 x 1.08m — sculpted Japanese Yukimi granite lantern on mossy plinth (ZERO PointLights!)
+      const granite = lambertMat(0x8d959e);
+      const graniteLight = lambertMat(0xa5adb5);
+      const graniteDark = lambertMat(0x6e767f);
+      const mossDeep = lambertMat(0x4c7e47);
+      const mossSoft = lambertMat(0x6aa05a);
+
+      // 1. Stepped hexagonal mossy granite plinth (y = 0..0.09)
+      const plinthLower = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.285, 0.065, 6), graniteDark);
+      plinthLower.position.y = 0.0325;
+      const plinthUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.24, 0.035, 6), granite);
+      plinthUpper.position.y = 0.08;
+      g.add(plinthLower, plinthUpper);
+
+      // Sculpted organic moss tufts & smooth pebbles around the plinth
+      const mossPatches: [number, number, number, number, boolean][] = [
+        [-0.21, 0.065, 0.14, 0.068, false],
+        [0.19, 0.06, -0.15, 0.072, true],
+        [0.06, 0.072, 0.22, 0.056, true],
+        [-0.14, 0.068, -0.19, 0.058, false],
+      ];
+      for (const [mx, my, mz, mr, bright] of mossPatches) {
+        const patch = new THREE.Mesh(new THREE.DodecahedronGeometry(mr, 0), bright ? mossSoft : mossDeep);
+        patch.scale.set(1.25, 0.52, 1.15);
+        patch.position.set(mx, my, mz);
+        g.add(patch);
+      }
+
+      // 2. Iconic 3-legged arched Yukimi pedestal (y = 0.08..0.41)
+      for (let i = 0; i < 3; i++) {
+        const ang = (i / 3) * Math.PI * 2 + Math.PI / 6;
+        const legCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(Math.cos(ang) * 0.175, 0.085, Math.sin(ang) * 0.175),
+          new THREE.Vector3(Math.cos(ang) * 0.155, 0.23, Math.sin(ang) * 0.155),
+          new THREE.Vector3(Math.cos(ang) * 0.082, 0.4, Math.sin(ang) * 0.082),
+        ]);
+        const leg = new THREE.Mesh(new THREE.TubeGeometry(legCurve, 10, 0.038, 7, false), granite);
+        g.add(leg);
+      }
+
+      // 3. Carved hexagonal lotus middle shelf (chudai, y = 0.39..0.49)
+      const shelfCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.115, 0.045, 6), graniteDark);
+      shelfCollar.position.y = 0.41;
+      const shelfDeck = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.165, 0.07, 6), graniteLight);
+      shelfDeck.position.y = 0.46;
+      g.add(shelfCollar, shelfDeck);
+
+      // 4. Carved open-lattice hexagonal firebox (hibukuro, y = 0.49..0.74)
+      const boxBaseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.162, 0.172, 0.026, 6), graniteDark);
+      boxBaseRing.position.y = 0.505;
+      const boxTopRing = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.162, 0.03, 6), graniteDark);
+      boxTopRing.position.y = 0.728;
+      g.add(boxBaseRing, boxTopRing);
+
+      // 6 carved stone corner pillars + delicate horizontal lattice window mullions (aligned to hex vertices!)
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const px = Math.cos(ang) * 0.142;
+        const pz = Math.sin(ang) * 0.142;
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.22, 6), granite);
+        pillar.position.set(px, 0.615, pz);
+        g.add(pillar);
+
+        const nextAng = ((i + 1) / 6) * Math.PI * 2 + Math.PI / 6;
+        const midAng = ang + Math.PI / 6;
+        const mx = (px + Math.cos(nextAng) * 0.142) * 0.5;
+        const mz = (pz + Math.sin(nextAng) * 0.142) * 0.5;
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.018, 0.016), graniteDark);
+        mullion.position.set(mx, 0.615, mz);
+        mullion.rotation.y = Math.PI / 2 - midAng;
+        g.add(mullion);
+      }
+
+      // Named glowing golden core: decor_lantern_core (noMerge + noDedupe for blackout/blood_moon boost!)
+      const coreMat = new THREE.MeshLambertMaterial({
+        color: 0xfff5d4,
+        emissive: 0xffb844,
+        emissiveIntensity: 1.85,
+      });
+      coreMat.userData.noDedupe = true;
+      const lanternCore = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.195, 6), coreMat);
+      lanternCore.name = 'decor_lantern_core';
+      lanternCore.userData.noMerge = true;
+      lanternCore.userData.noShadowCast = true;
+      lanternCore.userData.noShadowReceive = true;
+      lanternCore.position.set(0, 0.615, 0);
+      g.add(lanternCore);
+
+      // 5. Broad curved Yukimi pagoda roof (kasa, y = 0.74..0.95) & lotus finial (hoju -> y = 1.08m)
+      const roofLower = new THREE.Mesh(new THREE.ConeGeometry(0.295, 0.115, 6), granite);
+      roofLower.position.y = 0.79;
+      const roofUpper = new THREE.Mesh(new THREE.ConeGeometry(0.205, 0.125, 6), graniteLight);
+      roofUpper.position.y = 0.885;
+      g.add(roofLower, roofUpper);
+
+      // 6 sculpted upturned eave rib scrolls aligned with hex pagoda corners
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const ribTip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), graniteLight);
+        ribTip.position.set(Math.cos(ang) * 0.275, 0.748, Math.sin(ang) * 0.275);
+        g.add(ribTip);
+      }
+
+      // Cozy touch of velvety green moss perched on one roof slope
+      const roofMoss = new THREE.Mesh(new THREE.DodecahedronGeometry(0.058, 0), mossSoft);
+      roofMoss.scale.set(1.2, 0.42, 0.9);
+      roofMoss.position.set(-0.11, 0.84, 0.09);
+      roofMoss.rotation.z = 0.35;
+      g.add(roofMoss);
+
+      // Carved lotus pedestal & jewel finial (hoju)
+      const lotusDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.032, 8), graniteDark);
+      lotusDisc.position.y = 0.952;
+      const finialOrb = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), graniteLight);
+      finialOrb.position.y = 0.998;
+      const finialTip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.068, 8), graniteLight);
+      finialTip.position.y = 1.048;
+      g.add(lotusDisc, finialOrb, finialTip);
+      break;
+    }
+
+    case 'acc_wind_chime': {
+      // Footprint ~0.95 x 0.45 x 1.62m — dainty garden trellis arch with climbing blossoms & glass furin chimes!
+      const cedar = lambertMat(0xba804c);
+      const cedarDark = lambertMat(0x885732);
+      const cedarLight = lambertMat(0xd49c68);
+      const soilMat = lambertMat(0x4b3424);
+      const vineStem = lambertMat(0x408648);
+      const leafBright = lambertMat(0x63be62);
+      const leafDeep = lambertMat(0x3f8f4b);
+      const blossomPink = lambertMat(0xff9ec0);
+      const blossomGold = lambertMat(0xffdf6b);
+      const blossomLavender = lambertMat(0xbfa0f8);
+      const blossomCream = lambertMat(0xfff7e6);
+      const cordMat = lambertMat(0xe8d7b7);
+      const brass = lambertMat(0xe0b554);
+
+      // 1. Twin compact cedar planter box bases at x = ±0.35 (total width ~0.92m)
+      for (const sx of [-0.35, 0.35]) {
+        const planter = new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.24, 0.3, 1, 0.018), cedarDark);
+        planter.position.set(sx, 0.12, 0);
+        const planterRim = new THREE.Mesh(new RoundedBoxGeometry(0.245, 0.036, 0.325, 1, 0.012), cedar);
+        planterRim.position.set(sx, 0.242, 0);
+        const soil = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.022, 0.26), soilMat);
+        soil.position.set(sx, 0.248, 0);
+        g.add(planter, planterRim, soil);
+
+        // Double-post wooden trellis side columns (y = 0.22..1.24)
+        for (const sz of [-0.08, 0.08]) {
+          const post = new THREE.Mesh(new RoundedBoxGeometry(0.036, 1.04, 0.036, 1, 0.008), cedar);
+          post.position.set(sx, 0.73, sz);
+          g.add(post);
+        }
+
+        // 4 horizontal trellis rungs + subtle crisscross slats
+        for (const ry of [0.44, 0.68, 0.92, 1.14]) {
+          const rung = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.18), cedarLight);
+          rung.position.set(sx, ry, 0);
+          g.add(rung);
+        }
+        for (const ry of [0.56, 0.8, 1.03]) {
+          const diagA = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.22, 0.018), cedarLight);
+          diagA.position.set(sx, ry, 0);
+          diagA.rotation.x = 0.56;
+          const diagB = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.22, 0.018), cedarLight);
+          diagB.position.set(sx, ry, 0);
+          diagB.rotation.x = -0.56;
+          g.add(diagA, diagB);
+        }
+      }
+
+      // 2. Graceful semicircular garden trellis arch (center y = 1.24, radius 0.35 -> apex y = 1.61m)
+      for (const sz of [-0.08, 0.08]) {
+        const archRail = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.022, 8, 22, Math.PI), cedar);
+        archRail.position.set(0, 1.24, sz);
+        g.add(archRail);
+      }
+
+      // 5 radial wooden cross-battens tying front & back arch rails
+      for (let i = 1; i <= 5; i++) {
+        const ang = (i / 6) * Math.PI;
+        const bx = Math.cos(ang) * 0.35;
+        const by = 1.24 + Math.sin(ang) * 0.35;
+        const batten = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.024, 0.22), cedarLight);
+        batten.position.set(bx, by, 0);
+        batten.rotation.z = ang - Math.PI / 2;
+        g.add(batten);
+      }
+
+      // Horizontal chime-hanger crossbar under the arch (y = 1.37)
+      const hangerBar = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.66, 8), cedarDark);
+      hangerBar.rotation.z = Math.PI / 2;
+      hangerBar.position.set(0, 1.37, 0);
+      g.add(hangerBar);
+
+      // 3. Climbing vines & cheerful blossoms wreathing both pillars and arch crown
+      const leftVine = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.36, 0.25, 0.06),
+        new THREE.Vector3(-0.4, 0.65, 0.1),
+        new THREE.Vector3(-0.34, 1.05, 0.09),
+        new THREE.Vector3(-0.28, 1.44, 0.09),
+        new THREE.Vector3(-0.04, 1.59, 0.08),
+      ]);
+      const rightVine = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.36, 0.25, -0.04),
+        new THREE.Vector3(0.4, 0.68, 0.07),
+        new THREE.Vector3(0.35, 1.12, 0.1),
+        new THREE.Vector3(0.24, 1.49, 0.09),
+        new THREE.Vector3(0.05, 1.6, 0.07),
+      ]);
+      g.add(
+        new THREE.Mesh(new THREE.TubeGeometry(leftVine, 18, 0.012, 6, false), vineStem),
+        new THREE.Mesh(new THREE.TubeGeometry(rightVine, 18, 0.012, 6, false), vineStem)
+      );
+
+      const archLeaves: [number, number, number, number, boolean][] = [
+        [-0.38, 0.42, 0.1, 0.064, true],
+        [-0.4, 0.78, 0.11, 0.072, false],
+        [-0.36, 1.16, 0.11, 0.075, true],
+        [-0.25, 1.48, 0.1, 0.078, false],
+        [-0.08, 1.6, 0.09, 0.072, true],
+        [0.09, 1.6, 0.09, 0.07, false],
+        [0.27, 1.47, 0.1, 0.075, true],
+        [0.37, 1.14, 0.11, 0.072, false],
+        [0.4, 0.74, 0.09, 0.068, true],
+        [0.37, 0.38, 0.06, 0.06, false],
+      ];
+      for (const [lx, ly, lz, r, bright] of archLeaves) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), bright ? leafBright : leafDeep);
+        puff.position.set(lx, ly, lz);
+        g.add(puff);
+      }
+
+      const archBlossoms: [number, number, number, THREE.Material][] = [
+        [-0.42, 0.48, 0.13, blossomPink],
+        [-0.37, 0.85, 0.14, blossomGold],
+        [-0.39, 1.22, 0.14, blossomLavender],
+        [-0.23, 1.54, 0.13, blossomPink],
+        [-0.04, 1.63, 0.12, blossomCream],
+        [0.14, 1.61, 0.12, blossomGold],
+        [0.31, 1.48, 0.13, blossomPink],
+        [0.41, 1.08, 0.14, blossomCream],
+        [0.39, 0.66, 0.12, blossomLavender],
+      ];
+      for (const [bx, by, bz, bMat] of archBlossoms) {
+        const blossom = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), bMat);
+        blossom.scale.set(1.12, 0.75, 1.12);
+        blossom.position.set(bx, by, bz);
+        g.add(blossom);
+      }
+
+      // 4. Named suspended chime cluster: decor_chime_bells (colorful glass furin bells + tanzaku paper strips!)
+      const chimeGroup = new THREE.Group();
+      chimeGroup.name = 'decor_chime_bells';
+      chimeGroup.userData.noMerge = true;
+      chimeGroup.position.set(0, 1.37, 0);
+
+      const furinSpecs: {
+        x: number;
+        cordLen: number;
+        glassHex: number;
+        emissiveHex: number;
+        rimHex: number;
+        paperHex: number;
+      }[] = [
+        { x: -0.17, cordLen: 0.14, glassHex: 0x82e8ff, emissiveHex: 0x3ec8e8, rimHex: 0xfff3c8, paperHex: 0xdcf7ff },
+        { x: 0, cordLen: 0.2, glassHex: 0xffa6b8, emissiveHex: 0xff6b8c, rimHex: 0xfff5dc, paperHex: 0xffdfe8 },
+        { x: 0.17, cordLen: 0.12, glassHex: 0xffe47a, emissiveHex: 0xf0ba3c, rimHex: 0xfff8e2, paperHex: 0xfff4cf },
+      ];
+
+      for (const spec of furinSpecs) {
+        const bellUnit = new THREE.Group();
+        bellUnit.position.set(spec.x, 0, 0);
+
+        // Top hanging cord from crossbar to glass dome crown
+        const topCord = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, spec.cordLen, 5), cordMat);
+        topCord.position.y = -spec.cordLen * 0.5;
+        bellUnit.add(topCord);
+
+        // Translucent painted glass furin bell dome
+        const bellY = -spec.cordLen - 0.048;
+        const glassMat = lambertMat(spec.glassHex, {
+          emissive: spec.emissiveHex,
+          emissiveIntensity: 0.42,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+        });
+        const glassDome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.062, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.72),
+          glassMat
+        );
+        glassDome.position.y = bellY;
+        const rimRing = new THREE.Mesh(new THREE.TorusGeometry(0.049, 0.007, 6, 14), lambertMat(spec.rimHex));
+        rimRing.rotation.x = Math.PI / 2;
+        rimRing.position.y = bellY - 0.036;
+
+        // Inner clapper bead & lower silk thread + fluttering tanzaku paper strip
+        const clapper = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), brass);
+        clapper.position.y = bellY - 0.034;
+
+        const lowerThread = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.09, 5), cordMat);
+        lowerThread.position.y = bellY - 0.08;
+
+        const paperMat = lambertMat(spec.paperHex, { side: THREE.DoubleSide });
+        const paperStrip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.165, 0.004), paperMat);
+        paperStrip.position.y = bellY - 0.195;
+
+        // Delicate decorative coral brushstroke accent bar on the paper strip
+        const paperAccent = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.022, 0.006), lambertMat(spec.emissiveHex));
+        paperAccent.position.y = bellY - 0.135;
+
+        bellUnit.add(glassDome, rimRing, clapper, lowerThread, paperStrip, paperAccent);
+        chimeGroup.add(bellUnit);
+      }
+
+      g.add(chimeGroup);
+      break;
+    }
   }
 
   const skipShadowCast = isRug || id.startsWith('wall_') || id.startsWith('acc_');
@@ -2099,13 +2933,13 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
     if (obj instanceof THREE.Mesh) {
       if (skipShadowCast) {
         obj.castShadow = false;
-        obj.receiveShadow = true;
+        obj.receiveShadow = !obj.userData.noShadowReceive;
       } else {
-        // Keep emissive flame/glass domes shadow-clean
-        const m = obj.material as THREE.MeshStandardMaterial | undefined;
+        // Keep emissive flame/glass domes and small accents/foliage/steam shadow-clean
+        const m = obj.material as (THREE.MeshStandardMaterial | THREE.MeshLambertMaterial) | undefined;
         const isTransparentGlow = Boolean(m?.transparent && (m?.emissiveIntensity ?? 0) > 1.0);
-        obj.castShadow = !isTransparentGlow;
-        obj.receiveShadow = true;
+        obj.castShadow = !isTransparentGlow && !obj.userData.noShadowCast;
+        obj.receiveShadow = !obj.userData.noShadowReceive;
       }
     }
   });

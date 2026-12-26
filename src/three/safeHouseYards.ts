@@ -1296,6 +1296,26 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   waterShimmerMesh.userData.noMerge = true;
   root.add(waterShimmerMesh);
 
+  // Subtle translucent frosted ice-rim ring framing the steaming spring pond ONLY during 'blizzard' (0 PointLights!)
+  const pondFrostRimMat = new THREE.MeshLambertMaterial({
+    color: 0xe6f7ff,
+    emissive: 0x8cd4f0,
+    emissiveIntensity: 0.28,
+    transparent: true,
+    opacity: 0.54,
+    depthWrite: false,
+  });
+  pondFrostRimMat.userData.noDedupe = true;
+  const pondFrostRim = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.99, 24), pondFrostRimMat);
+  pondFrostRim.rotation.x = -Math.PI / 2;
+  pondFrostRim.scale.set(pondRX - 0.04, pondRZ - 0.04, 1);
+  pondFrostRim.position.set(pondCX, 0.036, pondCZ);
+  pondFrostRim.castShadow = false;
+  pondFrostRim.receiveShadow = true;
+  pondFrostRim.visible = false;
+  pondFrostRim.userData.noMerge = true;
+  root.add(pondFrostRim);
+
   // --- A1. Live Swimming Pond Fish School (4 low-poly koi/fish, castShadow = false, ZERO PointLights!) ---
   interface PondFishActor {
     group: THREE.Group;
@@ -2524,6 +2544,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     currentHasPower = hasPower;
     snowGroup.visible = mode === 'blizzard';
     bedSnowGroup.visible = mode === 'blizzard' && !currentCanopyClosed;
+    pondFrostRim.visible = mode === 'blizzard';
 
     // Garden bollard lamps & stone lanterns stay cozy when powered, shine extra bright during blackout!
     if (!hasPower) {

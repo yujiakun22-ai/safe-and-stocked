@@ -345,10 +345,30 @@ export class DioramaEngine {
     return count;
   }
 
+  private getDecorSlotsForContext(floor: SafeHouseFloor, zone: SafeHouseZone) {
+    if (floor === 'basement') {
+      return DECOR_SLOTS.filter((s) => s.floor === 'basement');
+    }
+    if (zone === 'yard') {
+      return DECOR_SLOTS.filter((s) => s.floor === 'ground' && Boolean(s.outdoor));
+    }
+    return DECOR_SLOTS.filter((s) => s.floor === 'ground' && !s.outdoor);
+  }
+
   private computeSafeHouseFollowLook(): THREE.Vector3 {
     const focus = this.safeHouse.getPlayerFocusState();
     if (focus.floor === 'ground' && focus.zone === 'yard') {
-      // Continuous estate-wide follow framing across Front Yard, South Path & Back Yard with gentle inward framing toward the Safe House
+      if (this.safeHouse.isFishingActive()) {
+        return new THREE.Vector3(14.0, 0.85, -2.05);
+      }
+      if (focus.roomId === 'back_yard') {
+        return new THREE.Vector3(
+          Math.min(15.6, focus.position.x + 0.65),
+          focus.position.y + 0.92,
+          focus.position.z * 0.85 + 0.1
+        );
+      }
+      // Continuous estate-wide follow framing across Front Yard & South Path with gentle inward framing toward the Safe House
       return new THREE.Vector3(focus.position.x * 0.88, focus.position.y + 0.95, focus.position.z * 0.82 + 0.25);
     }
     const room = focus.roomId ? ROOM_MAP[focus.roomId] : undefined;
@@ -793,7 +813,7 @@ export class DioramaEngine {
         this.temporaryFocusZoom = null;
 
         if (this.safeHouse.decorRenderer.isDecorMode()) {
-          const floorSlots = DECOR_SLOTS.filter((s) => s.floor === floor);
+          const floorSlots = this.getDecorSlotsForContext(floor, this.safeHouse.getActiveZone());
           const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
           const defaultSlot = floorSlots.find((s) => s.roomId === focusRoom) ?? floorSlots[0] ?? null;
           this.safeHouse.setSelectedDecorSlot(defaultSlot ? defaultSlot.id : null);
@@ -814,9 +834,6 @@ export class DioramaEngine {
           gameStore.setSafeHouseFloor('ground');
           this.safeHouse.setFloor('ground', false);
         }
-        if (zone === 'yard' && this.safeHouse.decorRenderer.isDecorMode()) {
-          gameEvents.emit('toggle-decor-mode', false);
-        }
         if (!focusOnly || this.safeHouse.getActiveZone() !== zone) {
           this.safeHouse.setZone(zone, entry);
         }
@@ -825,10 +842,10 @@ export class DioramaEngine {
         this.targetPanOffset.set(0, 0, 0);
         this.forceShadowUpdate();
 
-        if (zone === 'interior' && this.safeHouse.decorRenderer.isDecorMode()) {
-          const floorSlots = DECOR_SLOTS.filter((s) => s.floor === 'ground');
+        if (this.safeHouse.decorRenderer.isDecorMode()) {
+          const zoneSlots = this.getDecorSlotsForContext('ground', zone);
           const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
-          const defaultSlot = floorSlots.find((s) => s.roomId === focusRoom) ?? floorSlots[0] ?? null;
+          const defaultSlot = zoneSlots.find((s) => s.roomId === focusRoom) ?? zoneSlots[0] ?? null;
           this.safeHouse.setSelectedDecorSlot(defaultSlot ? defaultSlot.id : null);
         }
 
@@ -846,8 +863,11 @@ export class DioramaEngine {
         this.temporaryFocusTarget = null;
         this.temporaryFocusZoom = null;
         this.targetPanOffset.set(0, 0, 0);
-        if (zone === 'yard' && this.safeHouse.decorRenderer.isDecorMode()) {
-          gameEvents.emit('toggle-decor-mode', false);
+        if (this.safeHouse.decorRenderer.isDecorMode() && this.safeHouse.getActiveFloor() === 'ground') {
+          const zoneSlots = this.getDecorSlotsForContext('ground', zone);
+          const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
+          const defaultSlot = zoneSlots.find((s) => s.roomId === focusRoom) ?? zoneSlots[0] ?? null;
+          this.safeHouse.setSelectedDecorSlot(defaultSlot ? defaultSlot.id : null);
         }
         this.forceShadowUpdate();
         if (this.activeScene === 'SafeHouseScene') {
@@ -858,6 +878,13 @@ export class DioramaEngine {
             this.targetLook.copy(this.computeSafeHouseFollowLook());
             this.targetZoom = this.followZoom;
           }
+        }
+      }),
+      gameEvents.on('fishing-state-changed', ({ phase }) => {
+        if (phase !== 'idle' && this.activeScene === 'SafeHouseScene') {
+          this.temporaryFocusTarget = null;
+          this.temporaryFocusZoom = null;
+          this.targetPanOffset.set(0, 0, 0);
         }
       }),
       gameEvents.on('camera-mode', (mode: CameraMode) => {
@@ -872,14 +899,12 @@ export class DioramaEngine {
       }),
       gameEvents.on('toggle-decor-mode', (explicit?: boolean) => {
         const next = typeof explicit === 'boolean' ? explicit : !this.safeHouse.decorRenderer.isDecorMode();
-        if (next && this.safeHouse.getActiveFloor() === 'ground' && this.safeHouse.getActiveZone() === 'yard') {
-          this.safeHouse.setZone('interior');
-        }
         this.safeHouse.setDecorMode(next);
         if (next) {
           const activeFloor = this.safeHouse.getActiveFloor();
+          const activeZone = this.safeHouse.getActiveZone();
           const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
-          const floorSlots = DECOR_SLOTS.filter((s) => s.floor === activeFloor);
+          const floorSlots = this.getDecorSlotsForContext(activeFloor, activeZone);
           const defaultSlot = floorSlots.find((s) => s.roomId === focusRoom) ?? floorSlots[0] ?? null;
           if (defaultSlot) {
             this.safeHouse.setSelectedDecorSlot(defaultSlot.id);
@@ -894,10 +919,13 @@ export class DioramaEngine {
         }
       }),
       gameEvents.on('select-decor-slot', (slotId: string | null) => {
-        this.safeHouse.setSelectedDecorSlot(slotId);
-        if (this.activeScene !== 'SafeHouseScene') return;
+        if (this.activeScene !== 'SafeHouseScene') {
+          this.safeHouse.setSelectedDecorSlot(slotId);
+          return;
+        }
 
         if (!slotId) {
+          this.safeHouse.setSelectedDecorSlot(null);
           this.temporaryFocusTarget = null;
           this.temporaryFocusZoom = null;
           this.targetZoom = this.cameraMode === 'follow' ? this.followZoom : 1.0;
@@ -912,9 +940,17 @@ export class DioramaEngine {
           this.safeHouse.setFloor(slot.floor, false);
           gameEvents.emit('switch-floor', slot.floor);
         }
-        if (slot.floor === 'ground' && this.safeHouse.getActiveZone() !== 'interior') {
-          this.safeHouse.setZone('interior', 'front');
+        if (slot.floor === 'ground') {
+          if (slot.outdoor) {
+            if (this.safeHouse.getActiveZone() !== 'yard') {
+              this.safeHouse.setZone('yard', slot.roomId === 'back_yard' ? 'back' : 'front', true);
+            }
+          } else if (this.safeHouse.getActiveZone() !== 'interior') {
+            this.safeHouse.setZone('interior', 'front', true);
+          }
         }
+
+        this.safeHouse.setSelectedDecorSlot(slotId);
 
         const focusY = slot.category === 'wall' ? slot.y : slot.y + 0.72;
         this.temporaryFocusTarget = new THREE.Vector3(slot.x, focusY, slot.z);

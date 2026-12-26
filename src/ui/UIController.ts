@@ -7,7 +7,9 @@ import {
   DECOR_CATEGORY_LABELS,
   DECOR_SLOTS,
   DECOR_SLOT_MAP,
+  type DecorationId,
   type DecorInteractionKind,
+  type DecorSlotDef,
 } from '../data/decorations';
 import {
   ALARM_PACK_PRICE,
@@ -110,7 +112,16 @@ const INTERACT_LABELS: Record<DecorInteractionKind, string> = {
   arcade: '🕹️ 怀旧街机',
   cat_tree: '🐱 橘猫互动',
   telescope: '🔭 露台观景',
+  swing: '🪑 秋千互动',
+  tea_table: '🍵 品茗互动',
 };
+
+const YARD_FEATURED_DECORS = new Set<DecorationId>([
+  'furn_yard_swing',
+  'furn_tea_pavilion',
+  'acc_stone_lantern',
+  'acc_wind_chime',
+]);
 
 const FARM_YIELD_SHORT_NAMES: Partial<Record<ItemId, string>> = {
   hydro_veggies: '生菜',
@@ -177,6 +188,7 @@ export class UIController {
 
   private decorMode = false;
   private selectedDecorSlotId: string | null = null;
+  private slotAutoSelectedOnZoneSwitch = false;
   private currentQuality: GraphicsQuality = 'balanced';
   private perfHudVisible = false;
 
@@ -414,6 +426,22 @@ export class UIController {
       this.syncZoneUI(zone);
     });
 
+    gameEvents.on('enter-safehouse-zone', ({ zone, entry }) => {
+      if (!this.decorMode) return;
+      this.slotAutoSelectedOnZoneSwitch = true;
+      if (zone === 'yard' && entry) {
+        const targetRoom: RoomId = entry === 'back' ? 'back_yard' : 'front_yard';
+        const matchSlot = DECOR_SLOTS.find(
+          (s) => s.floor === 'ground' && Boolean(s.outdoor) && s.roomId === targetRoom
+        );
+        if (matchSlot && matchSlot.id !== this.selectedDecorSlotId) {
+          this.selectedDecorSlotId = matchSlot.id;
+          this.slotAutoSelectedOnZoneSwitch = false;
+          this.renderDecorPanel();
+        }
+      }
+    });
+
     gameEvents.on('camera-mode', (mode) => {
       this.syncCameraModeUI(mode);
     });
@@ -442,6 +470,15 @@ export class UIController {
       this.setCurrentPlayerRoom(roomId);
       this.updateZoneFloorHighlights();
       this.updateSceneBadge(gameStore.getState());
+      if (this.slotAutoSelectedOnZoneSwitch && this.decorMode && roomId) {
+        this.slotAutoSelectedOnZoneSwitch = false;
+        const preferredSlots = this.getPreferredSlotsForCurrentView();
+        const roomSlot = preferredSlots.find((s) => s.roomId === roomId);
+        if (roomSlot && roomSlot.id !== this.selectedDecorSlotId) {
+          this.selectedDecorSlotId = roomSlot.id;
+          this.renderDecorPanel();
+        }
+      }
     });
 
     gameEvents.on('district-location-changed', (locationId) => {
@@ -465,12 +502,15 @@ export class UIController {
     });
 
     gameEvents.on('select-decor-slot', (slotId) => {
+      this.slotAutoSelectedOnZoneSwitch = false;
       if (slotId && DECOR_SLOT_MAP[slotId]) {
         const slot = DECOR_SLOT_MAP[slotId];
-        if (slot.floor !== this.activeFloor || (slot.floor === 'ground' && this.activeZone !== 'interior')) {
-          this.syncFloorAndZoneUI(slot.floor, slot.floor === 'ground' ? 'interior' : this.activeZone);
-        }
+        const targetZone: SafeHouseZone =
+          slot.floor === 'ground' ? (slot.outdoor ? 'yard' : 'interior') : this.activeZone;
         this.selectedDecorSlotId = slotId;
+        if (slot.floor !== this.activeFloor || (slot.floor === 'ground' && this.activeZone !== targetZone)) {
+          this.syncFloorAndZoneUI(slot.floor, targetZone);
+        }
         if (!this.decorMode && gameStore.getState().currentScene === 'SafeHouseScene') {
           this.applyDecorModeUI(true);
         } else if (this.decorMode) {
@@ -1570,14 +1610,19 @@ export class UIController {
   }
 
   private syncZoneUI(zone: SafeHouseZone): void {
-    this.syncFloorAndZoneUI(gameStore.getState().safeHouseFloor, zone);
+    const refreshed = this.syncFloorAndZoneUI(gameStore.getState().safeHouseFloor, zone);
+    if (!refreshed && this.decorMode) {
+      this.ensureValidSelectedSlot();
+      this.renderDecorPanel();
+    }
   }
 
-  private syncFloorAndZoneUI(floor: SafeHouseFloor, zone: SafeHouseZone, forceRebuild = false): void {
+  private syncFloorAndZoneUI(floor: SafeHouseFloor, zone: SafeHouseZone, forceRebuild = false): boolean {
     const floorChanged = this.activeFloor !== floor;
     const zoneChanged = this.activeZone !== zone;
     this.activeFloor = floor;
     this.activeZone = zone;
+    let decorRefreshed = false;
 
     if (floorChanged || zoneChanged || forceRebuild) {
       if (this.activeRoomFocus !== 'overview') {
@@ -1602,9 +1647,14 @@ export class UIController {
       }
       this.renderFloorRoomPills(floor, zone);
 
-      if (this.decorMode && (floor === 'basement' || zone === 'interior')) {
-        this.ensureValidSelectedSlot();
+      if (this.decorMode) {
+        const prevSlotId = this.selectedDecorSlotId;
+        const nextSlotId = this.ensureValidSelectedSlot();
+        if (nextSlotId !== prevSlotId && (floorChanged || zoneChanged)) {
+          this.slotAutoSelectedOnZoneSwitch = true;
+        }
         this.renderDecorPanel();
+        decorRefreshed = true;
       }
     }
 
@@ -1612,6 +1662,7 @@ export class UIController {
     this.updateYardFarmNavPill();
     this.updateYardGardenNavPill();
     this.updateSceneBadge(gameStore.getState());
+    return decorRefreshed;
   }
 
   private syncCameraModeUI(mode: CameraMode): void {
@@ -1660,11 +1711,21 @@ export class UIController {
   }
 
   private applyDecorModeUI(nextActive: boolean): void {
-    const inHome = gameStore.getState().currentScene === 'SafeHouseScene';
+    const state = gameStore.getState();
+    const inHome = state.currentScene === 'SafeHouseScene';
     const target = inHome ? nextActive : false;
+
+    if (inHome && (state.safeHouseFloor !== this.activeFloor || state.safeHouseZone !== this.activeZone)) {
+      this.syncFloorAndZoneUI(state.safeHouseFloor, state.safeHouseZone);
+    }
 
     if (this.decorMode === target) {
       this.elBtnDecor.classList.toggle('active', inHome && this.decorMode);
+      if (this.decorMode) {
+        this.ensureValidSelectedSlot();
+        this.elDecorPanel.classList.remove('hidden');
+        this.renderDecorPanel();
+      }
       return;
     }
 
@@ -1690,14 +1751,36 @@ export class UIController {
       this.closeRoomEventModal();
       this.syncModalLockState();
 
+      this.slotAutoSelectedOnZoneSwitch = false;
       this.ensureValidSelectedSlot();
       this.elDecorPanel.classList.remove('hidden');
       this.renderDecorPanel();
     } else {
+      this.slotAutoSelectedOnZoneSwitch = false;
       this.elDecorPanel.classList.add('hidden');
     }
 
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
+  private getPreferredSlotsForCurrentView(): DecorSlotDef[] {
+    const floorSlots = DECOR_SLOTS.filter((s) => s.floor === this.activeFloor);
+    if (this.activeFloor !== 'ground') {
+      return floorSlots;
+    }
+    const wantOutdoor = this.activeZone === 'yard';
+    const preferred = floorSlots.filter((s) => Boolean(s.outdoor) === wantOutdoor);
+    return preferred.length > 0 ? preferred : floorSlots;
+  }
+
+  private getOrderedSlotsForCurrentFloor(): DecorSlotDef[] {
+    const floorSlots = DECOR_SLOTS.filter((s) => s.floor === this.activeFloor);
+    if (this.activeFloor !== 'ground') {
+      return floorSlots;
+    }
+    const outdoorSlots = floorSlots.filter((s) => Boolean(s.outdoor));
+    const indoorSlots = floorSlots.filter((s) => !s.outdoor);
+    return this.activeZone === 'yard' ? [...outdoorSlots, ...indoorSlots] : [...indoorSlots, ...outdoorSlots];
   }
 
   private ensureValidSelectedSlot(): string | null {
@@ -1706,17 +1789,18 @@ export class UIController {
       this.selectedDecorSlotId = null;
       return null;
     }
-    if (this.selectedDecorSlotId && floorSlots.some((s) => s.id === this.selectedDecorSlotId)) {
+    const preferredSlots = this.getPreferredSlotsForCurrentView();
+    if (this.selectedDecorSlotId && preferredSlots.some((s) => s.id === this.selectedDecorSlotId)) {
       return this.selectedDecorSlotId;
     }
     if (this.currentPlayerRoom) {
-      const roomSlot = floorSlots.find((s) => s.roomId === this.currentPlayerRoom);
+      const roomSlot = preferredSlots.find((s) => s.roomId === this.currentPlayerRoom);
       if (roomSlot) {
         this.selectedDecorSlotId = roomSlot.id;
         return roomSlot.id;
       }
     }
-    this.selectedDecorSlotId = floorSlots[0].id;
+    this.selectedDecorSlotId = preferredSlots[0].id;
     return this.selectedDecorSlotId;
   }
 
@@ -1737,24 +1821,27 @@ export class UIController {
     this.elDecorSubtitle.textContent = `舒适度 ${metrics.cozyScore} · 已摆 ${metrics.placedDecorCount}/${DECOR_SLOTS.length} 槽位 · 心情加成 +${moodBonus}%`;
 
     const floor = this.activeFloor;
-    const floorSlots = DECOR_SLOTS.filter((s) => s.floor === floor);
+    const floorSlots = this.getOrderedSlotsForCurrentFloor();
     const matBadge = matCount > 0 ? ` · 🔧建材包×${matCount}` : '';
-    this.elDecorFloorTag.textContent =
-      floor === 'ground'
-        ? `🏠 1F+2F 山顶槽位 (${floorSlots.length})${matBadge}`
-        : `🛡️ B1 山腹库槽位 (${floorSlots.length})${matBadge}`;
+    if (floor === 'ground') {
+      const outdoorCount = floorSlots.filter((s) => Boolean(s.outdoor)).length;
+      const indoorCount = floorSlots.length - outdoorCount;
+      this.elDecorFloorTag.textContent = `🌿 庭院(${outdoorCount}) · 🏠 室内(${indoorCount})${matBadge}`;
+    } else {
+      this.elDecorFloorTag.textContent = `🛡️ B1 山腹库槽位 (${floorSlots.length})${matBadge}`;
+    }
 
     const activeSlotId = this.ensureValidSelectedSlot();
 
-    // 1. Render Active Floor Slot Chips
+    // 1. Render Active Floor Slot Chips (active zone ordered first on ground floor)
     this.elDecorSlotTabs.innerHTML = '';
     floorSlots.forEach((slot, idx) => {
       const room = ROOM_MAP[slot.roomId];
       const filled = Boolean(state.placedDecorations[slot.id]);
       const chip = document.createElement('button');
       chip.type = 'button';
-      chip.className = `decor-slot-chip${slot.id === activeSlotId ? ' active' : ''}`;
-      chip.title = `${room?.icon ?? '🛋️'} ${slot.name}（${DECOR_CATEGORY_LABELS[slot.category]}）`;
+      chip.className = `decor-slot-chip${slot.outdoor ? ' is-outdoor-slot' : ''}${slot.id === activeSlotId ? ' active' : ''}`;
+      chip.title = `${room?.icon ?? '🛋️'} ${slot.name}（${DECOR_CATEGORY_LABELS[slot.category]}${slot.outdoor ? ' · 山顶庭院' : ''}）`;
 
       const iconSpan = document.createElement('span');
       iconSpan.textContent = room?.icon ?? '🛋️';
@@ -1799,11 +1886,17 @@ export class UIController {
     this.elBtnDecorRotate.disabled = isWall || !placedDecorId;
     this.elBtnDecorRemove.disabled = !placedDecorId;
 
-    // 3. Render Matching Decorations Grid (2 columns)
+    // 3. Render Matching Decorations Grid (2 columns; prioritize outdoor pieces on outdoor slots)
     this.elDecorCatalogGrid.innerHTML = '';
     const isApoc = state.phase === 'apocalypse';
     const barterPool = this.getBarterUnitsAvailable();
-    const catalog = DECORATIONS.filter((d) => d.category === selectedSlot.category);
+    const matchingCatalog = DECORATIONS.filter((d) => d.category === selectedSlot.category);
+    const catalog = selectedSlot.outdoor
+      ? [
+          ...matchingCatalog.filter((d) => YARD_FEATURED_DECORS.has(d.id)),
+          ...matchingCatalog.filter((d) => !YARD_FEATURED_DECORS.has(d.id)),
+        ]
+      : matchingCatalog;
 
     for (const decor of catalog) {
       const unlocked = state.unlockedDecorations.includes(decor.id);
@@ -3657,6 +3750,7 @@ export class UIController {
     this.elInspectorItemActions.classList.add('hidden');
     this.resetInspectorHoverDetail();
     this.selectedDecorSlotId = null;
+    this.slotAutoSelectedOnZoneSwitch = false;
     this.currentPlayerRoom = null;
     this.currentDistrictLocation = 'home_gate';
     this.activeDistrictFocus = 'overview';
@@ -3995,9 +4089,84 @@ export class UIController {
   private renderCodexModal(): void {
     const state = gameStore.getState();
     const metrics = gameStore.getMetrics();
+    const farmSum = gameStore.getFarmSummary();
+    const gardenSum = gameStore.getGardenSummary();
+    const outdoorSlots = DECOR_SLOTS.filter((s) => Boolean(s.outdoor));
+    const outdoorPlaced = outdoorSlots.filter((s) => Boolean(state.placedDecorations[s.id])).length;
+
     this.elCodexSummary.textContent = `已解锁 ${metrics.discoveredCount} / ${metrics.totalItemsCount} 种物资 · 当前安全屋总囤货 ${metrics.totalStoredUnits} 件 · 预计可躺平 ${metrics.comfortableDays.toFixed(1)} 天`;
 
     this.elCodexGrid.innerHTML = '';
+
+    const estateBanner = document.createElement('section');
+    estateBanner.className = 'codex-estate-banner';
+    estateBanner.setAttribute('aria-label', '山顶庄园庭院进度总览');
+
+    const canopyText = state.farmCanopyClosed ? '防雨棚已开' : '防雨棚收起';
+    const dogStatusText = `${state.dogPettedToday ? '已摸头' : '待摸头'} · ${state.dogFedToday ? '已喂食' : '未喂食'}`;
+    const dogMetaText = state.dogFedToday ? '🛡️ 今夜门损减半' : '喂食激活护门减伤';
+    const outdoorMetaText =
+      outdoorPlaced >= outdoorSlots.length
+        ? '✨ 前后院全部摆满'
+        : outdoorPlaced > 0
+          ? '前院·后院装扮中'
+          : '按 B 布置庭院家具';
+
+    estateBanner.innerHTML = `
+      <div class="codex-estate-head">
+        <span class="codex-estate-title">🏡 山顶庄园庭院进度</span>
+        <span class="codex-estate-note">菜地自给 · 柴犬护门 · 山泉垂钓 · 园林盆栽 · 庭院装潢</span>
+      </div>
+      <div class="codex-estate-pills">
+        <div
+          class="codex-estate-pill${farmSum.ripeCount > 0 || state.farmCanopyClosed ? ' is-active' : ''}"
+          style="--estate-accent: #8ef27b"
+          title="前院露天菜地：已种 ${farmSum.plantedCount}/${FARM_PLOT_DEFS.length} 块，成熟 ${farmSum.ripeCount} 块，${canopyText}"
+        >
+          <span class="codex-estate-pill-label">🌻 前院菜地</span>
+          <span class="codex-estate-pill-val">已种 ${farmSum.plantedCount}/${FARM_PLOT_DEFS.length} · ${farmSum.ripeCount}熟</span>
+          <span class="codex-estate-pill-meta">${canopyText}</span>
+        </div>
+        <div
+          class="codex-estate-pill${state.dogFedToday ? ' is-active' : ''}"
+          style="--estate-accent: #ffca63"
+          title="护院柴犬「${GUARD_DOG_INFO.name}」：${dogStatusText}（${dogMetaText}）"
+        >
+          <span class="codex-estate-pill-label">🐕 护院阿柴</span>
+          <span class="codex-estate-pill-val">${dogStatusText}</span>
+          <span class="codex-estate-pill-meta">${dogMetaText}</span>
+        </div>
+        <div
+          class="codex-estate-pill${state.pondCaughtSpecies.length > 0 ? ' is-active' : ''}"
+          style="--estate-accent: #6ce8ff"
+          title="后院山泉池塘：已集齐 ${state.pondCaughtSpecies.length}/${POND_CATCHES.length} 种渔获图鉴，累计钓获 ${state.pondTotalCatches} 尾"
+        >
+          <span class="codex-estate-pill-label">🎣 山泉池塘</span>
+          <span class="codex-estate-pill-val">物种 ${state.pondCaughtSpecies.length}/${POND_CATCHES.length}</span>
+          <span class="codex-estate-pill-meta">累计 ${state.pondTotalCatches} 尾</span>
+        </div>
+        <div
+          class="codex-estate-pill${gardenSum.bloomingCount > 0 ? ' is-active' : ''}"
+          style="--estate-accent: #ff9fd2"
+          title="后院园林盆栽：盛放 ${gardenSum.bloomingCount}/${GARDEN_SLOT_DEFS.length} 处，提供常驻 +${gardenSum.cozyBonus} 温馨度"
+        >
+          <span class="codex-estate-pill-label">🌸 园林盆栽</span>
+          <span class="codex-estate-pill-val">盛放 ${gardenSum.bloomingCount}/${GARDEN_SLOT_DEFS.length}</span>
+          <span class="codex-estate-pill-meta">常驻 +${gardenSum.cozyBonus} 温馨度</span>
+        </div>
+        <div
+          class="codex-estate-pill${outdoorPlaced > 0 ? ' is-active' : ''}"
+          style="--estate-accent: #6ef0b4"
+          title="山顶前后院户外装潢：已摆放 ${outdoorPlaced}/${outdoorSlots.length} 处庭院家具与摆件"
+        >
+          <span class="codex-estate-pill-label">🛋️ 庭院装潢</span>
+          <span class="codex-estate-pill-val">已摆 ${outdoorPlaced}/${outdoorSlots.length}</span>
+          <span class="codex-estate-pill-meta">${outdoorMetaText}</span>
+        </div>
+      </div>
+    `;
+    this.elCodexGrid.appendChild(estateBanner);
+
     for (const item of ITEMS) {
       const unlocked = state.discovered.includes(item.id);
       const owned = gameStore.getTotalItemCount(item.id);

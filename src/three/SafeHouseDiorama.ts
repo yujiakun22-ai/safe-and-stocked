@@ -414,8 +414,9 @@ export class SafeHouseDiorama {
     this.buildStreetOutside();
     this.indoorGroundGroup.add(this.porchGroup);
 
-    // Attach DecorationRenderer groups into their respective indoor root groups
+    // Attach DecorationRenderer groups into their respective root groups
     // Yard maintains 3 active PointLights; Ground Interior maintains 6 PointLights; Basement maintains 4 PointLights!
+    this.estateAlwaysGroup.add(this.decorRenderer.yardGroup);
     this.indoorGroundGroup.add(this.decorRenderer.groundGroup);
     this.basementFloorGroup.add(this.decorRenderer.basementGroup);
 
@@ -461,6 +462,10 @@ export class SafeHouseDiorama {
     return this.activeZone;
   }
 
+  public isFishingActive(): boolean {
+    return this.fishingPhase !== 'idle';
+  }
+
   public applyQuality(quality: GraphicsQuality): void {
     const sz = quality === 'low' ? 512 : quality === 'balanced' ? 1024 : 2048;
     this.sunDir.castShadow = true;
@@ -480,7 +485,11 @@ export class SafeHouseDiorama {
       return [...this.basementInteractiveMeshes, ...this.decorRenderer.interactiveMeshes];
     }
     if (this.activeZone === 'yard') {
-      return this.catOutdoors ? [...this.yardInteractiveMeshes, ...this.catMeshes] : this.yardInteractiveMeshes;
+      return [
+        ...this.yardInteractiveMeshes,
+        ...(this.catOutdoors ? this.catMeshes : []),
+        ...this.decorRenderer.interactiveMeshes,
+      ];
     }
     return [
       ...this.groundInteractiveMeshes,
@@ -537,12 +546,6 @@ export class SafeHouseDiorama {
     }
 
     this.activeZone = zone;
-
-    if (zone === 'yard' && this.decorRenderer.isDecorMode()) {
-      this.decorRenderer.setDecorMode(false);
-      this.selectedDecorSlotId = null;
-      this.decorRenderer.setSelectedSlot(null);
-    }
 
     // Place player & trailing cart cleanly at the doorway or remembered zone pose
     if (zone === 'interior') {
@@ -623,7 +626,7 @@ export class SafeHouseDiorama {
     }
 
     gameStore.setSafeHouseZone(this.activeZone);
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
     if (!silent || zoneChanged || floorChanged) {
       gameEvents.emit('safehouse-zone-changed', this.activeZone);
     }
@@ -746,30 +749,30 @@ export class SafeHouseDiorama {
       this.cartCtrl.group.rotation.y = pose.yaw - Math.PI / 2;
     }
 
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
     this.emitCurrentRoomIfChanged(true);
   }
 
   public setDecorMode(active: boolean): void {
-    if (active && this.activeFloor === 'ground' && this.activeZone !== 'interior') {
-      this.setZone('interior', undefined, false);
+    if (active) {
+      this.cancelFishing(true);
     }
     this.decorRenderer.setDecorMode(active);
     if (!active) {
       this.selectedDecorSlotId = null;
       this.decorRenderer.setSelectedSlot(null);
     }
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
   }
 
   public setSelectedDecorSlot(slotId: string | null): void {
     this.selectedDecorSlotId = slotId;
     this.decorRenderer.setSelectedSlot(slotId);
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
   }
 
   public onDecorChanged(slotId: string): void {
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
     this.decorRenderer.triggerBounce(slotId);
   }
 
@@ -3150,8 +3153,8 @@ export class SafeHouseDiorama {
     this.yardsCtrl.syncGardenSlots(state.gardenSlots, weatherMode);
     this.syncOrangeCatZone(weatherMode);
 
-    // 6. Sync 3D decorations for active floor
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    // 6. Sync 3D decorations for active floor & zone
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
   }
 
   private interactWithFarmPlot(plotId: string): void {
@@ -3429,7 +3432,7 @@ export class SafeHouseDiorama {
       sfx.playFishBite();
       this.yardsCtrl.setFishingVisual('bite');
       this.emitFishingState();
-      this.onFloatMsg(new THREE.Vector3(14.35, 1.5, -2.05), '🐟 咬钩啦！按 [E] / 点击收杆！', '#ffe45e');
+      this.onFloatMsg(new THREE.Vector3(14.35, 2.22, -2.05), '🐟 咬钩啦！按 [E] / 点击收杆！', '#ffe45e');
     } else if (this.fishingPhase === 'bite' && this.fishingTimer <= 0) {
       this.fishingPhase = 'idle';
       this.fishingTimer = 0;
@@ -3609,12 +3612,18 @@ export class SafeHouseDiorama {
       case 'telescope':
         sfx.playFullChime();
         break;
+      case 'swing':
+        sfx.playPop(4);
+        break;
+      case 'tea_table':
+        sfx.playFullChime();
+        break;
       default:
         sfx.playPop(3);
         break;
     }
 
-    this.decorRenderer.syncWithStore(this.activeFloor);
+    this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
     this.decorRenderer.triggerBounce(target.slotId);
 
     const floatPos = new THREE.Vector3(slot.x, slot.y + 1.55, slot.z);
@@ -3628,6 +3637,10 @@ export class SafeHouseDiorama {
       this.onFloatMsg(floatPos, `🐾 橘猫撒欢 +${res.moodGain}%`, '#ffadcb');
     } else if (decorDef.interactive === 'telescope') {
       this.onFloatMsg(floatPos, `🔭 露台观景 +${res.moodGain}%`, '#b0e8ff');
+    } else if (decorDef.interactive === 'swing') {
+      this.onFloatMsg(floatPos, `🪑 惬意摇秋千 +${res.moodGain}%`, '#ffdca8');
+    } else if (decorDef.interactive === 'tea_table') {
+      this.onFloatMsg(floatPos, `🍵 山泉品茗 +${res.moodGain}%`, '#b4ffd4');
     } else {
       this.onFloatMsg(floatPos, `✨ ${decorDef.name}`, '#ffeb99');
     }
@@ -4038,6 +4051,9 @@ export class SafeHouseDiorama {
 
     // Outdoor Yard Mode: expose ONLY clean outdoor hilltop estate chips!
     if (this.activeFloor === 'ground' && this.activeZone === 'yard') {
+      if (this.decorRenderer.isDecorMode()) {
+        return this.decorRenderer.getWorldLabels('ground', 'yard');
+      }
       const isApoc = state.phase === 'apocalypse';
       labels.push({
         id: 'lbl_hilltop_gate',
@@ -4149,7 +4165,7 @@ export class SafeHouseDiorama {
 
     // In Decor Mode, display ONLY clean glowing decoration pin chips so the room stays clutter-free!
     if (this.decorRenderer.isDecorMode()) {
-      return this.decorRenderer.getWorldLabels(this.activeFloor);
+      return this.decorRenderer.getWorldLabels(this.activeFloor, this.activeZone);
     }
 
     // 1. Storage container chips for the active indoor floor ONLY (all clickable!)
@@ -4270,7 +4286,7 @@ export class SafeHouseDiorama {
     }
 
     // 2. Append active-floor DecorationRenderer world labels (slot chips in Decor Mode)
-    const decorLabels = this.decorRenderer.getWorldLabels(this.activeFloor);
+    const decorLabels = this.decorRenderer.getWorldLabels(this.activeFloor, this.activeZone);
     for (const dl of decorLabels) {
       labels.push(dl);
     }
@@ -4796,10 +4812,8 @@ export class SafeHouseDiorama {
     }
     this.gearRig.update(dt);
 
-    // 3. DecorationRenderer per-frame animations (only when indoors!)
-    if (this.activeFloor === 'basement' || this.activeZone === 'interior') {
-      this.decorRenderer.update(dt, this.activeFloor);
-    }
+    // 3. DecorationRenderer per-frame animations (Yard, Interior & Basement!)
+    this.decorRenderer.update(dt, this.activeFloor, this.activeZone, gameStore.getWeatherVisualMode());
 
     // 4. Floor-specific living ambient animations, Hilltop Electric Perimeter, Yards & 3D Disaster Weather VFX
     const t = performance.now() * 0.0025;
@@ -5084,6 +5098,12 @@ export class SafeHouseDiorama {
 
     // Outdoor Yard Mode proximity prompts ONLY
     if (this.activeFloor === 'ground' && this.activeZone === 'yard') {
+      if (this.decorRenderer.isDecorMode()) {
+        return {
+          hint: '🛋️ 庭院装扮模式中：点击前院/后院发光点位圆环即可摆放秋千、茶座与石灯笼 · 按 [B] 或 [Esc] 退出装扮',
+        };
+      }
+
       // 0. Active Pond Fishing Priority (bite reel-in or waiting state!)
       if (this.fishingPhase === 'bite') {
         return {
@@ -5251,6 +5271,35 @@ export class SafeHouseDiorama {
         return {
           hint: `[E / 点击园林盆栽] 打开后院园林盆栽与山泉垂钓管理面板（当前常驻 +${gSum.cozyBonus} 温馨度）`,
           action: () => this.openGardenModal(),
+        };
+      }
+
+      // 11. Nearest interactive outdoor placed decoration (swing, tea pavilion)
+      let nearestYardDecorSlotId: string | null = null;
+      let nearestYardDecorName = '';
+      let bestYardDecorD = 1.95;
+      for (const [slotId, decorId] of Object.entries(state.placedDecorations)) {
+        if (!decorId) continue;
+        const slot = DECOR_SLOT_MAP[slotId];
+        const def = DECORATION_MAP[decorId];
+        if (!slot || !slot.outdoor || !def?.interactive || slot.floor !== 'ground') continue;
+        const d = Math.hypot(p.x - slot.x, p.z - slot.z);
+        if (d < bestYardDecorD) {
+          bestYardDecorD = d;
+          nearestYardDecorSlotId = slotId;
+          nearestYardDecorName = def.name;
+        }
+      }
+      if (nearestYardDecorSlotId) {
+        const slotId = nearestYardDecorSlotId;
+        return {
+          hint: `[E / 点击] 与庭院【${nearestYardDecorName}】互动（吹着山风提升幸福度！）`,
+          action: () =>
+            this.handleDecorClick({
+              kind: 'decor',
+              slotId,
+              decorId: state.placedDecorations[slotId],
+            }),
         };
       }
 
@@ -5440,7 +5489,7 @@ export class SafeHouseDiorama {
       if (!decorId) continue;
       const slot = DECOR_SLOT_MAP[slotId];
       const def = DECORATION_MAP[decorId];
-      if (!slot || !def?.interactive || slot.floor !== this.activeFloor) continue;
+      if (!slot || slot.outdoor || !def?.interactive || slot.floor !== this.activeFloor) continue;
       if (Math.abs(p.y - slot.y) > 0.95) continue;
       const d = Math.hypot(p.x - slot.x, p.z - slot.z);
       if (d < bestDecorD) {

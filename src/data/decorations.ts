@@ -15,20 +15,31 @@ export type DecorationId =
   | 'wall_pegboard'
   | 'wall_cola_sign'
   | 'wall_fairy_canopy'
-  // Furniture (6)
+  // Furniture (8)
   | 'furn_fireplace'
   | 'furn_cat_tree'
   | 'furn_vinyl_player'
   | 'furn_arcade'
   | 'furn_cozy_sofa'
   | 'furn_telescope'
-  // Accent (4)
+  | 'furn_yard_swing'
+  | 'furn_tea_pavilion'
+  // Accent (6)
   | 'acc_monstera'
   | 'acc_lucky_cat'
   | 'acc_aroma_lamp'
-  | 'acc_mushroom_lamp';
+  | 'acc_mushroom_lamp'
+  | 'acc_stone_lantern'
+  | 'acc_wind_chime';
 
-export type DecorInteractionKind = 'fireplace' | 'vinyl' | 'arcade' | 'cat_tree' | 'telescope';
+export type DecorInteractionKind =
+  | 'fireplace'
+  | 'vinyl'
+  | 'arcade'
+  | 'cat_tree'
+  | 'telescope'
+  | 'swing'
+  | 'tea_table';
 
 export interface DecorationDef {
   id: DecorationId;
@@ -225,8 +236,31 @@ export const DECORATIONS: DecorationDef[] = [
     sourceHint: '末日前网购 ¥1,400 / 末日易物 2 份 · 可玩街机互动',
     description: '自带发光顶灯箱与清脆微动摇杆的复古街机，放入 B1 地下藏室秒变私人电玩厅！',
   },
+  {
+    id: 'furn_yard_swing',
+    name: '原木庭院秋千',
+    category: 'furniture',
+    price: 820,
+    barterCost: 2,
+    cozyBonus: 14,
+    starterUnlocked: true,
+    interactive: 'swing',
+    sourceHint: '初始赠送 · 山顶庭院可摇晃互动',
+    description: '温暖雪松 A 字木架配焦糖条纹坐垫与麻绳吊索，摆在前院或后院吹着山风摇晃超治愈！',
+  },
+  {
+    id: 'furn_tea_pavilion',
+    name: '露天遮阳茶座',
+    category: 'furniture',
+    price: 940,
+    barterCost: 2,
+    cozyBonus: 15,
+    interactive: 'tea_table',
+    sourceHint: '末日前网购 ¥940 / 末日易物 2 份 · 可品茗互动',
+    description: '奶油帆布遮阳伞配原木圆桌与青瓷茶具，坐在后院池畔或前院菜地旁泡壶热茶惬意十足！',
+  },
 
-  // ==================== ACCENT (4) ====================
+  // ==================== ACCENT (6) ====================
   {
     id: 'acc_monstera',
     name: '陶盆大叶龟背竹',
@@ -268,6 +302,27 @@ export const DECORATIONS: DecorationDef[] = [
     sourceHint: '末日前网购 ¥640 / 末日易物 1 份',
     description: '中古风乳白玻璃圆顶蘑菇小夜灯，散发柔焦奶油光晕，角落瞬间变得超高级。',
   },
+  {
+    id: 'acc_stone_lantern',
+    name: '暖光庭院石灯笼',
+    category: 'accent',
+    price: 460,
+    barterCost: 1,
+    cozyBonus: 10,
+    starterUnlocked: true,
+    sourceHint: '初始赠送 · 停电夜自发光庭院氛围',
+    description: '青石手工雕琢的日式雪见石灯笼，内嵌暖金节能灯芯，停电夜里为山顶前后院点亮温柔微光。',
+  },
+  {
+    id: 'acc_wind_chime',
+    name: '晴天风铃花架',
+    category: 'accent',
+    price: 540,
+    barterCost: 1,
+    cozyBonus: 11,
+    sourceHint: '末日前网购 ¥540 / 末日易物 1 份',
+    description: '原木拱门小花架垂挂彩绘玻璃风铃与藤蔓繁花，山风拂过轻轻晃动出治愈清音。',
+  },
 ];
 
 export const DECORATION_MAP: Record<DecorationId, DecorationDef> = DECORATIONS.reduce(
@@ -283,6 +338,7 @@ export interface DecorSlotDef {
   name: string;
   roomId: RoomId;
   floor: SafeHouseFloor;
+  outdoor?: boolean;
   category: DecorCategory;
   x: number;
   y: number;
@@ -292,7 +348,7 @@ export interface DecorSlotDef {
 }
 
 /**
- * 17 carefully positioned decoration slots across Ground (1F y=0, 2F y=2.05) and Basement (B1 y=0).
+ * 21 carefully positioned decoration slots across Ground Interior (12), Outdoor Estate Yards (4), and Basement (5).
  * Every wall slot is flush against a tall solid backing wall for 3D alignment in SafeHouseDiorama:
  * - slot_lounge_wall: mounted on 1F living_lounge north feature wall spanning x ∈ [-5.2, -2.2], z = -0.4, height 2.65
  * - slot_lounge_fireplace: sits right in front of that 1F living_lounge north feature wall, facing south into hotpot lounge
@@ -439,6 +495,56 @@ export const DECOR_SLOTS: DecorSlotDef[] = [
     y: 2.05,
     z: -2.1,
     defaultRotY: 0.35,
+  },
+
+  // ==================== OUTDOOR ESTATE YARDS (Front & Back Yard, y=0) ====================
+  {
+    id: 'slot_front_yard_furn',
+    name: '前院暖阳休闲位',
+    roomId: 'front_yard',
+    floor: 'ground',
+    outdoor: true,
+    category: 'furniture',
+    x: -13.85,
+    y: 0,
+    z: 0.45,
+    defaultRotY: 0,
+  },
+  {
+    id: 'slot_front_yard_accent',
+    name: '前院花径迎宾位',
+    roomId: 'front_yard',
+    floor: 'ground',
+    outdoor: true,
+    category: 'accent',
+    x: -16.85,
+    y: 0,
+    z: 0.72,
+    defaultRotY: 0.45,
+  },
+  {
+    id: 'slot_back_yard_furn',
+    name: '后院水畔茶憩位',
+    roomId: 'back_yard',
+    floor: 'ground',
+    outdoor: true,
+    category: 'furniture',
+    x: 14.2,
+    y: 0,
+    z: 5.82,
+    defaultRotY: -0.25,
+  },
+  {
+    id: 'slot_back_yard_accent',
+    name: '后院石径幽境位',
+    roomId: 'back_yard',
+    floor: 'ground',
+    outdoor: true,
+    category: 'accent',
+    x: 15.15,
+    y: 0,
+    z: 0.85,
+    defaultRotY: -0.45,
   },
 
   // ==================== BASEMENT (B1 y=0) ====================
