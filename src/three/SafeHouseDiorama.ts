@@ -13,7 +13,16 @@ import {
   type SafeHouseFloor,
   type SafeHouseZone,
 } from '../data/rooms';
-import { FARM_CROP_MAP, FARM_PLOT_DEFS, FARM_PLOT_MAP, GUARD_DOG_INFO } from '../data/yard';
+import {
+  FARM_CROP_MAP,
+  FARM_PLOT_DEFS,
+  FARM_PLOT_MAP,
+  GARDEN_SLOT_DEFS,
+  GARDEN_SLOT_MAP,
+  GARDEN_SPECIES_MAP,
+  GUARD_DOG_INFO,
+  POND_DAILY_LIMIT,
+} from '../data/yard';
 import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type StockTransfer } from '../state/gameStore';
 import {
@@ -68,6 +77,7 @@ export interface InteractiveTarget {
     | 'farm_plot'
     | 'farm_tools'
     | 'dog'
+    | 'garden_slot'
     | 'back_pond_preview'
     | 'back_garden_preview'
     | 'peephole'
@@ -270,6 +280,9 @@ export class SafeHouseDiorama {
   private dogPatrolClock = 0;
   private dogGuardHopClock = 0;
   private dogGuardHopPhase = 0;
+  private fishingPhase: 'idle' | 'waiting' | 'bite' = 'idle';
+  private fishingTimer = 0;
+  private readonly fishingDeckStandPos = new THREE.Vector3(12.35, 0.12, -2.0);
   private eventUnsubscribers: (() => void)[] = [];
   private hotpotGroup!: THREE.Group;
   private doorGroup!: THREE.Group;
@@ -429,7 +442,11 @@ export class SafeHouseDiorama {
 
     this.eventUnsubscribers.push(
       gameEvents.on('farm-changed', (payload) => this.handleFarmChangedEvent(payload)),
-      gameEvents.on('dog-interacted', (payload) => this.handleDogInteractedEvent(payload))
+      gameEvents.on('dog-interacted', (payload) => this.handleDogInteractedEvent(payload)),
+      gameEvents.on('garden-changed', (payload) => this.handleGardenChangedEvent(payload)),
+      gameEvents.on('trigger-pond-cast', () => this.handlePondFishingAction(true)),
+      gameEvents.on('travel-scene', () => this.cancelFishing(true)),
+      gameEvents.on('day-advanced', () => this.cancelFishing(true))
     );
 
     this.syncWithStore();
@@ -486,6 +503,9 @@ export class SafeHouseDiorama {
   }
 
   public setZone(zone: SafeHouseZone, entry?: 'front' | 'back', silent = false): void {
+    if (zone !== 'yard' || entry === 'front') {
+      this.cancelFishing(true);
+    }
     const floorChanged = this.activeFloor !== 'ground';
     if (floorChanged) {
       this.savedFloorPos[this.activeFloor] = {
@@ -611,6 +631,7 @@ export class SafeHouseDiorama {
   }
 
   public enterFrontYardOnReturn(): void {
+    this.cancelFishing(true);
     this.activeFloor = 'ground';
     this.activeZone = 'yard';
     this.doorShakeTimer = 0;
@@ -654,6 +675,9 @@ export class SafeHouseDiorama {
 
   public setFloor(floor: SafeHouseFloor, fromElevator = false): void {
     const changed = this.activeFloor !== floor;
+    if (changed || floor !== 'ground') {
+      this.cancelFishing(true);
+    }
 
     if (changed) {
       // Save current pose before leaving old floor
@@ -750,6 +774,7 @@ export class SafeHouseDiorama {
   }
 
   public resetToDefaultFloor(): void {
+    this.cancelFishing(true);
     this.savedIndoorGroundPose = {
       player: new THREE.Vector3(-1.55, 0.04, 1.15),
       cart: new THREE.Vector3(-0.7, 0.04, 1.25),
@@ -2764,6 +2789,13 @@ export class SafeHouseDiorama {
       id: 'back_pond_preview',
       object: this.yardsCtrl.pondHitbox,
     });
+    for (const [slotId, hitbox] of this.yardsCtrl.gardenSlotHitboxes.entries()) {
+      this.registerInteractive('yard', hitbox, {
+        type: 'garden_slot',
+        id: slotId,
+        object: hitbox,
+      });
+    }
     this.registerInteractive('yard', this.yardsCtrl.gardenHitbox, {
       type: 'back_garden_preview',
       id: 'back_garden_preview',
@@ -3113,8 +3145,9 @@ export class SafeHouseDiorama {
       this.applyZoneLighting(performance.now() * 0.0025);
     }
 
-    // 5. Sync Live Front Yard 3D Crops & Protective Canopy + Outdoor Orange Cat Cross-Zone Sync
+    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden & Outdoor Orange Cat Cross-Zone Sync
     this.yardsCtrl.syncFarmPlots(state.farmPlots, state.farmCanopyClosed);
+    this.yardsCtrl.syncGardenSlots(state.gardenSlots, weatherMode);
     this.syncOrangeCatZone(weatherMode);
 
     // 6. Sync 3D decorations for active floor
@@ -3278,16 +3311,193 @@ export class SafeHouseDiorama {
     return from + this.shortestAngleDelta(from, to) * alpha;
   }
 
-  private triggerPondPreview(): void {
-    sfx.playPop(3);
-    this.onFloatMsg(new THREE.Vector3(14.5, 1.35, -2.2), '🎋 山泉池塘 · 即将解锁垂钓！', '#7ef5f0');
-    gameStore.notifyToast('🎋 后院清澈山泉池塘与原木栈桥已落成！（Phase 3 将解锁垂钓与鲜鱼加餐！）');
+  private emitFishingState(): void {
+    const caughtToday = gameStore.getState().pondFishesCaughtToday;
+    gameEvents.emit('fishing-state-changed', {
+      phase: this.fishingPhase,
+      caughtToday,
+      limit: POND_DAILY_LIMIT,
+    });
   }
 
-  private triggerGardenPreview(): void {
-    sfx.playPop(4);
-    this.onFloatMsg(new THREE.Vector3(15.0, 1.55, 3.35), '🌸 园林盆栽露台 · 即将解锁！', '#ffb8e0');
-    gameStore.notifyToast('🌸 后院园林盆栽架与石灯笼已就位！（Phase 3 将解锁盆栽培育与花艺治愈！）');
+  private cancelFishing(silent = false): void {
+    if (this.fishingPhase === 'idle') return;
+    this.fishingPhase = 'idle';
+    this.fishingTimer = 0;
+    this.yardsCtrl?.setFishingVisual('idle');
+    this.emitFishingState();
+    if (!silent) {
+      this.onFloatMsg(this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.35, 0)), '🎣 已收起鱼竿', '#a8d8f0');
+    }
+  }
+
+  private handlePondFishingAction(fromRemoteEvent = false): void {
+    if (fromRemoteEvent && (this.activeFloor !== 'ground' || this.activeZone !== 'yard')) {
+      this.setZone('yard', 'back', true);
+    }
+    if (this.activeFloor !== 'ground' || this.activeZone !== 'yard') return;
+
+    const weatherMode = gameStore.getWeatherVisualMode();
+
+    // 1. BITE! Reel in the catch!
+    if (this.fishingPhase === 'bite') {
+      const res = gameStore.catchPondFish(weatherMode);
+      this.fishingPhase = 'idle';
+      this.fishingTimer = 0;
+      this.yardsCtrl.setFishingVisual('idle');
+      this.emitFishingState();
+
+      if (res.ok && res.catchDef) {
+        sfx.playFishCatch();
+        this.onFloatMsg(
+          new THREE.Vector3(14.35, 1.45, -2.05),
+          `🎣 钓起 ${res.catchDef.icon} ${res.catchDef.name}!`,
+          res.catchDef.accentHex
+        );
+      }
+      gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    // 2. WAITING: reassure player instead of prematurely cancelling cast
+    if (this.fishingPhase === 'waiting') {
+      sfx.playPop(2);
+      this.onFloatMsg(new THREE.Vector3(14.35, 1.15, -2.05), '🎣 浮漂轻晃中，等金光咬钩再收杆！', '#9ceeff');
+      gameStore.notifyToast('🎣 浮漂已入水，静待水面亮起金色水花与提示时按 [E] 或点击收杆！');
+      return;
+    }
+
+    // 3. IDLE: check daily limit before casting
+    const state = gameStore.getState();
+    if (state.pondFishesCaughtToday >= POND_DAILY_LIMIT) {
+      sfx.playPop(1);
+      this.onFloatMsg(new THREE.Vector3(14.35, 1.35, -2.05), '🐟 今日已钓满 5 次，明日再来！', '#a8e6ff');
+      gameStore.notifyToast(
+        `🎣 今日山泉池塘已钓满 ${POND_DAILY_LIMIT} 次啦，让池塘鱼儿休养生息，明天再来悠闲垂钓吧！`
+      );
+      return;
+    }
+
+    // Step player cleanly onto timber fishing deck (12.35, 0.08 + 0.04, -2.0) facing east (yaw = Math.PI / 2)
+    const p = this.playerGroup.position;
+    const distToDeck = Math.hypot(p.x - this.fishingDeckStandPos.x, p.z - this.fishingDeckStandPos.z);
+    if (distToDeck > 2.2) {
+      p.copy(this.fishingDeckStandPos);
+      this.playerGroup.rotation.y = Math.PI / 2;
+      this.cartCtrl.group.position.set(11.45, 0.04, -2.0);
+      this.cartCtrl.group.rotation.y = 0;
+      this.savedYardPose = {
+        player: p.clone(),
+        cart: this.cartCtrl.group.position.clone(),
+        yaw: Math.PI / 2,
+      };
+      this.emitCurrentRoomIfChanged();
+    }
+
+    const isRainy = weatherMode === 'rain_calm' || weatherMode === 'acid_rain';
+    this.fishingPhase = 'waiting';
+    this.fishingTimer = (isRainy ? 1.15 : 1.6) + Math.random() * (isRainy ? 0.75 : 1.1);
+    sfx.playCastLine();
+    this.yardsCtrl.setFishingVisual('waiting');
+    this.emitFishingState();
+    this.onFloatMsg(
+      new THREE.Vector3(14.35, 1.08, -2.05),
+      isRainy ? '🌧️ 雨天抛竿！鱼群更活跃...' : '🎣 抛竿入水，静候鱼儿咬钩...',
+      '#8ef2ff'
+    );
+  }
+
+  private updatePondFishing(dt: number): void {
+    if (this.fishingPhase === 'idle') return;
+    if (this.activeFloor !== 'ground' || this.activeZone !== 'yard') {
+      this.cancelFishing(true);
+      return;
+    }
+
+    // Smoothly step player into cozy fishing posture on the timber deck facing east
+    const p = this.playerGroup.position;
+    const stepAlpha = Math.min(1, dt * 10);
+    p.x = THREE.MathUtils.lerp(p.x, this.fishingDeckStandPos.x, stepAlpha);
+    p.z = THREE.MathUtils.lerp(p.z, this.fishingDeckStandPos.z, stepAlpha);
+    p.y = THREE.MathUtils.lerp(p.y, this.fishingDeckStandPos.y, stepAlpha);
+    this.playerGroup.rotation.y = this.lerpAngle(this.playerGroup.rotation.y, Math.PI / 2, stepAlpha);
+
+    this.fishingTimer -= dt;
+    if (this.fishingPhase === 'waiting' && this.fishingTimer <= 0) {
+      this.fishingPhase = 'bite';
+      this.fishingTimer = 2.6;
+      sfx.playFishBite();
+      this.yardsCtrl.setFishingVisual('bite');
+      this.emitFishingState();
+      this.onFloatMsg(new THREE.Vector3(14.35, 1.5, -2.05), '🐟 咬钩啦！按 [E] / 点击收杆！', '#ffe45e');
+    } else if (this.fishingPhase === 'bite' && this.fishingTimer <= 0) {
+      this.fishingPhase = 'idle';
+      this.fishingTimer = 0;
+      this.yardsCtrl.setFishingVisual('idle');
+      this.emitFishingState();
+      this.onFloatMsg(new THREE.Vector3(14.35, 1.25, -2.05), '🫧 鱼儿吐了个泡泡溜走啦', '#9cd8f5');
+      gameStore.notifyToast('🐟 鱼儿吐了个泡泡溜走啦（不扣次数），再抛一杆吧！');
+    }
+  }
+
+  private openGardenModal(slotId?: string): void {
+    this.cancelFishing(true);
+    sfx.playOpenFridge();
+    gameEvents.emit('open-garden-modal', slotId);
+  }
+
+  private interactWithGardenSlot(slotId: string): void {
+    this.cancelFishing(true);
+    const state = gameStore.getState();
+    const slot = state.gardenSlots.find((s) => s.id === slotId);
+    const slotDef = GARDEN_SLOT_MAP[slotId];
+    if (!slot || !slotDef) {
+      this.openGardenModal(undefined);
+      return;
+    }
+
+    const sp = slot.speciesId ? GARDEN_SPECIES_MAP[slot.speciesId] : undefined;
+
+    // Planted & dry (stage 1 | 2 && !wateredToday && !droughtResilient): instant 1-click Water!
+    if (slot.speciesId && (slot.stage === 1 || slot.stage === 2) && !slot.wateredToday && !sp?.droughtResilient) {
+      const res = gameStore.waterGardenSlot(slotId);
+      if (res.ok) {
+        sfx.playWaterSplash();
+        this.yardsCtrl.triggerGardenBounce(slotId);
+        const nextState = gameStore.getState();
+        this.yardsCtrl.syncGardenSlots(nextState.gardenSlots, gameStore.getWeatherVisualMode());
+        this.onFloatMsg(new THREE.Vector3(slotDef.worldX, slotDef.worldY + 0.95, slotDef.worldZ), '💧 浇水成功！', '#7eeeff');
+      }
+      gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    // Empty, already watered, drought-resilient growing, or blooming -> open Garden Modal focused on this slot!
+    this.openGardenModal(slotId);
+  }
+
+  private handleGardenChangedEvent(payload: { slotId?: string; action: 'plant' | 'water' | 'bouquet' }): void {
+    const state = gameStore.getState();
+    this.yardsCtrl.syncGardenSlots(state.gardenSlots, gameStore.getWeatherVisualMode());
+    this.yardsCtrl.triggerGardenBounce(payload.slotId);
+
+    const slotDef = payload.slotId ? GARDEN_SLOT_MAP[payload.slotId] : undefined;
+    const floatPos = slotDef
+      ? new THREE.Vector3(slotDef.worldX, slotDef.worldY + 0.98, slotDef.worldZ)
+      : new THREE.Vector3(15.0, 1.55, 3.35);
+
+    // Note: UIController already plays click SFX before emitting 'garden-changed', so avoid duplicate audio here.
+    switch (payload.action) {
+      case 'plant':
+        this.onFloatMsg(floatPos, '🪴 盆栽移栽成功！', '#a8ff9e');
+        break;
+      case 'water':
+        this.onFloatMsg(floatPos, payload.slotId ? '💧 浇水成功！' : '💧 后院盆栽全员润泽！', '#7eeeff');
+        break;
+      case 'bouquet':
+        this.onFloatMsg(floatPos, '💐 剪枝花束易物成功！', '#ffbbe0');
+        break;
+    }
   }
 
   public handleObjectClick(target: InteractiveTarget): void {
@@ -3329,11 +3539,14 @@ export class SafeHouseDiorama {
       case 'dog':
         this.interactWithGuardDog();
         break;
+      case 'garden_slot':
+        this.interactWithGardenSlot(target.id);
+        break;
       case 'back_pond_preview':
-        this.triggerPondPreview();
+        this.handlePondFishingAction();
         break;
       case 'back_garden_preview':
-        this.triggerGardenPreview();
+        this.openGardenModal();
         break;
       case 'peephole':
         sfx.playOpenFridge();
@@ -3783,11 +3996,13 @@ export class SafeHouseDiorama {
         case 'cat':
           this.triggerPetCat();
           return true;
+        case 'back_pond':
         case 'back_pond_preview':
-          this.triggerPondPreview();
+          this.handlePondFishingAction();
           return true;
+        case 'back_garden':
         case 'back_garden_preview':
-          this.triggerGardenPreview();
+          this.openGardenModal();
           return true;
         case 'peephole':
           this.handleObjectClick({ type: 'peephole', id: 'peephole', object: this.securityMonitorGroup });
@@ -3891,19 +4106,41 @@ export class SafeHouseDiorama {
         });
       }
 
+      const pondRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
+      const pondChipText =
+        this.fishingPhase === 'bite'
+          ? '🐟 咬钩啦！点击/[E]收杆！'
+          : this.fishingPhase === 'waiting'
+            ? '🎣 等待咬钩中...'
+            : `🎣 山泉池塘钓鱼 (${pondRemaining}/${POND_DAILY_LIMIT})`;
+      const pondChipClass = this.fishingPhase === 'bite' ? 'chip-door' : 'chip-ice';
       labels.push({
-        id: 'lbl_back_pond_preview',
-        position: new THREE.Vector3(15.5, 1.35, -2.55),
-        text: '🎋 后院池塘',
-        className: 'chip-ice',
+        id: 'lbl_back_pond',
+        position:
+          this.fishingPhase === 'bite'
+            ? new THREE.Vector3(14.35, 1.56, -2.05)
+            : new THREE.Vector3(14.6, 1.38, -2.2),
+        text: pondChipText,
+        className: pondChipClass,
         clickable: true,
       });
 
+      const gardenSum = gameStore.getGardenSummary();
+      const gardenChipText =
+        gardenSum.bloomingCount > 0 && gardenSum.dryCount > 0
+          ? `🌸 园林盆栽 (+${gardenSum.cozyBonus}温馨 · 💧待浇${gardenSum.dryCount})`
+          : gardenSum.bloomingCount > 0
+            ? `🌸 园林盆栽 (+${gardenSum.cozyBonus}温馨 · ${gardenSum.bloomingCount}盛放)`
+            : gardenSum.dryCount > 0
+              ? `💧 园林盆栽 · 待浇水 ${gardenSum.dryCount}`
+              : `🌸 园林盆栽 (${gardenSum.plantedCount}/6)`;
+      const gardenChipClass =
+        gardenSum.bloomingCount > 0 ? 'chip-full' : gardenSum.dryCount > 0 ? 'chip-ice' : 'chip-full';
       labels.push({
-        id: 'lbl_back_garden_preview',
-        position: new THREE.Vector3(15.0, 1.5, 3.35),
-        text: '🌸 园林盆栽',
-        className: 'chip-full',
+        id: 'lbl_back_garden',
+        position: new THREE.Vector3(15.0, 1.55, 3.35),
+        text: gardenChipText,
+        className: gardenChipClass,
         clickable: true,
       });
 
@@ -4324,6 +4561,9 @@ export class SafeHouseDiorama {
   ): void {
     // 1. Move 3D toy survivor & cart smoothly with multi-floor & staircase collision handling
     if (input.moveX !== 0 || input.moveZ !== 0) {
+      if (this.fishingPhase !== 'idle') {
+        this.cancelFishing(false);
+      }
       const speed = 5.4;
       const curX = this.playerGroup.position.x;
       const curZ = this.playerGroup.position.z;
@@ -4526,6 +4766,8 @@ export class SafeHouseDiorama {
       );
     }
 
+    this.updatePondFishing(dt);
+
     // 2. Smooth Blind-Box Exterior Shell Lift/Drop Animation + Dynamic Wall Cutaway + Gear Idle
     if (this.shellAnimState !== 'idle') {
       this.shellAnimProgress = Math.min(1, this.shellAnimProgress + dt / 0.28);
@@ -4578,6 +4820,9 @@ export class SafeHouseDiorama {
         this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
         this.exteriorCtrl.setWeatherAndPower(weatherMode, hasPower);
         this.yardsCtrl.setWeatherAndPower(weatherMode, hasPower);
+        if (modeChanged) {
+          this.yardsCtrl.syncGardenSlots(gameStore.getState().gardenSlots, weatherMode);
+        }
       }
       this.hilltopEnv.update(dt);
       this.yardsCtrl.update(dt, t);
@@ -4839,6 +5084,20 @@ export class SafeHouseDiorama {
 
     // Outdoor Yard Mode proximity prompts ONLY
     if (this.activeFloor === 'ground' && this.activeZone === 'yard') {
+      // 0. Active Pond Fishing Priority (bite reel-in or waiting state!)
+      if (this.fishingPhase === 'bite') {
+        return {
+          hint: '🐟 咬钩啦！立即按 [E] 或点击池塘 / 顶部提示条收杆钓起鲜鱼！',
+          action: () => this.handlePondFishingAction(),
+        };
+      }
+      if (this.fishingPhase === 'waiting') {
+        return {
+          hint: '🎣 浮漂已入水，静候水面金色咬钩水花亮起再按 [E] 收杆（WASD 移动可随时收竿）',
+          action: () => this.handlePondFishingAction(),
+        };
+      }
+
       // 1. West Fortified Mountain Gate (-18.0, 2.9) -> Travel down to Commercial District
       if (Math.hypot(p.x - this.hilltopGateAnchorPos.x, p.z - this.hilltopGateAnchorPos.z) < 2.25) {
         return {
@@ -4944,19 +5203,54 @@ export class SafeHouseDiorama {
         };
       }
 
-      // 8. Back Yard Mountain Spring Pond & Fishing Deck preview
-      if (Math.hypot(p.x - 12.6, p.z - -2.0) < 2.35) {
+      // 8. Back Yard Mountain Spring Pond & Timber Fishing Deck (x ∈ [11.2, 13.6], z ∈ [-3.2, -0.8])
+      if (p.x >= 11.2 && p.x <= 13.6 && p.z >= -3.2 && p.z <= -0.8) {
+        const pondRem = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
         return {
-          hint: '[E / 点击后院池塘] 在山泉池塘原木栈桥边观景（Phase 3 将解锁垂钓！）',
-          action: () => this.triggerPondPreview(),
+          hint:
+            pondRem > 0
+              ? `[E / 点击山泉池塘] 在原木栈桥抛竿垂钓（今日剩余 ${pondRem}/${POND_DAILY_LIMIT} 次 · 鲜鱼 / 祥瑞锦鲤 / 漂流补给瓶！）`
+              : `[E / 点击山泉池塘] 今日已钓满 ${POND_DAILY_LIMIT} 次，可在池畔欣赏锦鲤游弋（明日刷新！）`,
+          action: () => this.handlePondFishingAction(),
         };
       }
 
-      // 9. Back Yard Bonsai & Flower Terrace preview
-      if (Math.hypot(p.x - 14.4, p.z - 3.35) < 2.45) {
+      // 9. Nearest Individual Back Yard Bonsai / Flower Garden Slot (garden_0..garden_5)
+      let closestGardenDef = null as (typeof GARDEN_SLOT_DEFS)[number] | null;
+      let closestGardenDist = 1.55;
+      for (const def of GARDEN_SLOT_DEFS) {
+        const d = Math.hypot(p.x - def.worldX, p.z - def.worldZ);
+        if (d < closestGardenDist) {
+          closestGardenDist = d;
+          closestGardenDef = def;
+        }
+      }
+      if (closestGardenDef) {
+        const slot = state.gardenSlots.find((gs) => gs.id === closestGardenDef!.id);
+        const sp = slot?.speciesId ? GARDEN_SPECIES_MAP[slot.speciesId] : undefined;
+        let gardenHint = `[E / 点击${closestGardenDef.label}] 打开后院园林面板移栽晚樱 / 向日葵 / 红枫 / 多肉 / 荧光夜兰！`;
+        if (slot && sp) {
+          if (slot.stage >= 3) {
+            gardenHint = `[E / 点击${closestGardenDef.label}] 【${sp.icon} ${sp.name}】盛放中（+${sp.cozyBonus}温馨）· 打开园林面板剪枝花束易物！`;
+          } else if (!slot.wateredToday && !sp.droughtResilient) {
+            gardenHint = `[E / 点击${closestGardenDef.label}] 给【${sp.icon} ${sp.name}】浇水修叶（次日绚丽绽放！）`;
+          } else {
+            gardenHint = `[E / 点击${closestGardenDef.label}] 【${sp.icon} ${sp.name}】水润培育中，打开后院园林盆栽管理面板`;
+          }
+        }
+        const targetSlotId = closestGardenDef.id;
         return {
-          hint: '[E / 点击园林盆栽] 欣赏后院日式石灯与盆栽露台（Phase 3 将解锁培育！）',
-          action: () => this.triggerGardenPreview(),
+          hint: gardenHint,
+          action: () => this.interactWithGardenSlot(targetSlotId),
+        };
+      }
+
+      // 10. General Back Yard Bonsai & Flower Terrace fallback
+      if (Math.hypot(p.x - 14.4, p.z - 3.35) < 2.65) {
+        const gSum = gameStore.getGardenSummary();
+        return {
+          hint: `[E / 点击园林盆栽] 打开后院园林盆栽与山泉垂钓管理面板（当前常驻 +${gSum.cozyBonus} 温馨度）`,
+          action: () => this.openGardenModal(),
         };
       }
 
@@ -4966,7 +5260,7 @@ export class SafeHouseDiorama {
         };
       }
       return {
-        hint: 'WASD 漫步山顶庄园（前院种菜浇水 & 撸阿柴 / 西门下山进镇 / 装甲正门或玻璃后门进屋） · [1] 进屋 · [2] 下 B1 · [V] 全景',
+        hint: 'WASD 漫步山顶庄园（前院种菜 & 撸阿柴 / 后院山泉垂钓 & 园林盆栽 / 装甲正门或玻璃后门进屋） · [1] 进屋 · [2] 下 B1 · [V] 全景',
       };
     }
 

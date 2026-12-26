@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
-import { FARM_PLOT_DEFS, type FarmCropId, type FarmPlotState } from '../data/yard';
+import {
+  FARM_PLOT_DEFS,
+  GARDEN_SLOT_DEFS,
+  type FarmCropId,
+  type FarmPlotState,
+  type GardenSlotState,
+  type GardenSpeciesId,
+} from '../data/yard';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
 import { getConcreteWallTexture, getWoodFloorTexture } from './materials';
+
+export type FishingVisualPhase = 'idle' | 'waiting' | 'bite';
 
 export interface SafeHouseYardsController {
   root: THREE.Group;
@@ -11,10 +20,14 @@ export interface SafeHouseYardsController {
   farmHitbox: THREE.Mesh;
   farmToolsHitbox: THREE.Mesh;
   farmPlotHitboxes: Map<string, THREE.Mesh>;
+  gardenSlotHitboxes: Map<string, THREE.Mesh>;
   pondHitbox: THREE.Mesh;
   gardenHitbox: THREE.Mesh;
   syncFarmPlots: (plots: FarmPlotState[], canopyClosed: boolean) => void;
   triggerPlotBounce: (plotId?: string) => void;
+  setFishingVisual: (phase: FishingVisualPhase) => void;
+  syncGardenSlots: (slots: GardenSlotState[], weatherMode: WeatherVisualMode) => void;
+  triggerGardenBounce: (slotId?: string) => void;
   setWeatherAndPower: (mode: WeatherVisualMode, hasPower: boolean) => void;
   update: (dt: number, t: number) => void;
   dispose: () => void;
@@ -281,7 +294,6 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const leafBrightMat = new THREE.MeshLambertMaterial({ color: 0x56b858 });
   const leafDeepMat = new THREE.MeshLambertMaterial({ color: 0x2f7c46 });
   const blossomPinkMat = new THREE.MeshLambertMaterial({ color: 0xf48fb1 });
-  const mapleRedMat = new THREE.MeshLambertMaterial({ color: 0xd95b43 });
   const marigoldMat = new THREE.MeshLambertMaterial({ color: 0xffbe3b });
   const lavenderMat = new THREE.MeshLambertMaterial({ color: 0xb388eb });
   const creamFlowerMat = new THREE.MeshLambertMaterial({ color: 0xfff3d6 });
@@ -303,13 +315,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   gardenLampMat.userData.noDedupe = true;
 
   // Dynamic pond water & shimmer materials (marked noDedupe & noMerge!)
+  // Clear translucent spring water (opacity 0.58) so the swimming koi school below glows clearly!
   const pondWaterMat = new THREE.MeshLambertMaterial({
     map: getSpringWaterTexture(),
     color: 0x9cf2f5,
     emissive: 0x1b8aa3,
     emissiveIntensity: 0.62,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.58,
   });
   pondWaterMat.userData.noDedupe = true;
 
@@ -1222,19 +1235,19 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     addBox(0.66, 0.032, 0.48, px, 0.016, pz, i % 2 === 0 ? flagstoneMat : flagstoneAltMat, 0.015, (i % 3 - 1) * 0.12);
   });
 
-  // --- A. Phase 1 Mountain Spring Pond (x ∈ [+12.6, +16.9], z ∈ [-4.8, +0.4]) ---
+  // --- A. Phase 3 Mountain Spring Pond (x ∈ [+12.6, +16.9], z ∈ [-4.8, +0.4]) ---
   const pondCX = 14.75;
   const pondCZ = -2.2;
   const pondRX = 2.05;
   const pondRZ = 2.45;
 
-  // Deep sculpted basin rim bed
+  // Deep sculpted basin rim bed (top at y = 0.003, cleanly above lawn slab y = 0 and below fish layer!)
   const pondBed = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.0, 0.85, 0.16, 20),
-    new THREE.MeshLambertMaterial({ color: 0x164152 })
+    new THREE.CylinderGeometry(1.0, 0.85, 0.14, 20),
+    new THREE.MeshLambertMaterial({ color: 0x143b4d })
   );
   pondBed.scale.set(pondRX, 1, pondRZ);
-  pondBed.position.set(pondCX, -0.07, pondCZ);
+  pondBed.position.set(pondCX, -0.067, pondCZ);
   pondBed.receiveShadow = true;
   staticGroup.add(pondBed);
 
@@ -1266,9 +1279,10 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   }
 
   // Glowing clear cyan-teal reflective water surface (unmerged so weather/shimmer can animate smoothly!)
-  const pondWaterMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.03, 22), pondWaterMat);
+  // Top surface at y = 0.033 so swimming koi (y = 0.014, below clear surface) shine vividly with zero clipping!
+  const pondWaterMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.014, 22), pondWaterMat);
   pondWaterMesh.scale.set(pondRX - 0.06, 1, pondRZ - 0.06);
-  pondWaterMesh.position.set(pondCX, 0.008, pondCZ);
+  pondWaterMesh.position.set(pondCX, 0.026, pondCZ);
   pondWaterMesh.castShadow = false;
   pondWaterMesh.receiveShadow = true;
   pondWaterMesh.userData.noMerge = true;
@@ -1278,9 +1292,291 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const waterShimmerMesh = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.92, 20), waterShimmerMat);
   waterShimmerMesh.rotation.x = -Math.PI / 2;
   waterShimmerMesh.scale.set(1.25, 1.45, 1);
-  waterShimmerMesh.position.set(pondCX + 0.15, 0.028, pondCZ - 0.15);
+  waterShimmerMesh.position.set(pondCX + 0.15, 0.035, pondCZ - 0.15);
   waterShimmerMesh.userData.noMerge = true;
   root.add(waterShimmerMesh);
+
+  // --- A1. Live Swimming Pond Fish School (4 low-poly koi/fish, castShadow = false, ZERO PointLights!) ---
+  interface PondFishActor {
+    group: THREE.Group;
+    tail: THREE.Mesh;
+    kind: 'ellipse' | 'figure8_x' | 'figure8_z';
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    speed: number;
+    phase: number;
+    yBase: number;
+  }
+
+  const pondFishGroup = new THREE.Group();
+  pondFishGroup.name = 'SafeHousePondFish';
+  pondFishGroup.userData.noMerge = true;
+  root.add(pondFishGroup);
+
+  const fishBodyGeo = ownShared(new THREE.SphereGeometry(0.115, 7, 5));
+  const fishTailGeo = ownShared(new THREE.ConeGeometry(0.068, 0.145, 4));
+
+  const fishConfigs: Array<{
+    bodyColor: number;
+    emissive: number;
+    tailColor: number;
+    scale: number;
+    kind: PondFishActor['kind'];
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    speed: number;
+    phase: number;
+  }> = [
+    // Orange-white koi
+    {
+      bodyColor: 0xff6e2e,
+      emissive: 0xb83c10,
+      tailColor: 0xfff4e0,
+      scale: 1.05,
+      kind: 'ellipse',
+      cx: pondCX + 0.1,
+      cz: pondCZ - 0.12,
+      rx: 0.92,
+      rz: 1.22,
+      speed: 0.46,
+      phase: 0.4,
+    },
+    // Gold koi
+    {
+      bodyColor: 0xffc830,
+      emissive: 0xa8740c,
+      tailColor: 0xffeb8c,
+      scale: 0.98,
+      kind: 'figure8_x',
+      cx: pondCX + 0.04,
+      cz: pondCZ + 0.02,
+      rx: 1.08,
+      rz: 0.78,
+      speed: 0.4,
+      phase: 2.1,
+    },
+    // Silver carp
+    {
+      bodyColor: 0xdaf0f8,
+      emissive: 0x457b94,
+      tailColor: 0x98cce0,
+      scale: 1.0,
+      kind: 'ellipse',
+      cx: pondCX - 0.06,
+      cz: pondCZ + 0.1,
+      rx: 1.15,
+      rz: 1.44,
+      speed: -0.36,
+      phase: 4.0,
+    },
+    // Turquoise trout
+    {
+      bodyColor: 0x40e0c6,
+      emissive: 0x168075,
+      tailColor: 0x96faff,
+      scale: 0.92,
+      kind: 'figure8_z',
+      cx: pondCX + 0.08,
+      cz: pondCZ - 0.06,
+      rx: 0.64,
+      rz: 1.24,
+      speed: 0.52,
+      phase: 5.2,
+    },
+  ];
+
+  const pondFishActors: PondFishActor[] = fishConfigs.map((cfg) => {
+    const fg = new THREE.Group();
+    const bodyMat = ownShared(
+      new THREE.MeshLambertMaterial({
+        color: cfg.bodyColor,
+        emissive: cfg.emissive,
+        emissiveIntensity: 0.35,
+      })
+    );
+    const tailMat = ownShared(
+      new THREE.MeshLambertMaterial({
+        color: cfg.tailColor,
+        emissive: cfg.emissive,
+        emissiveIntensity: 0.25,
+      })
+    );
+
+    const body = new THREE.Mesh(fishBodyGeo, bodyMat);
+    body.scale.set(0.58 * cfg.scale, 0.24 * cfg.scale, 1.55 * cfg.scale);
+    body.castShadow = false;
+    body.receiveShadow = false;
+
+    const tail = new THREE.Mesh(fishTailGeo, tailMat);
+    tail.scale.set(0.35 * cfg.scale, 0.92 * cfg.scale, 0.95 * cfg.scale);
+    tail.rotation.x = -Math.PI / 2;
+    tail.position.set(0, 0, -0.175 * cfg.scale);
+    tail.castShadow = false;
+    tail.receiveShadow = false;
+
+    fg.add(body, tail);
+    fg.position.set(cfg.cx, 0.014, cfg.cz);
+    pondFishGroup.add(fg);
+
+    return {
+      group: fg,
+      tail,
+      kind: cfg.kind,
+      cx: cfg.cx,
+      cz: cfg.cz,
+      rx: cfg.rx,
+      rz: cfg.rz,
+      speed: cfg.speed,
+      phase: cfg.phase,
+      yBase: 0.014,
+    };
+  });
+
+  // --- A2. 3D Casting Fishing Rod + Bobber + Bite Splash Ring (ZERO PointLights!) ---
+  const fishingVisualGroup = new THREE.Group();
+  fishingVisualGroup.name = 'SafeHouseFishingVisual';
+  fishingVisualGroup.userData.noMerge = true;
+  fishingVisualGroup.visible = false;
+  root.add(fishingVisualGroup);
+
+  const rodPivot = new THREE.Group();
+  rodPivot.position.set(12.66, 0.64, -2.0);
+  rodPivot.rotation.z = -1.04; // tilts bamboo rod gracefully through (12.85, 0.72, -2.0) out over pond
+  fishingVisualGroup.add(rodPivot);
+
+  const rodGripMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x6b4426 }));
+  const rodBambooMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xb7cc58 }));
+  const rodTipMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xe6f08c }));
+
+  const rodGrip = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.024, 0.028, 0.34, 6)), rodGripMat);
+  rodGrip.position.set(0, 0.06, 0);
+  rodGrip.castShadow = false;
+
+  const rodPole = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.01, 0.022, 1.56, 6)), rodBambooMat);
+  rodPole.position.set(0, 0.96, 0);
+  rodPole.castShadow = false;
+
+  const rodTipSeg = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.006, 0.01, 0.32, 5)), rodTipMat);
+  rodTipSeg.position.set(0, 1.88, 0);
+  rodTipSeg.castShadow = false;
+
+  const rodTipAnchor = new THREE.Object3D();
+  rodTipAnchor.position.set(0, 2.04, 0);
+  rodPivot.add(rodGrip, rodPole, rodTipSeg, rodTipAnchor);
+
+  // Red-and-white bobber floating at (14.35, 0.036, -2.05)
+  const bobberBaseX = 14.35;
+  const bobberBaseY = 0.036;
+  const bobberBaseZ = -2.05;
+
+  const bobberGroup = new THREE.Group();
+  bobberGroup.position.set(bobberBaseX, bobberBaseY, bobberBaseZ);
+  fishingVisualGroup.add(bobberGroup);
+
+  const bobberRedMat = ownShared(
+    new THREE.MeshLambertMaterial({ color: 0xff3b3b, emissive: 0x8f1818, emissiveIntensity: 0.35 })
+  );
+  const bobberWhiteMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xfffaf2 }));
+  const bobberPinMat = ownShared(
+    new THREE.MeshLambertMaterial({ color: 0xffe45e, emissive: 0xffc830, emissiveIntensity: 0.7 })
+  );
+
+  const bobberTop = new THREE.Mesh(
+    ownShared(new THREE.SphereGeometry(0.075, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+    bobberRedMat
+  );
+  bobberTop.castShadow = false;
+  const bobberBottom = new THREE.Mesh(
+    ownShared(new THREE.SphereGeometry(0.075, 8, 5, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5)),
+    bobberWhiteMat
+  );
+  bobberBottom.castShadow = false;
+  const bobberPin = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.008, 0.011, 0.13, 5)), bobberPinMat);
+  bobberPin.position.set(0, 0.1, 0);
+  bobberPin.castShadow = false;
+  bobberGroup.add(bobberTop, bobberBottom, bobberPin);
+
+  // Delicate fishing line connecting rod tip to bobber pin (updated in-place with zero allocations!)
+  const fishingLinePositions = new Float32Array([14.2, 1.52, -2.0, bobberBaseX, bobberBaseY + 0.14, bobberBaseZ]);
+  const fishingLineGeo = ownShared(new THREE.BufferGeometry());
+  fishingLineGeo.setAttribute('position', new THREE.BufferAttribute(fishingLinePositions, 3));
+  const fishingLineMat = ownShared(
+    new THREE.LineBasicMaterial({ color: 0xe6faff, transparent: true, opacity: 0.78 })
+  );
+  const fishingLine = new THREE.Line(fishingLineGeo, fishingLineMat);
+  fishingLine.frustumCulled = false;
+  fishingVisualGroup.add(fishingLine);
+
+  // Subtle pale cyan expanding waiting water ring
+  const waitingRingMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xb8f9ff,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    })
+  );
+  waitingRingMat.userData.noDedupe = true;
+  const waitingRingMesh = new THREE.Mesh(ownShared(new THREE.RingGeometry(0.14, 0.21, 20)), waitingRingMat);
+  waitingRingMesh.rotation.x = -Math.PI / 2;
+  waitingRingMesh.position.set(bobberBaseX, 0.039, bobberBaseZ);
+  fishingVisualGroup.add(waitingRingMesh);
+
+  // Bright golden glowing bite splash rings (0xffdd57) + lively splash droplets!
+  const biteRingOuterMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xffdd57,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    })
+  );
+  biteRingOuterMat.userData.noDedupe = true;
+  const biteRingInnerMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff6b8,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  biteRingInnerMat.userData.noDedupe = true;
+
+  const biteRingOuter = new THREE.Mesh(ownShared(new THREE.RingGeometry(0.22, 0.4, 24)), biteRingOuterMat);
+  biteRingOuter.rotation.x = -Math.PI / 2;
+  biteRingOuter.position.set(bobberBaseX, 0.043, bobberBaseZ);
+  biteRingOuter.visible = false;
+
+  const biteRingInner = new THREE.Mesh(ownShared(new THREE.RingGeometry(0.12, 0.25, 20)), biteRingInnerMat);
+  biteRingInner.rotation.x = -Math.PI / 2;
+  biteRingInner.position.set(bobberBaseX, 0.045, bobberBaseZ);
+  biteRingInner.visible = false;
+  fishingVisualGroup.add(biteRingOuter, biteRingInner);
+
+  const biteDropletGeo = ownShared(new THREE.SphereGeometry(0.036, 5, 4));
+  const biteDropletMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff1a6,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    })
+  );
+  const biteDroplets: THREE.Mesh[] = [];
+  for (let i = 0; i < 4; i++) {
+    const drop = new THREE.Mesh(biteDropletGeo, biteDropletMat);
+    drop.visible = false;
+    fishingVisualGroup.add(drop);
+    biteDroplets.push(drop);
+  }
+
+  const rodTipWorldPos = new THREE.Vector3();
+  let fishingVisualPhase: FishingVisualPhase = 'idle';
+  let fishSimClock = 0;
 
   // Decorative floating lily pads & pink lotus blossoms
   const lilySpecs: [number, number, number, boolean][] = [
@@ -1291,12 +1587,12 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     [13.95, -0.75, 0.22, false],
   ];
   for (const [lx, lz, rad, hasLotus] of lilySpecs) {
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.018, 10), leafBrightMat);
-    pad.position.set(lx, 0.03, lz);
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.016, 10), leafBrightMat);
+    pad.position.set(lx, 0.039, lz);
     staticGroup.add(pad);
     if (hasLotus) {
       const lotus = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.1, 6), blossomPinkMat);
-      lotus.position.set(lx, 0.08, lz);
+      lotus.position.set(lx, 0.088, lz);
       lotus.rotation.x = Math.PI;
       staticGroup.add(lotus);
     }
@@ -1343,7 +1639,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   staticGroup.add(deckLantern);
   addSnow(1.34, 0.05, 0.36, 12.35, 0.12, -2.58);
 
-  // --- B. Phase 1 Bonsai & Flower Garden Terrace (x ∈ [+12.4, +16.9], z ∈ [+1.5, +5.2]) ---
+  // --- B. Phase 3 Dynamic 6-Slot Bonsai & Flower Garden Terrace (x ∈ [+12.4, +16.9], z ∈ [+1.5, +5.2]) ---
   // Zen gravel garden terrace pad
   addBox(4.5, 0.024, 3.75, 14.65, 0.012, 3.35, gravelMat, 0.015);
   // Subtle stone edging border around terrace
@@ -1365,53 +1661,690 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     addBox(0.08, 1.1, 0.08, rackX + 0.36, 0.55, rz, darkTimberMat, 0.01);
   }
 
-  // 4 Miniature Sculpted Bonsai Trees on the display rack!
-  const bonsaiSpecs: [number, number, number, THREE.Material, THREE.Material][] = [
-    [rackX - 0.36, 0.4, rackZ - 0.68, ceramicPotMat, leafDeepMat],
-    [rackX - 0.36, 0.4, rackZ + 0.68, clayPotMat, blossomPinkMat],
-    [rackX, 0.76, rackZ, ceramicPotMat, mapleRedMat],
-    [rackX + 0.36, 1.12, rackZ - 0.55, clayPotMat, leafBrightMat],
-    [rackX + 0.36, 1.12, rackZ + 0.55, ceramicPotMat, leafDeepMat],
-  ];
-  for (const [bx, by, bz, potMat, foliageMat] of bonsaiSpecs) {
-    const pot = new THREE.Mesh(optimizeRoundedBox(0.32, 0.12, 0.28, 1, 0.02), potMat);
-    pot.position.set(bx, by + 0.06, bz);
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.042, 0.28, 6), darkTimberMat);
-    trunk.position.set(bx, by + 0.22, bz);
-    trunk.rotation.z = 0.18;
-    const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), foliageMat);
-    crown1.scale.set(1.25, 0.72, 1.1);
-    crown1.position.set(bx - 0.04, by + 0.39, bz);
-    const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13, 0), foliageMat);
-    crown2.scale.set(1.1, 0.68, 1.1);
-    crown2.position.set(bx + 0.1, by + 0.33, bz + 0.08);
-    staticGroup.add(pot, trunk, crown1, crown2);
-  }
-
-  // Two Stone-Bordered Flowerbeds (north & south of bench) with colorful starter blooms
+  // Two Stone-Bordered Flowerbeds (north & south of bench) — plants rendered dynamically via syncGardenSlots()!
   const flowerBeds: [number, number][] = [
     [14.1, 2.08],
     [14.1, 4.62],
   ];
-  const flowerMats = [blossomPinkMat, marigoldMat, lavenderMat, creamFlowerMat];
-  flowerBeds.forEach(([fx, fz], bedIdx) => {
+  flowerBeds.forEach(([fx, fz]) => {
     addBox(2.2, 0.18, 0.84, fx, 0.09, fz, graniteMat, 0.025);
     addBox(1.96, 0.14, 0.62, fx, 0.13, fz, soilMat, 0.015);
-    for (let i = 0; i < 6; i++) {
-      const lx = fx - 0.78 + i * 0.31;
-      const lz = fz + (i % 2 === 0 ? -0.12 : 0.12);
-      const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.12, 0), i % 2 === 0 ? leafBrightMat : leafDeepMat);
-      bush.scale.set(1.1, 0.75, 1.1);
-      bush.position.set(lx, 0.25, lz);
-      const petal = new THREE.Mesh(
-        new THREE.SphereGeometry(0.06, 6, 5),
-        flowerMats[(i + bedIdx * 2) % flowerMats.length]
-      );
-      petal.position.set(lx, 0.34, lz);
-      staticGroup.add(bush, petal);
-    }
     addSnow(1.94, 0.06, 0.6, fx, 0.22, fz);
   });
+
+  // Shared materials & primitives for the 6 dynamic bonsai/flower slots (MeshLambertMaterial, castShadow = false, ZERO PointLights!)
+  const gardenSoilDryMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x5c3e29 }));
+  gardenSoilDryMat.userData.noDedupe = true;
+  const gardenSoilWetMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x2f1f14 }));
+  gardenSoilWetMat.userData.noDedupe = true;
+
+  const gardenBarkMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x5a3924 }));
+  const gardenBarkDarkMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x42291a }));
+  const gardenLeafDeepMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x2f7c46 }));
+  const gardenLeafBrightMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x56b858 }));
+  const sakuraPinkMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xf79bc1 }));
+  const sakuraSoftMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xffcfe4 }));
+  const sunflowerStemMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x3b8f42 }));
+  const sunflowerLeafMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x4fb352 }));
+  const sunflowerPetalMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xffd147 }));
+  const sunflowerAmberMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xeba11c }));
+  const sunflowerCoreMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x4e2d18 }));
+  const mapleCrimsonMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xe85d43 }));
+  const mapleSunlitMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xff8152 }));
+  const mapleDeepMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xb83524 }));
+  const succulentJadeMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x6ee09c }));
+  const succulentOuterMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x49bf7d }));
+  const succulentDewMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xb4fad1 }));
+  const succulentTipMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xf0a698 }));
+  const orchidLeafMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x25695b }));
+  const orchidStemMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x35826c }));
+
+  // Glowing emissive Moon Orchid materials (boosts to emissiveIntensity 3.6 during Blackout / Blood Moon — ZERO PointLights!)
+  const moonOrchidPetalMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xc2fbff,
+      emissive: 0x62f2ff,
+      emissiveIntensity: 1.45,
+    })
+  );
+  moonOrchidPetalMat.userData.noDedupe = true;
+  const moonOrchidHeartMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xe4c4ff,
+      emissive: 0x9c66ff,
+      emissiveIntensity: 1.25,
+    })
+  );
+  moonOrchidHeartMat.userData.noDedupe = true;
+
+  // Shimmering petal/sparkle indicator material for blooming Stage 3 slots
+  const bloomSparkleMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xfff5d4,
+      emissive: 0xffc6e0,
+      emissiveIntensity: 2.1,
+    })
+  );
+  bloomSparkleMat.userData.noDedupe = true;
+
+  const gardenPotSoilGeo = ownShared(new THREE.BoxGeometry(0.32, 0.032, 0.28));
+  const gardenBedSoilSmallGeo = ownShared(new THREE.CylinderGeometry(0.31, 0.35, 0.045, 10));
+  const gardenBedSoilWideGeo = ownShared(new THREE.CylinderGeometry(0.42, 0.46, 0.045, 10));
+  const gardenStemThinGeo = ownShared(new THREE.CylinderGeometry(0.014, 0.02, 0.16, 5));
+  const gardenTrunkSegGeo = ownShared(new THREE.CylinderGeometry(0.024, 0.038, 0.22, 6));
+  const gardenBranchGeo = ownShared(new THREE.CylinderGeometry(0.014, 0.022, 0.18, 5));
+  const gardenCloudGeo = ownShared(new THREE.DodecahedronGeometry(0.135, 0));
+  const gardenLeafFlatGeo = ownShared(new THREE.SphereGeometry(0.078, 6, 5));
+  const gardenPetalGeo = ownShared(new THREE.SphereGeometry(0.048, 6, 4));
+  const gardenDiskGeo = ownShared(new THREE.CylinderGeometry(0.095, 0.095, 0.036, 10));
+  const gardenSuccPetalGeo = ownShared(new THREE.ConeGeometry(0.045, 0.11, 5));
+  const gardenSparkleGeo = ownShared(new THREE.OctahedronGeometry(0.048, 0));
+
+  const rackSlotHitGeo = ownShared(new THREE.BoxGeometry(0.52, 0.72, 0.56));
+  const bedSlotSmallHitGeo = ownShared(new THREE.BoxGeometry(0.94, 0.86, 0.84));
+  const bedSlotWideHitGeo = ownShared(new THREE.BoxGeometry(1.52, 0.88, 0.88));
+
+  interface GardenSlotVisual {
+    id: string;
+    index: number;
+    kind: 'rack' | 'bed';
+    soilMesh: THREE.Mesh;
+    plantPivot: THREE.Group;
+    plantGroup: THREE.Group;
+    bloomSparkle: THREE.Group;
+    hitbox: THREE.Mesh;
+    lastFullSig: string;
+    lastPlantSig: string;
+    stage: 0 | 1 | 2 | 3;
+    speciesId: GardenSpeciesId | null;
+    bouncePhase: number;
+    sparkleBaseY: number;
+  }
+
+  const gardenSlotVisuals = new Map<string, GardenSlotVisual>();
+  const gardenSlotHitboxes = new Map<string, THREE.Mesh>();
+
+  const gardenDynamicGroup = new THREE.Group();
+  gardenDynamicGroup.name = 'SafeHouseGardenDynamic';
+  gardenDynamicGroup.userData.noMerge = true;
+  root.add(gardenDynamicGroup);
+
+  for (const def of GARDEN_SLOT_DEFS) {
+    const gx = def.worldX;
+    const gy = def.worldY;
+    const gz = def.worldZ;
+
+    let soilMesh: THREE.Mesh;
+    let plantAnchorY: number;
+    let hitbox: THREE.Mesh;
+
+    if (def.kind === 'rack') {
+      // Static decorative ceramic/clay bonsai pot + thin rim seated cleanly on cedar shelf
+      const potMat = def.index % 2 === 0 ? ceramicPotMat : clayPotMat;
+      const potBody = new THREE.Mesh(optimizeRoundedBox(0.38, 0.115, 0.34, 1, 0.02), potMat);
+      potBody.position.set(gx, gy + 0.058, gz);
+      potBody.castShadow = false;
+      potBody.receiveShadow = true;
+      const potRim = new THREE.Mesh(optimizeRoundedBox(0.42, 0.026, 0.38, 1, 0.01), potMat);
+      potRim.position.set(gx, gy + 0.116, gz);
+      potRim.castShadow = false;
+      potRim.receiveShadow = true;
+      staticGroup.add(potBody, potRim);
+
+      soilMesh = new THREE.Mesh(gardenPotSoilGeo, gardenSoilDryMat);
+      soilMesh.position.set(gx, gy + 0.122, gz);
+      soilMesh.castShadow = false;
+      soilMesh.receiveShadow = true;
+      soilMesh.userData.noMerge = true;
+
+      plantAnchorY = gy + 0.132;
+
+      hitbox = new THREE.Mesh(rackSlotHitGeo, invisibleHitMat);
+      hitbox.position.set(gx, gy + 0.36, gz);
+    } else {
+      const isSouthMain = def.id === 'garden_5';
+      soilMesh = new THREE.Mesh(
+        isSouthMain ? gardenBedSoilWideGeo : gardenBedSoilSmallGeo,
+        gardenSoilDryMat
+      );
+      soilMesh.position.set(gx, gy + 0.018, gz);
+      soilMesh.castShadow = false;
+      soilMesh.receiveShadow = true;
+      soilMesh.userData.noMerge = true;
+
+      plantAnchorY = gy + 0.036;
+
+      hitbox = new THREE.Mesh(isSouthMain ? bedSlotWideHitGeo : bedSlotSmallHitGeo, invisibleHitMat);
+      hitbox.position.set(gx, gy + 0.44, gz);
+    }
+
+    hitbox.name = `garden_slot_hitbox_${def.id}`;
+    hitbox.userData.noMerge = true;
+
+    const plantPivot = new THREE.Group();
+    plantPivot.position.set(gx, plantAnchorY, gz);
+    plantPivot.userData.noMerge = true;
+
+    const plantGroup = new THREE.Group();
+    plantGroup.name = `garden_plant_${def.id}`;
+    plantPivot.add(plantGroup);
+
+    // Gentle shimmering floating petal/sparkle pair above blooming Stage 3 plants
+    const bloomSparkle = new THREE.Group();
+    const sparkleBaseY = plantAnchorY + (def.kind === 'rack' ? 0.56 : 0.68);
+    bloomSparkle.position.set(gx, sparkleBaseY, gz);
+    bloomSparkle.visible = false;
+    bloomSparkle.userData.noMerge = true;
+
+    const sp1 = new THREE.Mesh(gardenSparkleGeo, bloomSparkleMat);
+    sp1.position.set(0.14, 0.04, 0.08);
+    sp1.scale.set(0.85, 1.35, 0.85);
+    sp1.castShadow = false;
+    const sp2 = new THREE.Mesh(gardenSparkleGeo, bloomSparkleMat);
+    sp2.position.set(-0.13, -0.02, -0.09);
+    sp2.scale.set(0.68, 1.1, 0.68);
+    sp2.castShadow = false;
+    bloomSparkle.add(sp1, sp2);
+
+    gardenDynamicGroup.add(soilMesh, plantPivot, bloomSparkle, hitbox);
+    gardenSlotHitboxes.set(def.id, hitbox);
+    gardenSlotVisuals.set(def.id, {
+      id: def.id,
+      index: def.index,
+      kind: def.kind,
+      soilMesh,
+      plantPivot,
+      plantGroup,
+      bloomSparkle,
+      hitbox,
+      lastFullSig: '__init__',
+      lastPlantSig: '__init__',
+      stage: 0,
+      speciesId: null,
+      bouncePhase: 0,
+      sparkleBaseY,
+    });
+  }
+
+  const addGardenPart = (
+    parent: THREE.Group,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    sx = 1,
+    sy = 1,
+    sz = 1,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ): void => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    if (sx !== 1 || sy !== 1 || sz !== 1) m.scale.set(sx, sy, sz);
+    if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+    m.castShadow = false;
+    m.receiveShadow = true;
+    parent.add(m);
+  };
+
+  const rebuildGardenPlantGroup = (
+    plantGroup: THREE.Group,
+    speciesId: GardenSpeciesId | null,
+    stage: 0 | 1 | 2 | 3,
+    kind: 'rack' | 'bed',
+    slotIndex: number
+  ): void => {
+    disposeSceneChildren(plantGroup);
+    if (!speciesId || stage === 0) return;
+
+    const sc = kind === 'bed' ? 1.18 : 0.96;
+
+    if (stage === 1) {
+      // Stage 1 (幼苗): tender green shoot (or baby jade rosette for succulent)
+      if (speciesId === 'succulent_jade') {
+        for (let p = 0; p < 5; p++) {
+          const ang = (p / 5) * Math.PI * 2 + slotIndex * 0.4;
+          addGardenPart(
+            plantGroup,
+            gardenSuccPetalGeo,
+            p % 2 === 0 ? succulentJadeMat : succulentOuterMat,
+            Math.cos(ang) * 0.045 * sc,
+            0.045 * sc,
+            Math.sin(ang) * 0.045 * sc,
+            0.78 * sc,
+            0.68 * sc,
+            0.78 * sc,
+            Math.sin(ang) * 0.55,
+            0,
+            -Math.cos(ang) * 0.55
+          );
+        }
+      } else {
+        const isWoody = speciesId === 'sakura_bonsai' || speciesId === 'red_maple';
+        addGardenPart(
+          plantGroup,
+          gardenStemThinGeo,
+          isWoody ? gardenBarkMat : sproutStemMat,
+          0,
+          0.07 * sc,
+          0,
+          sc,
+          0.85 * sc,
+          sc,
+          0,
+          0,
+          isWoody ? 0.14 : 0
+        );
+        const yaw = slotIndex * 0.9;
+        const c = Math.cos(yaw);
+        const s = Math.sin(yaw);
+        const leafMat =
+          speciesId === 'moon_orchid'
+            ? orchidLeafMat
+            : speciesId === 'red_maple'
+              ? mapleSunlitMat
+              : sproutLeafMat;
+        addGardenPart(
+          plantGroup,
+          gardenLeafFlatGeo,
+          leafMat,
+          c * 0.055 * sc,
+          0.135 * sc,
+          s * 0.055 * sc,
+          1.1 * sc,
+          0.42 * sc,
+          0.72 * sc,
+          0,
+          -yaw,
+          -0.25
+        );
+        addGardenPart(
+          plantGroup,
+          gardenLeafFlatGeo,
+          leafMat,
+          -c * 0.052 * sc,
+          0.125 * sc,
+          -s * 0.052 * sc,
+          1.05 * sc,
+          0.42 * sc,
+          0.72 * sc,
+          0,
+          -yaw,
+          0.25
+        );
+      }
+      mergeStaticSubtree(plantGroup);
+      return;
+    }
+
+    if (stage === 2) {
+      // Stage 2 (含苞): sculpted miniature trunk/stems with budding foliage & species-tinted buds
+      if (speciesId === 'sakura_bonsai' || speciesId === 'red_maple') {
+        const budMat = speciesId === 'sakura_bonsai' ? sakuraPinkMat : mapleCrimsonMat;
+        addGardenPart(plantGroup, gardenTrunkSegGeo, gardenBarkMat, 0, 0.1 * sc, 0, 0.9 * sc, sc, 0.9 * sc, 0.08, 0, 0.22);
+        addGardenPart(plantGroup, gardenBranchGeo, gardenBarkDarkMat, -0.05 * sc, 0.22 * sc, 0.02 * sc, 0.85 * sc, 0.85 * sc, 0.85 * sc, -0.1, 0, -0.35);
+        addGardenPart(plantGroup, gardenCloudGeo, gardenLeafDeepMat, -0.06 * sc, 0.29 * sc, 0.02 * sc, 1.0 * sc, 0.65 * sc, 0.92 * sc);
+        addGardenPart(plantGroup, gardenCloudGeo, gardenLeafBrightMat, 0.07 * sc, 0.24 * sc, -0.03 * sc, 0.72 * sc, 0.58 * sc, 0.72 * sc);
+        // Tiny colored buds hinting at upcoming bloom
+        addGardenPart(plantGroup, gardenPetalGeo, budMat, -0.11 * sc, 0.34 * sc, 0.06 * sc, 0.9 * sc, 0.9 * sc, 0.9 * sc);
+        addGardenPart(plantGroup, gardenPetalGeo, budMat, 0.08 * sc, 0.29 * sc, -0.05 * sc, 0.85 * sc, 0.85 * sc, 0.85 * sc);
+      } else if (speciesId === 'sunflower') {
+        addGardenPart(plantGroup, gardenStemThinGeo, sunflowerStemMat, 0, 0.16 * sc, 0, 1.25 * sc, 2.0 * sc, 1.25 * sc);
+        addGardenPart(plantGroup, gardenLeafFlatGeo, sunflowerLeafMat, 0.08 * sc, 0.14 * sc, 0.04 * sc, 1.25 * sc, 0.38 * sc, 0.85 * sc, 0.2, 0.3, -0.3);
+        addGardenPart(plantGroup, gardenLeafFlatGeo, sunflowerLeafMat, -0.08 * sc, 0.2 * sc, -0.03 * sc, 1.15 * sc, 0.38 * sc, 0.82 * sc, -0.15, -0.4, 0.32);
+        addGardenPart(plantGroup, gardenCloudGeo, sunflowerPetalMat, 0, 0.34 * sc, 0, 0.68 * sc, 0.62 * sc, 0.68 * sc);
+      } else if (speciesId === 'succulent_jade') {
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2;
+          addGardenPart(
+            plantGroup,
+            gardenSuccPetalGeo,
+            succulentOuterMat,
+            Math.cos(ang) * 0.085 * sc,
+            0.055 * sc,
+            Math.sin(ang) * 0.085 * sc,
+            1.1 * sc,
+            0.88 * sc,
+            1.1 * sc,
+            Math.sin(ang) * 0.72,
+            0,
+            -Math.cos(ang) * 0.72
+          );
+        }
+        for (let p = 0; p < 5; p++) {
+          const ang = (p / 5) * Math.PI * 2 + 0.35;
+          addGardenPart(
+            plantGroup,
+            gardenSuccPetalGeo,
+            succulentJadeMat,
+            Math.cos(ang) * 0.042 * sc,
+            0.088 * sc,
+            Math.sin(ang) * 0.042 * sc,
+            0.85 * sc,
+            0.78 * sc,
+            0.85 * sc,
+            Math.sin(ang) * 0.38,
+            0,
+            -Math.cos(ang) * 0.38
+          );
+        }
+      } else {
+        // moon_orchid budding: glossy basal leaves + arching stem with glowing cyan buds
+        for (let l = 0; l < 3; l++) {
+          const ang = (l / 3) * Math.PI * 2 + 0.4;
+          addGardenPart(
+            plantGroup,
+            gardenLeafFlatGeo,
+            orchidLeafMat,
+            Math.cos(ang) * 0.08 * sc,
+            0.06 * sc,
+            Math.sin(ang) * 0.08 * sc,
+            1.35 * sc,
+            0.3 * sc,
+            0.65 * sc,
+            Math.sin(ang) * 0.35,
+            -ang,
+            -Math.cos(ang) * 0.35
+          );
+        }
+        addGardenPart(plantGroup, gardenStemThinGeo, orchidStemMat, -0.02 * sc, 0.16 * sc, 0, 0.8 * sc, 2.0 * sc, 0.8 * sc, 0.1, 0, 0.24);
+        addGardenPart(plantGroup, gardenPetalGeo, moonOrchidPetalMat, -0.06 * sc, 0.31 * sc, 0.02 * sc, 0.9 * sc, 1.15 * sc, 0.9 * sc);
+        addGardenPart(plantGroup, gardenPetalGeo, moonOrchidHeartMat, -0.03 * sc, 0.24 * sc, -0.02 * sc, 0.75 * sc, 0.95 * sc, 0.75 * sc);
+      }
+      mergeStaticSubtree(plantGroup);
+      return;
+    }
+
+    // ==================== STAGE 3 (盛放 BLOOMING): 5 ICONIC 3D SPECIES SILHOUETTES ====================
+    if (speciesId === 'sakura_bonsai') {
+      // Gnarled dark-wood bonsai trunk crowned with lush pink sakura blossom clouds (0xf79bc1)
+      addGardenPart(plantGroup, gardenTrunkSegGeo, gardenBarkDarkMat, 0.02 * sc, 0.1 * sc, 0, 1.25 * sc, 1.05 * sc, 1.2 * sc, 0.08, 0, 0.34);
+      addGardenPart(plantGroup, gardenTrunkSegGeo, gardenBarkMat, -0.04 * sc, 0.24 * sc, 0.02 * sc, 0.95 * sc, 1.05 * sc, 0.95 * sc, -0.1, 0, -0.32);
+      addGardenPart(plantGroup, gardenBranchGeo, gardenBarkMat, 0.07 * sc, 0.26 * sc, -0.04 * sc, 0.9 * sc, 1.05 * sc, 0.9 * sc, -0.18, 0, -0.68);
+      addGardenPart(plantGroup, gardenBranchGeo, gardenBarkDarkMat, -0.09 * sc, 0.34 * sc, 0.04 * sc, 0.82 * sc, 0.92 * sc, 0.82 * sc, 0.14, 0, 0.58);
+
+      // Lush layered sakura pink clouds + sunlit soft-pink highlights
+      addGardenPart(plantGroup, gardenCloudGeo, sakuraPinkMat, -0.06 * sc, 0.43 * sc, 0.02 * sc, 1.48 * sc, 0.84 * sc, 1.32 * sc, 0, 0.4, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, sakuraSoftMat, -0.09 * sc, 0.49 * sc, 0.06 * sc, 1.02 * sc, 0.68 * sc, 0.98 * sc, 0, 1.1, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, sakuraPinkMat, 0.14 * sc, 0.35 * sc, -0.05 * sc, 1.18 * sc, 0.74 * sc, 1.08 * sc, 0, 0.9, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, sakuraSoftMat, 0.16 * sc, 0.4 * sc, -0.02 * sc, 0.78 * sc, 0.56 * sc, 0.78 * sc, 0, 1.7, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, sakuraPinkMat, -0.16 * sc, 0.37 * sc, 0.09 * sc, 0.96 * sc, 0.66 * sc, 0.94 * sc, 0, 2.2, 0);
+
+      // Fallen sakura petals resting gently on soil
+      addGardenPart(plantGroup, gardenPetalGeo, sakuraSoftMat, 0.11 * sc, 0.014, 0.08 * sc, 0.65, 0.25, 0.65);
+      addGardenPart(plantGroup, gardenPetalGeo, sakuraPinkMat, -0.09 * sc, 0.014, -0.07 * sc, 0.58, 0.25, 0.58);
+    } else if (speciesId === 'sunflower') {
+      // Tall leafy stalks crowned with bright golden sunflower ray disks (0xffd147) + dark brown seed center
+      const stalks: Array<[number, number, number, number]> =
+        kind === 'bed'
+          ? [
+              [0, 0, 0.54, 1.05],
+              [-0.17, 0.08, 0.43, 0.84],
+              [0.18, -0.07, 0.46, 0.88],
+            ]
+          : [
+              [-0.04, 0.01, 0.47, 0.96],
+              [0.1, -0.05, 0.37, 0.76],
+            ];
+
+      for (const [sx, sz, h, headScale] of stalks) {
+        const hs = headScale * sc;
+        const height = h * sc;
+        addGardenPart(plantGroup, gardenStemThinGeo, sunflowerStemMat, sx * sc, height * 0.5, sz * sc, 1.35 * sc, height / 0.16, 1.35 * sc);
+        // Broad leafy pairs along stalk
+        addGardenPart(
+          plantGroup,
+          gardenLeafFlatGeo,
+          sunflowerLeafMat,
+          (sx + 0.085) * sc,
+          height * 0.42,
+          (sz + 0.03) * sc,
+          1.35 * hs,
+          0.36 * hs,
+          0.88 * hs,
+          0.2,
+          0.35,
+          -0.36
+        );
+        addGardenPart(
+          plantGroup,
+          gardenLeafFlatGeo,
+          sunflowerLeafMat,
+          (sx - 0.085) * sc,
+          height * 0.58,
+          (sz - 0.025) * sc,
+          1.28 * hs,
+          0.36 * hs,
+          0.84 * hs,
+          -0.18,
+          -0.4,
+          0.36
+        );
+
+        // Sunflower blossom tilted toward SW camera (-X, +Z) so golden disk gleams brightly!
+        const headGroup = new THREE.Group();
+        headGroup.position.set(sx * sc, height + 0.03 * hs, sz * sc);
+        headGroup.rotation.set(0.45, -0.68, 0.15);
+
+        const core = new THREE.Mesh(gardenDiskGeo, sunflowerCoreMat);
+        core.rotation.x = Math.PI / 2;
+        core.scale.set(0.88 * hs, 0.95 * hs, 0.88 * hs);
+        core.castShadow = false;
+        headGroup.add(core);
+
+        const innerRing = new THREE.Mesh(gardenDiskGeo, sunflowerAmberMat);
+        innerRing.rotation.x = Math.PI / 2;
+        innerRing.position.z = -0.012 * hs;
+        innerRing.scale.set(1.12 * hs, 0.65 * hs, 1.12 * hs);
+        innerRing.castShadow = false;
+        headGroup.add(innerRing);
+
+        for (let r = 0; r < 9; r++) {
+          const ang = (r / 9) * Math.PI * 2;
+          const ray = new THREE.Mesh(gardenPetalGeo, sunflowerPetalMat);
+          ray.position.set(Math.cos(ang) * 0.125 * hs, Math.sin(ang) * 0.125 * hs, -0.008 * hs);
+          ray.rotation.z = ang;
+          ray.scale.set(1.48 * hs, 0.72 * hs, 0.34 * hs);
+          ray.castShadow = false;
+          headGroup.add(ray);
+        }
+
+        plantGroup.add(headGroup);
+      }
+    } else if (speciesId === 'red_maple') {
+      // Sculpted zen trunk crowned with tiered fiery crimson maple foliage pads (0xe85d43)
+      addGardenPart(plantGroup, gardenTrunkSegGeo, gardenBarkDarkMat, -0.02 * sc, 0.1 * sc, 0, 1.3 * sc, 1.05 * sc, 1.25 * sc, -0.06, 0, -0.34);
+      addGardenPart(plantGroup, gardenTrunkSegGeo, gardenBarkMat, 0.04 * sc, 0.25 * sc, 0, 0.98 * sc, 1.12 * sc, 0.98 * sc, 0.08, 0, 0.28);
+      addGardenPart(plantGroup, gardenBranchGeo, gardenBarkMat, -0.08 * sc, 0.28 * sc, 0.03 * sc, 0.85 * sc, 1.1 * sc, 0.85 * sc, 0.12, 0, 0.76);
+      addGardenPart(plantGroup, gardenBranchGeo, gardenBarkDarkMat, 0.1 * sc, 0.21 * sc, -0.03 * sc, 0.85 * sc, 0.95 * sc, 0.85 * sc, -0.1, 0, -0.78);
+
+      // Tiered flat crimson maple pads (low-right, mid-left, dramatic apex crown)
+      addGardenPart(plantGroup, gardenCloudGeo, mapleDeepMat, 0.16 * sc, 0.26 * sc, -0.04 * sc, 1.22 * sc, 0.48 * sc, 1.05 * sc, 0, 0.5, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, mapleCrimsonMat, 0.17 * sc, 0.3 * sc, -0.03 * sc, 0.96 * sc, 0.42 * sc, 0.88 * sc, 0, 1.2, 0);
+
+      addGardenPart(plantGroup, gardenCloudGeo, mapleCrimsonMat, -0.15 * sc, 0.35 * sc, 0.05 * sc, 1.28 * sc, 0.5 * sc, 1.1 * sc, 0, 0.8, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, mapleSunlitMat, -0.15 * sc, 0.39 * sc, 0.06 * sc, 0.92 * sc, 0.38 * sc, 0.84 * sc, 0, 1.9, 0);
+
+      addGardenPart(plantGroup, gardenCloudGeo, mapleCrimsonMat, 0.01 * sc, 0.46 * sc, 0, 1.52 * sc, 0.54 * sc, 1.28 * sc, 0, 0.3, 0);
+      addGardenPart(plantGroup, gardenCloudGeo, mapleSunlitMat, 0.02 * sc, 0.51 * sc, 0.02 * sc, 1.08 * sc, 0.42 * sc, 0.96 * sc, 0, 1.5, 0);
+    } else if (speciesId === 'succulent_jade') {
+      // Plump geometric jade-green succulent rosette cluster (0x6ee09c) + cute side baby rosettes
+      const buildRosette = (rx: number, ry: number, rz: number, rScale: number) => {
+        // Outer fleshy petal ring
+        for (let p = 0; p < 7; p++) {
+          const ang = (p / 7) * Math.PI * 2 + rx * 4;
+          addGardenPart(
+            plantGroup,
+            gardenSuccPetalGeo,
+            succulentOuterMat,
+            rx + Math.cos(ang) * 0.115 * rScale,
+            ry + 0.055 * rScale,
+            rz + Math.sin(ang) * 0.115 * rScale,
+            1.28 * rScale,
+            1.02 * rScale,
+            1.28 * rScale,
+            Math.sin(ang) * 0.84,
+            0,
+            -Math.cos(ang) * 0.84
+          );
+        }
+        // Mid jade petal ring
+        for (let p = 0; p < 6; p++) {
+          const ang = (p / 6) * Math.PI * 2 + 0.35 + rz * 3;
+          addGardenPart(
+            plantGroup,
+            gardenSuccPetalGeo,
+            succulentJadeMat,
+            rx + Math.cos(ang) * 0.068 * rScale,
+            ry + 0.095 * rScale,
+            rz + Math.sin(ang) * 0.068 * rScale,
+            1.1 * rScale,
+            0.92 * rScale,
+            1.1 * rScale,
+            Math.sin(ang) * 0.52,
+            0,
+            -Math.cos(ang) * 0.52
+          );
+        }
+        // Dew-jade plump center crown + tiny blush tip
+        addGardenPart(
+          plantGroup,
+          gardenPetalGeo,
+          succulentDewMat,
+          rx,
+          ry + 0.125 * rScale,
+          rz,
+          1.15 * rScale,
+          1.05 * rScale,
+          1.15 * rScale
+        );
+        addGardenPart(
+          plantGroup,
+          gardenPetalGeo,
+          succulentTipMat,
+          rx,
+          ry + 0.155 * rScale,
+          rz,
+          0.52 * rScale,
+          0.45 * rScale,
+          0.52 * rScale
+        );
+      };
+
+      buildRosette(0, 0, 0, 1.08 * sc);
+      buildRosette(-0.14 * sc, -0.01, 0.1 * sc, 0.62 * sc);
+      buildRosette(0.14 * sc, -0.01, -0.08 * sc, 0.58 * sc);
+      if (kind === 'bed') {
+        buildRosette(0.11 * sc, -0.01, 0.13 * sc, 0.54 * sc);
+      }
+    } else {
+      // moon_orchid: slender arched stalks bearing glowing emissive cyan-violet orchid blooms (ZERO PointLights!)
+      for (let l = 0; l < 5; l++) {
+        const ang = (l / 5) * Math.PI * 2 + 0.25;
+        addGardenPart(
+          plantGroup,
+          gardenLeafFlatGeo,
+          orchidLeafMat,
+          Math.cos(ang) * 0.105 * sc,
+          0.055 * sc,
+          Math.sin(ang) * 0.105 * sc,
+          1.55 * sc,
+          0.28 * sc,
+          0.66 * sc,
+          Math.sin(ang) * 0.42,
+          -ang,
+          -Math.cos(ang) * 0.42
+        );
+      }
+
+      const archAngles = kind === 'bed' ? [-0.6, 1.55, 3.65] : [-0.45, 2.35];
+      archAngles.forEach((az, idx) => {
+        const dirX = Math.cos(az);
+        const dirZ = Math.sin(az);
+        const hMult = (idx === 0 ? 1.08 : 0.94) * sc;
+
+        // Lower ascending stem segment
+        addGardenPart(
+          plantGroup,
+          gardenStemThinGeo,
+          orchidStemMat,
+          dirX * 0.03 * hMult,
+          0.16 * hMult,
+          dirZ * 0.03 * hMult,
+          0.75 * sc,
+          2.05 * hMult,
+          0.75 * sc,
+          dirZ * 0.22,
+          0,
+          -dirX * 0.22
+        );
+        // Upper gracefully arching stem segment
+        addGardenPart(
+          plantGroup,
+          gardenStemThinGeo,
+          orchidStemMat,
+          dirX * 0.115 * hMult,
+          0.37 * hMult,
+          dirZ * 0.115 * hMult,
+          0.65 * sc,
+          1.45 * hMult,
+          0.65 * sc,
+          dirZ * 0.62,
+          0,
+          -dirX * 0.62
+        );
+
+        // 3 cascading luminous cyan-violet orchid blooms per arched stem
+        const bloomOffsets: Array<[number, number, number]> = [
+          [0.09, 0.34, 0.92],
+          [0.165, 0.43, 1.04],
+          [0.215, 0.36, 0.85],
+        ];
+        for (const [rOut, yOut, bScale] of bloomOffsets) {
+          const bx = dirX * rOut * hMult;
+          const by = yOut * hMult;
+          const bz = dirZ * rOut * hMult;
+          const bs = bScale * sc;
+
+          // 3 star-shaped cyan glowing orchid petals
+          for (let p = 0; p < 3; p++) {
+            const pa = (p / 3) * Math.PI * 2 + az;
+            addGardenPart(
+              plantGroup,
+              gardenPetalGeo,
+              moonOrchidPetalMat,
+              bx + Math.cos(pa) * 0.044 * bs,
+              by + Math.sin(pa) * 0.036 * bs,
+              bz + Math.sin(pa) * 0.032 * bs,
+              1.18 * bs,
+              0.78 * bs,
+              0.68 * bs,
+              0.3,
+              pa,
+              0.2
+            );
+          }
+          // Glowing violet orchid heart
+          addGardenPart(
+            plantGroup,
+            gardenPetalGeo,
+            moonOrchidHeartMat,
+            bx,
+            by,
+            bz,
+            0.72 * bs,
+            0.72 * bs,
+            0.72 * bs
+          );
+        }
+      });
+    }
+
+    // Batch all meshes of this garden slot cleanly (2-4 draw calls per slot, ZERO PointLights!)
+    mergeStaticSubtree(plantGroup);
+  };
 
   // Cozy Wooden Garden Bench in Back Yard Bonsai Terrace (x = 13.7, z = 3.35, facing east toward bonsai rack)
   addBox(0.46, 0.08, 1.32, 13.7, 0.42, 3.35, timberMat, 0.015);
@@ -1457,8 +2390,10 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   pondHitbox.name = 'back_pond_preview_hitbox';
   pondHitbox.userData.noMerge = true;
 
-  const gardenHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.35, 3.65), invisibleHitMat);
-  gardenHitbox.position.set(14.65, 0.68, 3.35);
+  // Low base terrace hitbox (y ∈ [0, 0.14]) so clicking the gravel pad/open garden opens the modal
+  // while NEVER blocking raycasts to the 6 elevated individual gardenSlotHitboxes above it!
+  const gardenHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.45, 0.14, 3.7), invisibleHitMat);
+  gardenHitbox.position.set(14.65, 0.07, 3.35);
   gardenHitbox.name = 'back_garden_preview_hitbox';
   gardenHitbox.userData.noMerge = true;
 
@@ -1469,6 +2404,74 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   let currentHasPower = true;
   let currentCanopyClosed = false;
   let anyRipePlot = false;
+  let anyBloomingGarden = false;
+  let anyMoonOrchid = false;
+
+  const updateMoonOrchidGlow = (mode: WeatherVisualMode, t = 0): void => {
+    const isNightGlow = mode === 'blackout' || mode === 'blood_moon';
+    const pulse = Math.sin(t * 2.4) * (isNightGlow ? 0.28 : 0.14);
+    moonOrchidPetalMat.emissiveIntensity = (isNightGlow ? 3.6 : 1.45) + pulse;
+    moonOrchidHeartMat.emissiveIntensity = (isNightGlow ? 2.85 : 1.2) + pulse * 0.7;
+  };
+
+  const setFishingVisual = (phase: FishingVisualPhase): void => {
+    fishingVisualPhase = phase;
+    fishingVisualGroup.visible = phase !== 'idle';
+    waitingRingMesh.visible = phase === 'waiting';
+    biteRingOuter.visible = phase === 'bite';
+    biteRingInner.visible = phase === 'bite';
+    for (const drop of biteDroplets) {
+      drop.visible = phase === 'bite';
+    }
+    if (phase === 'waiting') {
+      rodPivot.rotation.z = -1.04;
+      bobberGroup.position.set(bobberBaseX, bobberBaseY, bobberBaseZ);
+      bobberGroup.rotation.set(0, 0, 0);
+    }
+  };
+
+  const syncGardenSlots = (slots: GardenSlotState[], weatherMode: WeatherVisualMode): void => {
+    let hasBlooming = false;
+    let hasOrchid = false;
+
+    for (const slot of slots) {
+      const visual = gardenSlotVisuals.get(slot.id);
+      if (!visual) continue;
+
+      if (slot.speciesId && slot.stage >= 3) hasBlooming = true;
+      if (slot.speciesId === 'moon_orchid' && slot.stage >= 2) hasOrchid = true;
+
+      const fullSig = `${slot.speciesId ?? 'none'}:${slot.stage}:${slot.wateredToday ? 1 : 0}`;
+      if (fullSig === visual.lastFullSig) continue;
+      visual.lastFullSig = fullSig;
+
+      visual.soilMesh.material = slot.wateredToday ? gardenSoilWetMat : gardenSoilDryMat;
+      visual.stage = slot.stage;
+      visual.speciesId = slot.speciesId;
+      visual.bloomSparkle.visible = slot.stage >= 3 && slot.speciesId !== null;
+
+      const plantSig = `${slot.speciesId ?? 'none'}:${slot.stage}`;
+      if (plantSig !== visual.lastPlantSig) {
+        visual.lastPlantSig = plantSig;
+        rebuildGardenPlantGroup(visual.plantGroup, slot.speciesId, slot.stage, visual.kind, visual.index);
+      }
+    }
+
+    anyBloomingGarden = hasBlooming;
+    anyMoonOrchid = hasOrchid;
+    updateMoonOrchidGlow(weatherMode);
+  };
+
+  const triggerGardenBounce = (slotId?: string): void => {
+    if (slotId) {
+      const visual = gardenSlotVisuals.get(slotId);
+      if (visual) visual.bouncePhase = 1.0;
+      return;
+    }
+    for (const visual of gardenSlotVisuals.values()) {
+      visual.bouncePhase = 1.0;
+    }
+  };
 
   const syncFarmPlots = (plots: FarmPlotState[], canopyClosed: boolean): void => {
     currentCanopyClosed = canopyClosed;
@@ -1533,29 +2536,50 @@ export function createSafeHouseYards(): SafeHouseYardsController {
       gardenLampMat.emissiveIntensity = 2.9;
     }
 
-    // Pond water mood palette by weather
+    // Pond water mood palette by weather (translucent so swimming koi stay crisply visible!)
     if (mode === 'blizzard') {
       pondWaterMat.color.setHex(0xbbeeff);
       pondWaterMat.emissive.setHex(0x4ba8cc);
       pondWaterMat.emissiveIntensity = 0.45;
+      pondWaterMat.opacity = 0.7;
       waterShimmerMat.color.setHex(0xe8fbff);
     } else if (mode === 'acid_rain') {
       pondWaterMat.color.setHex(0x6ee89a);
       pondWaterMat.emissive.setHex(0x2eb85c);
       pondWaterMat.emissiveIntensity = 0.72;
+      pondWaterMat.opacity = 0.6;
       waterShimmerMat.color.setHex(0xa8ffb8);
     } else if (mode === 'blood_moon') {
       pondWaterMat.color.setHex(0x6c4c70);
       pondWaterMat.emissive.setHex(0x521d38);
       pondWaterMat.emissiveIntensity = 0.52;
+      pondWaterMat.opacity = 0.62;
       waterShimmerMat.color.setHex(0xffa6b8);
     } else {
       pondWaterMat.color.setHex(0x9cf2f5);
       pondWaterMat.emissive.setHex(0x1b8aa3);
       pondWaterMat.emissiveIntensity = mode === 'blackout' ? 0.78 : 0.62;
+      pondWaterMat.opacity = 0.58;
       waterShimmerMat.color.setHex(0xc2fbff);
     }
+
+    updateMoonOrchidGlow(mode);
   };
+
+  const evalFishPos = (fish: PondFishActor, u: number, out: { x: number; z: number }): void => {
+    if (fish.kind === 'ellipse') {
+      out.x = fish.cx + Math.cos(u) * fish.rx;
+      out.z = fish.cz + Math.sin(u) * fish.rz;
+    } else if (fish.kind === 'figure8_x') {
+      out.x = fish.cx + Math.sin(u) * fish.rx;
+      out.z = fish.cz + Math.sin(u * 2) * fish.rz;
+    } else {
+      out.x = fish.cx + Math.sin(u * 2) * fish.rx;
+      out.z = fish.cz + Math.cos(u) * fish.rz;
+    }
+  };
+  const fishPosNow = { x: 0, z: 0 };
+  const fishPosAhead = { x: 0, z: 0 };
 
   const update = (dt: number, t: number): void => {
     if (!root.visible) return;
@@ -1565,6 +2589,89 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     waterShimmerMesh.rotation.z = t * 0.22;
     waterShimmerMat.opacity = (currentMode === 'blizzard' ? 0.14 : 0.22) + Math.sin(t * 2.1) * 0.06;
 
+    // Live swimming koi & fish school gliding smoothly below the spring water surface
+    const swimSpeedMult = currentMode === 'blizzard' ? 0.55 : fishingVisualPhase === 'bite' ? 1.45 : 1.0;
+    fishSimClock += dt * swimSpeedMult;
+    for (let i = 0; i < pondFishActors.length; i++) {
+      const fish = pondFishActors[i];
+      const u = fishSimClock * fish.speed + fish.phase;
+      const du = fish.speed >= 0 ? 0.05 : -0.05;
+      evalFishPos(fish, u, fishPosNow);
+      evalFishPos(fish, u + du, fishPosAhead);
+
+      // On bite, gently draw the golden koi slightly toward the bobber splash!
+      let fx = fishPosNow.x;
+      let fz = fishPosNow.z;
+      let vx = fishPosAhead.x - fishPosNow.x;
+      let vz = fishPosAhead.z - fishPosNow.z;
+      if (fishingVisualPhase === 'bite' && i === 1) {
+        const orbitAng = t * 4.6;
+        fx = bobberBaseX + Math.cos(orbitAng) * 0.34;
+        fz = bobberBaseZ + Math.sin(orbitAng) * 0.34;
+        vx = -Math.sin(orbitAng);
+        vz = Math.cos(orbitAng);
+      }
+
+      fish.group.position.set(fx, fish.yBase + Math.sin(t * 2.2 + fish.phase) * 0.003, fz);
+      fish.group.rotation.y = Math.atan2(vx, vz);
+      fish.tail.rotation.y = Math.sin(t * (fishingVisualPhase === 'bite' ? 14 : 7.5) + fish.phase) * 0.38;
+    }
+
+    // 3D Bamboo Fishing Rod, Floating Bobber & Bite Splash Ring animations
+    if (fishingVisualPhase !== 'idle') {
+      if (fishingVisualPhase === 'waiting') {
+        rodPivot.rotation.z = -1.04 + Math.sin(t * 1.4) * 0.014;
+        const bobY = bobberBaseY + Math.sin(t * 3.2) * 0.015;
+        bobberGroup.position.set(bobberBaseX, bobY, bobberBaseZ);
+        bobberGroup.rotation.set(Math.cos(t * 1.9) * 0.05, 0, Math.sin(t * 2.3) * 0.07);
+
+        const ringPhase = (t * 0.65) % 1;
+        const ringScale = 0.68 + ringPhase * 2.15;
+        waitingRingMesh.scale.set(ringScale, ringScale, 1);
+        waitingRingMat.opacity = (1 - ringPhase) * 0.52;
+      } else {
+        // BITE! Rod flexes downward + bobber plunges & jitters + bold golden splash rings pulse!
+        rodPivot.rotation.z = -1.2 + Math.sin(t * 26) * 0.048;
+        const jitterX = bobberBaseX + Math.cos(t * 28) * 0.032;
+        const jitterZ = bobberBaseZ + Math.sin(t * 33) * 0.032;
+        const plungeY = bobberBaseY - 0.034 + Math.sin(t * 30) * 0.024;
+        bobberGroup.position.set(jitterX, plungeY, jitterZ);
+        bobberGroup.rotation.set(Math.sin(t * 22) * 0.24, 0, Math.cos(t * 25) * 0.3);
+
+        const p1 = (t * 1.85) % 1;
+        const s1 = 0.72 + p1 * 2.35;
+        biteRingOuter.scale.set(s1, s1, 1);
+        biteRingOuterMat.opacity = (1 - p1) * 0.95;
+
+        const p2 = (t * 1.85 + 0.5) % 1;
+        const s2 = 0.62 + p2 * 2.05;
+        biteRingInner.scale.set(s2, s2, 1);
+        biteRingInnerMat.opacity = (1 - p2) * 0.9;
+
+        for (let i = 0; i < biteDroplets.length; i++) {
+          const dp = (t * 2.4 + i * 0.25) % 1;
+          const ang = (i / biteDroplets.length) * Math.PI * 2 + t * 1.4;
+          const rad = 0.1 + dp * 0.36;
+          const arcY = 0.04 + Math.sin(dp * Math.PI) * 0.26;
+          biteDroplets[i].position.set(bobberBaseX + Math.cos(ang) * rad, arcY, bobberBaseZ + Math.sin(ang) * rad);
+          const ds = 1.0 - dp * 0.55;
+          biteDroplets[i].scale.setScalar(ds);
+        }
+      }
+
+      // Keep taut fishing line anchored cleanly from flexing rod tip to bobber pin
+      rodPivot.updateMatrixWorld(true);
+      rodTipAnchor.getWorldPosition(rodTipWorldPos);
+      fishingVisualGroup.worldToLocal(rodTipWorldPos);
+      fishingLinePositions[0] = rodTipWorldPos.x;
+      fishingLinePositions[1] = rodTipWorldPos.y;
+      fishingLinePositions[2] = rodTipWorldPos.z;
+      fishingLinePositions[3] = bobberGroup.position.x;
+      fishingLinePositions[4] = bobberGroup.position.y + 0.14;
+      fishingLinePositions[5] = bobberGroup.position.z;
+      (fishingLineGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    }
+
     if (currentHasPower) {
       const lampBase = currentMode === 'blackout' ? 4.2 : 2.9;
       gardenLampMat.emissiveIntensity = lampBase + Math.sin(t * 2.3) * 0.18;
@@ -1573,6 +2680,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     if (anyRipePlot) {
       ripeBorderMat.emissiveIntensity = 1.35 + Math.sin(t * 2.8) * 0.42;
       ripeSparkleMat.emissiveIntensity = 2.0 + Math.sin(t * 3.4) * 0.45;
+    }
+
+    if (anyMoonOrchid) {
+      updateMoonOrchidGlow(currentMode, t);
+    }
+
+    if (anyBloomingGarden) {
+      bloomSparkleMat.emissiveIntensity = 1.85 + Math.sin(t * 3.1) * 0.45;
     }
 
     // Animate ripe Stage 3 golden sparkles, Q-elastic plot bounces & gentle crop breeze sway
@@ -1604,6 +2719,34 @@ export function createSafeHouseYards(): SafeHouseYardsController {
         visual.ripeSparkle.rotation.y = t * 1.8 + visual.index;
       }
     }
+
+    // Animate Backyard 6-Slot Bonsai & Flower Garden Q-elastic bounces, breeze sway & blooming sparkles
+    for (const visual of gardenSlotVisuals.values()) {
+      if (visual.bouncePhase > 0) {
+        visual.bouncePhase = Math.max(0, visual.bouncePhase - dt * 4.2);
+        const wave = Math.sin(visual.bouncePhase * Math.PI * 2) * visual.bouncePhase;
+        const scaleY = 1 + wave * 0.24;
+        const scaleXZ = 1 - wave * 0.11;
+        visual.plantPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+      } else {
+        visual.plantPivot.scale.set(1, 1, 1);
+      }
+
+      if (visual.stage === 3 && visual.speciesId !== 'succulent_jade') {
+        visual.plantPivot.rotation.z = Math.sin(t * 1.6 + visual.index * 1.1) * 0.036;
+        visual.plantPivot.rotation.x = Math.cos(t * 1.3 + visual.index * 0.8) * 0.02;
+      } else if (visual.stage === 2 && visual.speciesId !== 'succulent_jade') {
+        visual.plantPivot.rotation.z = Math.sin(t * 1.4 + visual.index * 1.1) * 0.018;
+        visual.plantPivot.rotation.x = 0;
+      } else {
+        visual.plantPivot.rotation.set(0, 0, 0);
+      }
+
+      if (visual.bloomSparkle.visible) {
+        visual.bloomSparkle.position.y = visual.sparkleBaseY + Math.sin(t * 2.2 + visual.index * 1.2) * 0.065;
+        visual.bloomSparkle.rotation.y = t * 1.35 + visual.index;
+      }
+    }
   };
 
   setWeatherAndPower('clear_pre', true);
@@ -1614,10 +2757,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     farmHitbox: farmToolsHitbox,
     farmToolsHitbox,
     farmPlotHitboxes,
+    gardenSlotHitboxes,
     pondHitbox,
     gardenHitbox,
     syncFarmPlots,
     triggerPlotBounce,
+    setFishingVisual,
+    syncGardenSlots,
+    triggerGardenBounce,
     setWeatherAndPower,
     update,
     dispose: () => {

@@ -72,6 +72,10 @@ type EventMap = {
   'open-farm-modal': string | undefined;
   'farm-changed': { plotId?: string; action: 'plant' | 'water' | 'harvest' | 'canopy' };
   'dog-interacted': { action: 'pet' | 'feed' };
+  'open-garden-modal': string | undefined;
+  'garden-changed': { slotId?: string; action: 'plant' | 'water' | 'bouquet' };
+  'fishing-state-changed': { phase: 'idle' | 'waiting' | 'bite'; caughtToday: number; limit: number };
+  'trigger-pond-cast': void;
 };
 
 type Handler<T> = (payload: T) => void;

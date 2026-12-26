@@ -1184,6 +1184,433 @@ class CozyAudioEngine {
       osc.stop(start + 0.195);
     });
   }
+
+  public playCastLine(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Light whistling bamboo rod cast whoosh
+    const whooshDur = 0.19;
+    const whooshNoise = ctx.createBufferSource();
+    whooshNoise.buffer = this.getNoiseBuffer(ctx);
+
+    const whooshBp = ctx.createBiquadFilter();
+    whooshBp.type = 'bandpass';
+    whooshBp.Q.setValueAtTime(3.2, now);
+    whooshBp.frequency.setValueAtTime(680, now);
+    whooshBp.frequency.exponentialRampToValueAtTime(2250, now + 0.085);
+    whooshBp.frequency.exponentialRampToValueAtTime(1120, now + whooshDur);
+
+    const whooshGain = ctx.createGain();
+    whooshGain.gain.setValueAtTime(0.001, now);
+    whooshGain.gain.linearRampToValueAtTime(0.085, now + 0.045);
+    whooshGain.gain.exponentialRampToValueAtTime(0.001, now + whooshDur);
+
+    whooshNoise.connect(whooshBp);
+    whooshBp.connect(whooshGain);
+    whooshGain.connect(out);
+    whooshNoise.start(now, Math.random() * 0.45, whooshDur + 0.02);
+
+    // Subtle airy whistling harmonic trailing the cast arc
+    const whistle = ctx.createOscillator();
+    const whistleGain = ctx.createGain();
+    whistle.type = 'sine';
+    whistle.frequency.setValueAtTime(520, now);
+    whistle.frequency.exponentialRampToValueAtTime(1380, now + 0.095);
+    whistle.frequency.exponentialRampToValueAtTime(960, now + 0.15);
+
+    whistleGain.gain.setValueAtTime(0.001, now);
+    whistleGain.gain.linearRampToValueAtTime(0.032, now + 0.055);
+    whistleGain.gain.exponentialRampToValueAtTime(0.001, now + 0.155);
+
+    whistle.connect(whistleGain);
+    whistleGain.connect(out);
+    whistle.start(now);
+    whistle.stop(now + 0.165);
+
+    // 2. Gentle water "plop" as bobber lands on the mountain spring surface
+    const plopStart = now + 0.21;
+
+    // Soft surface touch dip
+    const dipOsc = ctx.createOscillator();
+    const dipGain = ctx.createGain();
+    dipOsc.type = 'sine';
+    dipOsc.frequency.setValueAtTime(290, plopStart);
+    dipOsc.frequency.exponentialRampToValueAtTime(185, plopStart + 0.032);
+    dipGain.gain.setValueAtTime(0.001, plopStart);
+    dipGain.gain.linearRampToValueAtTime(0.082, plopStart + 0.007);
+    dipGain.gain.exponentialRampToValueAtTime(0.001, plopStart + 0.04);
+    dipOsc.connect(dipGain);
+    dipGain.connect(out);
+    dipOsc.start(plopStart);
+    dipOsc.stop(plopStart + 0.045);
+
+    // Classic cozy upward bubble "plop"
+    const bubbleStart = plopStart + 0.018;
+    const bubbleOsc = ctx.createOscillator();
+    const bubbleGain = ctx.createGain();
+    bubbleOsc.type = 'sine';
+    bubbleOsc.frequency.setValueAtTime(360, bubbleStart);
+    bubbleOsc.frequency.exponentialRampToValueAtTime(880, bubbleStart + 0.072);
+    bubbleGain.gain.setValueAtTime(0.001, bubbleStart);
+    bubbleGain.gain.linearRampToValueAtTime(0.125, bubbleStart + 0.012);
+    bubbleGain.gain.exponentialRampToValueAtTime(0.001, bubbleStart + 0.086);
+    bubbleOsc.connect(bubbleGain);
+    bubbleGain.connect(out);
+    bubbleOsc.start(bubbleStart);
+    bubbleOsc.stop(bubbleStart + 0.095);
+
+    // Tiny ripple droplet + mist tail
+    const rippleStart = plopStart + 0.075;
+    const rippleOsc = ctx.createOscillator();
+    const rippleGain = ctx.createGain();
+    rippleOsc.type = 'sine';
+    rippleOsc.frequency.setValueAtTime(680, rippleStart);
+    rippleOsc.frequency.exponentialRampToValueAtTime(1160, rippleStart + 0.048);
+    rippleGain.gain.setValueAtTime(0.001, rippleStart);
+    rippleGain.gain.linearRampToValueAtTime(0.048, rippleStart + 0.008);
+    rippleGain.gain.exponentialRampToValueAtTime(0.001, rippleStart + 0.056);
+    rippleOsc.connect(rippleGain);
+    rippleGain.connect(out);
+    rippleOsc.start(rippleStart);
+    rippleOsc.stop(rippleStart + 0.062);
+
+    const mistNoise = ctx.createBufferSource();
+    mistNoise.buffer = this.getNoiseBuffer(ctx);
+    const mistBp = ctx.createBiquadFilter();
+    mistBp.type = 'bandpass';
+    mistBp.Q.setValueAtTime(2.0, plopStart);
+    mistBp.frequency.setValueAtTime(1950, plopStart);
+    mistBp.frequency.exponentialRampToValueAtTime(1180, plopStart + 0.075);
+    const mistGain = ctx.createGain();
+    mistGain.gain.setValueAtTime(0.001, plopStart);
+    mistGain.gain.linearRampToValueAtTime(0.042, plopStart + 0.01);
+    mistGain.gain.exponentialRampToValueAtTime(0.001, plopStart + 0.078);
+    mistNoise.connect(mistBp);
+    mistBp.connect(mistGain);
+    mistGain.connect(out);
+    mistNoise.start(plopStart, Math.random() * 0.45, 0.09);
+  }
+
+  public playFishBite(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Exciting clear double water splash as the bobber plunges!
+    const splashes = [
+      { offset: 0, dur: 0.115, vol: 0.125, bpStart: 1350, bpPeak: 2650, dropF0: 440, dropF1: 980, tugF0: 185 },
+      { offset: 0.115, dur: 0.135, vol: 0.148, bpStart: 1620, bpPeak: 3250, dropF0: 540, dropF1: 1260, tugF0: 215 },
+    ];
+
+    for (const s of splashes) {
+      const start = now + s.offset;
+
+      const spray = ctx.createBufferSource();
+      spray.buffer = this.getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.65, start);
+      bp.frequency.setValueAtTime(s.bpStart, start);
+      bp.frequency.exponentialRampToValueAtTime(s.bpPeak, start + 0.032);
+      bp.frequency.exponentialRampToValueAtTime(1150, start + s.dur);
+
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, start);
+      nGain.gain.linearRampToValueAtTime(s.vol, start + 0.012);
+      nGain.gain.exponentialRampToValueAtTime(0.001, start + s.dur);
+
+      spray.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(out);
+      spray.start(start, Math.random() * 0.45, s.dur + 0.02);
+
+      // Bubbly splash chirp
+      const bubble = ctx.createOscillator();
+      const bGain = ctx.createGain();
+      bubble.type = 'sine';
+      bubble.frequency.setValueAtTime(s.dropF0, start + 0.01);
+      bubble.frequency.exponentialRampToValueAtTime(s.dropF1, start + 0.072);
+      bGain.gain.setValueAtTime(0.001, start + 0.01);
+      bGain.gain.linearRampToValueAtTime(0.095, start + 0.02);
+      bGain.gain.exponentialRampToValueAtTime(0.001, start + 0.085);
+      bubble.connect(bGain);
+      bGain.connect(out);
+      bubble.start(start + 0.01);
+      bubble.stop(start + 0.092);
+
+      // Tactile bobber-plunge tug
+      const tug = ctx.createOscillator();
+      const tugGain = ctx.createGain();
+      tug.type = 'triangle';
+      tug.frequency.setValueAtTime(s.tugF0, start);
+      tug.frequency.exponentialRampToValueAtTime(92, start + 0.065);
+      tugGain.gain.setValueAtTime(0.001, start);
+      tugGain.gain.linearRampToValueAtTime(0.095, start + 0.008);
+      tugGain.gain.exponentialRampToValueAtTime(0.001, start + 0.072);
+      tug.connect(tugGain);
+      tugGain.connect(out);
+      tug.start(start);
+      tug.stop(start + 0.08);
+    }
+
+    // 2. Bright metallic fishing-bell double chime (unmistakable reel-in cue!)
+    const bellStrikes = [
+      { offset: 0.052, freq: 1318.51, tail: 0.36, vol: 0.115 }, // E6
+      { offset: 0.168, freq: 1760.0, tail: 0.48, vol: 0.125 }, // A6
+    ];
+
+    for (const strike of bellStrikes) {
+      const start = now + strike.offset;
+
+      // Fundamental singing bell body
+      const fund = ctx.createOscillator();
+      const fundGain = ctx.createGain();
+      fund.type = 'sine';
+      fund.frequency.setValueAtTime(strike.freq, start);
+      fundGain.gain.setValueAtTime(0.001, start);
+      fundGain.gain.linearRampToValueAtTime(strike.vol, start + 0.005);
+      fundGain.gain.exponentialRampToValueAtTime(0.001, start + strike.tail);
+      fund.connect(fundGain);
+      fundGain.connect(out);
+      fund.start(start);
+      fund.stop(start + strike.tail + 0.02);
+
+      // Bright octave shimmer partial
+      const shimmer = ctx.createOscillator();
+      const shimmerGain = ctx.createGain();
+      shimmer.type = 'triangle';
+      shimmer.frequency.setValueAtTime(strike.freq * 2.004, start);
+      shimmerGain.gain.setValueAtTime(0.001, start);
+      shimmerGain.gain.linearRampToValueAtTime(strike.vol * 0.34, start + 0.004);
+      shimmerGain.gain.exponentialRampToValueAtTime(0.001, start + strike.tail * 0.62);
+      shimmer.connect(shimmerGain);
+      shimmerGain.connect(out);
+      shimmer.start(start);
+      shimmer.stop(start + strike.tail * 0.65);
+
+      // Crisp metallic brass bell overtone (2.756x partial)
+      const metal = ctx.createOscillator();
+      const metalGain = ctx.createGain();
+      metal.type = 'sine';
+      metal.frequency.setValueAtTime(strike.freq * 2.756, start);
+      metalGain.gain.setValueAtTime(0.001, start);
+      metalGain.gain.linearRampToValueAtTime(strike.vol * 0.22, start + 0.003);
+      metalGain.gain.exponentialRampToValueAtTime(0.001, start + strike.tail * 0.38);
+      metal.connect(metalGain);
+      metalGain.connect(out);
+      metal.start(start);
+      metal.stop(start + strike.tail * 0.42);
+    }
+  }
+
+  public playFishCatch(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Crisp celebratory water lift-out splash
+    const splashDur = 0.18;
+    const splashNoise = ctx.createBufferSource();
+    splashNoise.buffer = this.getNoiseBuffer(ctx);
+
+    const splashBp = ctx.createBiquadFilter();
+    splashBp.type = 'bandpass';
+    splashBp.Q.setValueAtTime(1.85, now);
+    splashBp.frequency.setValueAtTime(1500, now);
+    splashBp.frequency.exponentialRampToValueAtTime(3350, now + 0.045);
+    splashBp.frequency.exponentialRampToValueAtTime(1550, now + splashDur);
+
+    const splashGain = ctx.createGain();
+    splashGain.gain.setValueAtTime(0.001, now);
+    splashGain.gain.linearRampToValueAtTime(0.125, now + 0.014);
+    splashGain.gain.exponentialRampToValueAtTime(0.001, now + splashDur);
+
+    splashNoise.connect(splashBp);
+    splashBp.connect(splashGain);
+    splashGain.connect(out);
+    splashNoise.start(now, Math.random() * 0.45, splashDur + 0.02);
+
+    // Pair of lively upward water droplets
+    [
+      { offset: 0.01, f0: 520, f1: 1180, dur: 0.06, vol: 0.085 },
+      { offset: 0.062, f0: 760, f1: 1620, dur: 0.055, vol: 0.075 },
+    ].forEach((d) => {
+      const start = now + d.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(d.f0, start);
+      osc.frequency.exponentialRampToValueAtTime(d.f1, start + d.dur * 0.85);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(d.vol, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + d.dur);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(start);
+      osc.stop(start + d.dur + 0.01);
+    });
+
+    // 2. Uplifting sparkling harp & marimba arpeggio (C5 -> E5 -> G5 -> B5 -> C6 -> E6)
+    const harpFilter = ctx.createBiquadFilter();
+    harpFilter.type = 'lowpass';
+    harpFilter.frequency.setValueAtTime(5400, now);
+    harpFilter.connect(out);
+
+    const notes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
+    notes.forEach((freq, idx) => {
+      const start = now + 0.058 + idx * 0.056;
+      const isFinal = idx === notes.length - 1;
+      const tail = isFinal ? 0.48 : 0.26;
+
+      // Warm marimba-like wooden triangle pluck
+      const body = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      body.type = 'triangle';
+      body.frequency.setValueAtTime(freq * 1.014, start);
+      body.frequency.exponentialRampToValueAtTime(freq, start + 0.014);
+
+      bodyGain.gain.setValueAtTime(0.001, start);
+      bodyGain.gain.linearRampToValueAtTime(isFinal ? 0.125 : 0.1, start + 0.008);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, start + tail);
+
+      body.connect(bodyGain);
+      bodyGain.connect(harpFilter);
+      body.start(start);
+      body.stop(start + tail + 0.02);
+
+      // Sparkling harp octave harmonic shimmer
+      const sparkle = ctx.createOscillator();
+      const sparkleGain = ctx.createGain();
+      sparkle.type = 'sine';
+      sparkle.frequency.setValueAtTime(freq * 2, start);
+
+      sparkleGain.gain.setValueAtTime(0.001, start);
+      sparkleGain.gain.linearRampToValueAtTime(isFinal ? 0.055 : 0.036, start + 0.006);
+      sparkleGain.gain.exponentialRampToValueAtTime(0.001, start + tail * 0.85);
+
+      sparkle.connect(sparkleGain);
+      sparkleGain.connect(harpFilter);
+      sparkle.start(start);
+      sparkle.stop(start + tail * 0.9);
+    });
+
+    // Final gleaming high fifth sparkle (G6) crowning the catch
+    const crownStart = now + 0.058 + (notes.length - 1) * 0.056 + 0.035;
+    const crown = ctx.createOscillator();
+    const crownGain = ctx.createGain();
+    crown.type = 'sine';
+    crown.frequency.setValueAtTime(1567.98, crownStart);
+    crownGain.gain.setValueAtTime(0.001, crownStart);
+    crownGain.gain.linearRampToValueAtTime(0.048, crownStart + 0.01);
+    crownGain.gain.exponentialRampToValueAtTime(0.001, crownStart + 0.42);
+    crown.connect(crownGain);
+    crownGain.connect(harpFilter);
+    crown.start(crownStart);
+    crown.stop(crownStart + 0.45);
+  }
+
+  public playTrimFlower(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Gentle crisp garden-shears snip (metallic blade glide + clean stem clip)
+    const snipDur = 0.068;
+    const shearNoise = ctx.createBufferSource();
+    shearNoise.buffer = this.getNoiseBuffer(ctx);
+
+    const shearBp = ctx.createBiquadFilter();
+    shearBp.type = 'bandpass';
+    shearBp.Q.setValueAtTime(3.6, now);
+    shearBp.frequency.setValueAtTime(3300, now);
+    shearBp.frequency.exponentialRampToValueAtTime(5200, now + 0.032);
+    shearBp.frequency.exponentialRampToValueAtTime(2600, now + snipDur);
+
+    const shearGain = ctx.createGain();
+    shearGain.gain.setValueAtTime(0.001, now);
+    shearGain.gain.linearRampToValueAtTime(0.11, now + 0.007);
+    shearGain.gain.exponentialRampToValueAtTime(0.001, now + snipDur);
+
+    shearNoise.connect(shearBp);
+    shearBp.connect(shearGain);
+    shearGain.connect(out);
+    shearNoise.start(now, Math.random() * 0.45, snipDur + 0.015);
+
+    // Crisp tiny steel shear click
+    const bladeStart = now + 0.014;
+    const blade = ctx.createOscillator();
+    const bladeGain = ctx.createGain();
+    blade.type = 'triangle';
+    blade.frequency.setValueAtTime(2480, bladeStart);
+    blade.frequency.exponentialRampToValueAtTime(1180, bladeStart + 0.024);
+    bladeGain.gain.setValueAtTime(0.001, bladeStart);
+    bladeGain.gain.linearRampToValueAtTime(0.072, bladeStart + 0.003);
+    bladeGain.gain.exponentialRampToValueAtTime(0.001, bladeStart + 0.03);
+    blade.connect(bladeGain);
+    bladeGain.connect(out);
+    blade.start(bladeStart);
+    blade.stop(bladeStart + 0.035);
+
+    // Soft organic stem pop
+    const stemStart = now + 0.01;
+    const stem = ctx.createOscillator();
+    const stemGain = ctx.createGain();
+    stem.type = 'sine';
+    stem.frequency.setValueAtTime(620, stemStart);
+    stem.frequency.exponentialRampToValueAtTime(280, stemStart + 0.022);
+    stemGain.gain.setValueAtTime(0.001, stemStart);
+    stemGain.gain.linearRampToValueAtTime(0.052, stemStart + 0.004);
+    stemGain.gain.exponentialRampToValueAtTime(0.001, stemStart + 0.028);
+    stem.connect(stemGain);
+    stemGain.connect(out);
+    stem.start(stemStart);
+    stem.stop(stemStart + 0.032);
+
+    // 2. Delicate warm blossom chime (D5 -> F#5 -> A5 -> D6 dreamy garden bloom)
+    const chimeFilter = ctx.createBiquadFilter();
+    chimeFilter.type = 'lowpass';
+    chimeFilter.frequency.setValueAtTime(3200, now);
+    chimeFilter.connect(out);
+
+    const bloomNotes = [587.33, 739.99, 880.0, 1174.66];
+    bloomNotes.forEach((freq, idx) => {
+      const start = now + 0.075 + idx * 0.06;
+      const isLast = idx === bloomNotes.length - 1;
+      const tail = isLast ? 0.44 : 0.3;
+
+      const osc = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const overtoneGain = ctx.createGain();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(freq * 2.002, start);
+      overtoneGain.gain.setValueAtTime(0.16, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(isLast ? 0.088 : 0.076, start + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + tail);
+
+      osc.connect(gain);
+      overtone.connect(overtoneGain);
+      overtoneGain.connect(gain);
+      gain.connect(chimeFilter);
+
+      osc.start(start);
+      overtone.start(start);
+      osc.stop(start + tail + 0.025);
+      overtone.stop(start + tail + 0.025);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();

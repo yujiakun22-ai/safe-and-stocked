@@ -30,10 +30,21 @@ import {
   FARM_CROP_MAP,
   FARM_PLOT_DEFS,
   FARM_PLOT_MAP,
+  GARDEN_SLOT_DEFS,
+  GARDEN_SLOT_MAP,
+  GARDEN_SPECIES_MAP,
   GUARD_DOG_INFO,
+  POND_CATCHES,
+  POND_CATCH_MAP,
+  POND_DAILY_LIMIT,
   createInitialFarmPlots,
+  createInitialGardenSlots,
   type FarmCropId,
   type FarmPlotState,
+  type GardenSlotState,
+  type GardenSpeciesId,
+  type PondCatchDef,
+  type PondCatchId,
 } from '../data/yard';
 import type { DayAdvancePayload } from '../events/gameEvents';
 
@@ -125,6 +136,10 @@ export interface GameState {
   farmCanopyClosed: boolean;
   dogPettedToday: boolean;
   dogFedToday: boolean;
+  gardenSlots: GardenSlotState[];
+  pondFishesCaughtToday: number;
+  pondTotalCatches: number;
+  pondCaughtSpecies: PondCatchId[];
   ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
   ownedArmors: ArmorId[];
@@ -328,6 +343,10 @@ function createInitialState(): GameState {
     farmCanopyClosed: false,
     dogPettedToday: false,
     dogFedToday: false,
+    gardenSlots: createInitialGardenSlots(),
+    pondFishesCaughtToday: 0,
+    pondTotalCatches: 0,
+    pondCaughtSpecies: [],
     ownedWeapons: ['baseball_bat'],
     equippedWeapon: 'baseball_bat',
     ownedArmors: ['none'],
@@ -525,6 +544,48 @@ class GameStore {
       }
       if (typeof parsed.dogFedToday !== 'boolean') {
         parsed.dogFedToday = false;
+      }
+
+      if (!Array.isArray(parsed.gardenSlots) || parsed.gardenSlots.length !== GARDEN_SLOT_DEFS.length) {
+        parsed.gardenSlots = createInitialGardenSlots();
+      } else {
+        parsed.gardenSlots = GARDEN_SLOT_DEFS.map((def, idx) => {
+          const raw = parsed.gardenSlots[idx];
+          const speciesId =
+            raw?.speciesId && raw.speciesId in GARDEN_SPECIES_MAP ? (raw.speciesId as GardenSpeciesId) : null;
+          const rawStage = typeof raw?.stage === 'number' ? Math.trunc(raw.stage) : 0;
+          const stage = (speciesId ? Math.max(1, Math.min(3, rawStage || 1)) : 0) as 0 | 1 | 2 | 3;
+          const progressDays =
+            speciesId && typeof raw?.progressDays === 'number' && Number.isFinite(raw.progressDays)
+              ? Math.max(0, Math.trunc(raw.progressDays))
+              : stage >= 3
+                ? GARDEN_SPECIES_MAP[speciesId!]?.growDays ?? 1
+                : Math.max(0, stage - 1);
+          return {
+            id: def.id,
+            speciesId,
+            stage,
+            wateredToday: Boolean(raw?.wateredToday),
+            progressDays,
+          };
+        });
+      }
+      if (typeof parsed.pondFishesCaughtToday !== 'number' || !Number.isFinite(parsed.pondFishesCaughtToday)) {
+        parsed.pondFishesCaughtToday = 0;
+      } else {
+        parsed.pondFishesCaughtToday = Math.max(0, Math.min(POND_DAILY_LIMIT, Math.trunc(parsed.pondFishesCaughtToday)));
+      }
+      if (typeof parsed.pondTotalCatches !== 'number' || !Number.isFinite(parsed.pondTotalCatches)) {
+        parsed.pondTotalCatches = 0;
+      } else {
+        parsed.pondTotalCatches = Math.max(0, Math.trunc(parsed.pondTotalCatches));
+      }
+      if (!Array.isArray(parsed.pondCaughtSpecies)) {
+        parsed.pondCaughtSpecies = [];
+      } else {
+        parsed.pondCaughtSpecies = Array.from(
+          new Set(parsed.pondCaughtSpecies.filter((id): id is PondCatchId => typeof id === 'string' && id in POND_CATCH_MAP))
+        );
       }
 
       if (!parsed.shopShelfStocksToday || typeof parsed.shopShelfStocksToday !== 'object') {
@@ -1010,6 +1071,13 @@ class GameStore {
       if (!def) continue;
       cozyScore += def.cozyBonus;
       placedDecorCount += 1;
+    }
+
+    // Blooming Back Yard bonsai & flowers passively boost estate Cozy Score!
+    for (const slot of this.state.gardenSlots) {
+      if (!slot.speciesId || slot.stage < 3) continue;
+      const sp = GARDEN_SPECIES_MAP[slot.speciesId];
+      if (sp) cozyScore += sp.cozyBonus;
     }
 
     return {
@@ -2455,6 +2523,226 @@ class GameStore {
     }
   }
 
+  // ==================== PHASE 3: BACK YARD POND FISHING & BONSAI GARDEN ====================
+
+  public getGardenSummary(): {
+    bloomingCount: number;
+    dryCount: number;
+    plantedCount: number;
+    emptyCount: number;
+    cozyBonus: number;
+  } {
+    let bloomingCount = 0;
+    let dryCount = 0;
+    let plantedCount = 0;
+    let emptyCount = 0;
+    let cozyBonus = 0;
+    for (const slot of this.state.gardenSlots) {
+      if (!slot.speciesId || slot.stage === 0) {
+        emptyCount++;
+      } else {
+        plantedCount++;
+        const sp = GARDEN_SPECIES_MAP[slot.speciesId];
+        if (slot.stage >= 3) {
+          bloomingCount++;
+          if (sp) cozyBonus += sp.cozyBonus;
+        } else if (!slot.wateredToday && !sp?.droughtResilient) {
+          dryCount++;
+        }
+      }
+    }
+    return { bloomingCount, dryCount, plantedCount, emptyCount, cozyBonus };
+  }
+
+  public catchPondFish(weatherMode: WeatherVisualMode): {
+    ok: boolean;
+    catchDef?: PondCatchDef;
+    newlyDiscovered?: boolean;
+    msg: string;
+  } {
+    if (this.state.pondFishesCaughtToday >= POND_DAILY_LIMIT) {
+      return {
+        ok: false,
+        msg: `🎣 今日山泉池塘已钓满 ${POND_DAILY_LIMIT} 次啦，让池塘鱼儿休养生息，明天再来悠闲垂钓吧！`,
+      };
+    }
+
+    // Rain slightly boosts uncommon/rare catch weights!
+    const rainBoost = weatherMode === 'rain_calm' || weatherMode === 'blackout' ? 1.35 : 1.0;
+    const weights = POND_CATCHES.map((c) => (c.rarity === 'common' ? c.weight : c.weight * rainBoost));
+    const totalW = weights.reduce((a, b) => a + b, 0);
+    let roll = Math.random() * totalW;
+    let picked = POND_CATCHES[0];
+    for (let i = 0; i < POND_CATCHES.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) {
+        picked = POND_CATCHES[i];
+        break;
+      }
+    }
+
+    this.state.pondFishesCaughtToday += 1;
+    this.state.pondTotalCatches += 1;
+    const newlyDiscovered = !this.state.pondCaughtSpecies.includes(picked.id);
+    if (newlyDiscovered) {
+      this.state.pondCaughtSpecies.push(picked.id);
+    }
+
+    const itemTexts: string[] = [];
+    for (const [id, qty] of Object.entries(picked.rewardItems)) {
+      if (!qty || qty <= 0) continue;
+      this.depositItem(id as ItemId, qty, true, true);
+      itemTexts.push(`${ITEM_MAP[id as ItemId]?.name ?? id} ×${qty}`);
+    }
+    if (picked.rewardCash > 0) {
+      this.state.cash += picked.rewardCash;
+    }
+    this.state.mood = Math.min(100, this.state.mood + picked.moodBonus);
+    this.emit();
+
+    const rewardSummary = [
+      ...itemTexts,
+      picked.rewardCash > 0 ? `+¥${picked.rewardCash}` : '',
+      `幸福度 +${picked.moodBonus}%`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const newBadge = newlyDiscovered ? '【新图鉴!】' : '';
+    return {
+      ok: true,
+      catchDef: picked,
+      newlyDiscovered,
+      msg: `🎣 提杆成功！钓起 ${picked.icon} ${picked.name}${newBadge}（${rewardSummary} · 今日 ${this.state.pondFishesCaughtToday}/${POND_DAILY_LIMIT}）`,
+    };
+  }
+
+  public plantGardenSlot(slotId: string, speciesId: GardenSpeciesId): { ok: boolean; msg: string } {
+    const slot = this.state.gardenSlots.find((s) => s.id === slotId);
+    const slotDef = GARDEN_SLOT_MAP[slotId];
+    const sp = GARDEN_SPECIES_MAP[speciesId];
+    if (!slot || !slotDef || !sp) {
+      return { ok: false, msg: '未找到对应的后院盆栽槽位或花种' };
+    }
+    if (slot.speciesId && slot.stage > 0) {
+      return { ok: false, msg: `${slotDef.label}已栽有【${GARDEN_SPECIES_MAP[slot.speciesId]?.name}】，无需重复移栽！` };
+    }
+
+    const cost = this.state.phase === 'apocalypse' ? 0 : sp.seedPrice;
+    if (cost > 0 && this.state.cash < cost) {
+      return { ok: false, msg: `现金不足！选购【${sp.name}】苗木需要 ¥${cost}` };
+    }
+    if (cost > 0) {
+      this.state.cash -= cost;
+    }
+
+    const weather = this.getWeatherVisualMode();
+    slot.speciesId = speciesId;
+    slot.stage = 1;
+    slot.progressDays = 0;
+    slot.wateredToday = weather === 'rain_calm' || Boolean(sp.droughtResilient);
+    this.state.mood = Math.min(100, this.state.mood + 1);
+    this.emit();
+
+    const costNote = cost > 0 ? `（-¥${cost}）` : '（末日自育苗木免费）';
+    return {
+      ok: true,
+      msg: `🪴 在${slotDef.label}栽下【${sp.icon} ${sp.name}】${costNote}，盛放后常驻 +${sp.cozyBonus} 温馨度！`,
+    };
+  }
+
+  public waterGardenSlot(slotId: string): { ok: boolean; msg: string } {
+    const slot = this.state.gardenSlots.find((s) => s.id === slotId);
+    const slotDef = GARDEN_SLOT_MAP[slotId];
+    if (!slot || !slotDef) {
+      return { ok: false, msg: '未找到对应盆栽槽位' };
+    }
+    if (!slot.speciesId || slot.stage === 0) {
+      return { ok: false, msg: `${slotDef.label}还是空盆，先挑选喜欢的花木移栽吧！` };
+    }
+    const sp = GARDEN_SPECIES_MAP[slot.speciesId];
+    if (slot.stage >= 3) {
+      return { ok: false, msg: `【${sp.icon} ${sp.name}】正在绚丽盛放（常驻 +${sp.cozyBonus} 温馨度），可随时剪枝花束！` };
+    }
+    if (slot.wateredToday) {
+      return { ok: false, msg: `${slotDef.label}今天已经浇灌修剪过啦，静待明日绽放！` };
+    }
+
+    slot.wateredToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 1);
+    this.emit();
+    return {
+      ok: true,
+      msg: `💧 为${slotDef.label}的【${sp.icon} ${sp.name}】细心浇水修叶，枝头已泛起生机！`,
+    };
+  }
+
+  public waterAllGardenSlots(): { ok: boolean; count: number; msg: string } {
+    let count = 0;
+    for (const slot of this.state.gardenSlots) {
+      if (slot.speciesId && slot.stage > 0 && slot.stage < 3 && !slot.wateredToday) {
+        slot.wateredToday = true;
+        count++;
+      }
+    }
+    if (count === 0) {
+      return { ok: false, count: 0, msg: '后院所有待培育盆栽今日均已水润照料完毕！' };
+    }
+    this.state.mood = Math.min(100, this.state.mood + Math.min(3, count));
+    this.emit();
+    return {
+      ok: true,
+      count,
+      msg: `💧 一键为后院 ${count} 处盆栽花木喷淋山泉水，满园清香！`,
+    };
+  }
+
+  public harvestGardenBouquet(slotId: string): { ok: boolean; msg: string } {
+    const slot = this.state.gardenSlots.find((s) => s.id === slotId);
+    const slotDef = GARDEN_SLOT_MAP[slotId];
+    if (!slot || !slotDef || !slot.speciesId || slot.stage < 3) {
+      return { ok: false, msg: '这盆花木尚未完全盛放，浇水等待开花后再剪枝花束吧！' };
+    }
+
+    const sp = GARDEN_SPECIES_MAP[slot.speciesId];
+    this.state.cash += sp.bouquetCash;
+    if (sp.bouquetMaterials && sp.bouquetMaterials > 0) {
+      this.depositItem('decor_materials', sp.bouquetMaterials, true, true);
+    }
+    this.state.mood = Math.min(100, this.state.mood + 5);
+
+    // Perennial joy: bouquet trim keeps plant at stage 2 (re-blooms after 1 watered day!)
+    slot.stage = 2;
+    slot.progressDays = Math.max(0, sp.growDays - 1);
+    slot.wateredToday = false;
+    this.emit();
+
+    const matNote = sp.bouquetMaterials ? ` + 装潢建材包 ×${sp.bouquetMaterials}` : '';
+    return {
+      ok: true,
+      msg: `💐 剪下${slotDef.label}的【${sp.icon} ${sp.name}】鲜花束！电台易物变现 +¥${sp.bouquetCash}${matNote}（幸福度 +5%，浇水 1 天复花）`,
+    };
+  }
+
+  private advanceGardenSlotsOnNewDay(prevWeather: WeatherVisualMode, nextWeather: WeatherVisualMode): void {
+    for (const slot of this.state.gardenSlots) {
+      if (!slot.speciesId || slot.stage === 0) {
+        slot.wateredToday = false;
+        continue;
+      }
+      const sp = GARDEN_SPECIES_MAP[slot.speciesId];
+      if (!sp) continue;
+      if (slot.stage < 3 && (slot.wateredToday || prevWeather === 'rain_calm' || sp.droughtResilient)) {
+        slot.progressDays += 1;
+        if (slot.progressDays >= sp.growDays) {
+          slot.stage = 3;
+        } else {
+          slot.stage = 2;
+        }
+      }
+      slot.wateredToday = nextWeather === 'rain_calm' || Boolean(sp.droughtResilient);
+    }
+  }
+
   /**
    * Consumes 1× armor_plate from containers or cart to restore airlock armored door integrity to 100%.
    */
@@ -2895,8 +3183,11 @@ class GameStore {
     this.state.clinicUsedToday = false;
     this.state.dogPettedToday = false;
     this.state.dogFedToday = false;
+    this.state.pondFishesCaughtToday = 0;
     this.decorInteractedToday.clear();
-    this.advanceFarmPlotsOnNewDay(prevWeather, this.getWeatherVisualMode());
+    const nextWeather = this.getWeatherVisualMode();
+    this.advanceFarmPlotsOnNewDay(prevWeather, nextWeather);
+    this.advanceGardenSlotsOnNewDay(prevWeather, nextWeather);
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)
     const deliveredCount = this.state.pendingTomorrowBoxes.length;

@@ -170,6 +170,17 @@
         <div id="game-container">
           <nav id="room-nav-bar" class="room-nav-bar" aria-label="安全屋多层视角与房间导航"></nav>
           <div id="world-labels"></div>
+          <button
+            id="fishing-prompt-pill"
+            type="button"
+            class="fishing-prompt-pill hidden"
+            aria-live="polite"
+            title="点击或按 [E] 提杆收线"
+          >
+            <span class="fishing-prompt-dot" aria-hidden="true"></span>
+            <span id="fishing-prompt-text" class="fishing-prompt-text">🎣 浮漂已入水，静候鱼儿咬钩...</span>
+            <span id="fishing-prompt-count" class="fishing-prompt-count"></span>
+          </button>
           <div id="perf-overlay" class="perf-overlay hidden" aria-live="off"></div>
         </div>
 
@@ -453,6 +464,30 @@
         </div>
 
         <div id="farm-modal-body" class="farm-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Back Yard Bonsai Garden & Mountain Pond Fishing Log Modal -->
+    <div
+      id="garden-modal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="山顶后院园林盆栽与山泉垂钓"
+    >
+      <div class="pixel-modal garden-modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span class="modal-emoji">🎋</span>
+            <div>
+              <h2>山顶后院 · 园林盆栽与山泉垂钓</h2>
+              <p id="garden-status-line" class="modal-sub">6 处庭院盆栽常驻温馨度加成，山泉池塘每日悠闲垂钓 5 次！</p>
+            </div>
+          </div>
+          <button id="btn-close-garden" type="button" class="px-btn px-btn-icon" title="关闭 (Esc)">✕</button>
+        </div>
+
+        <div id="garden-modal-body" class="garden-modal-body"></div>
       </div>
     </div>
 

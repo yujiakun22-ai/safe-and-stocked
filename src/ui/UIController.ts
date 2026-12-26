@@ -32,8 +32,15 @@ import {
   FARM_CROPS,
   FARM_CROP_MAP,
   FARM_PLOT_DEFS,
+  GARDEN_SLOT_DEFS,
+  GARDEN_SPECIES,
+  GARDEN_SPECIES_MAP,
   GUARD_DOG_INFO,
+  POND_CATCHES,
+  POND_DAILY_LIMIT,
   type FarmCropId,
+  type GardenSpeciesId,
+  type PondCatchId,
 } from '../data/yard';
 import {
   gameEvents,
@@ -112,6 +119,14 @@ const FARM_YIELD_SHORT_NAMES: Partial<Record<ItemId, string>> = {
   hotpot_base: '牛油底料',
 };
 
+const POND_CATCH_SHORT_NAMES: Record<PondCatchId, string> = {
+  silver_carp: '鲫鱼',
+  river_shrimp: '河虾',
+  rainbow_trout: '彩虹鳟',
+  golden_koi: '锦鲤',
+  drift_bottle: '漂流瓶',
+};
+
 const QUALITY_CYCLE: GraphicsQuality[] = ['balanced', 'low', 'ultra'];
 
 const QUALITY_LABELS: Record<GraphicsQuality, string> = {
@@ -133,8 +148,12 @@ export class UIController {
   private modalLocked = false;
   private gearClosedAt = 0;
   private farmClosedAt = 0;
+  private gardenClosedAt = 0;
   private selectedCropId: FarmCropId = 'lettuce';
   private focusedFarmPlotId: string | null = null;
+  private selectedGardenSpeciesId: GardenSpeciesId = 'sakura_bonsai';
+  private focusedGardenSlotId: string | null = null;
+  private fishingPhase: 'idle' | 'waiting' | 'bite' = 'idle';
   private activeToasts: ActiveToast[] = [];
   private combatHudState: CombatHudState = {
     attackCdRatio: 0,
@@ -255,6 +274,13 @@ export class UIController {
   private elFarmStatusLine = document.getElementById('farm-status-line')!;
   private elFarmModalBody = document.getElementById('farm-modal-body')!;
   private elBtnCloseFarm = document.getElementById('btn-close-farm') as HTMLButtonElement;
+  private elGardenModal = document.getElementById('garden-modal')!;
+  private elGardenStatusLine = document.getElementById('garden-status-line')!;
+  private elGardenModalBody = document.getElementById('garden-modal-body')!;
+  private elBtnCloseGarden = document.getElementById('btn-close-garden') as HTMLButtonElement;
+  private elFishingPromptPill = document.getElementById('fishing-prompt-pill') as HTMLButtonElement;
+  private elFishingPromptText = document.getElementById('fishing-prompt-text')!;
+  private elFishingPromptCount = document.getElementById('fishing-prompt-count')!;
   private elResetConfirmModal = document.getElementById('reset-confirm-modal')!;
 
   private elContextHint = document.getElementById('context-hint-text')!;
@@ -325,6 +351,9 @@ export class UIController {
       if (!this.elFarmModal.classList.contains('hidden')) {
         this.renderFarmModal();
       }
+      if (!this.elGardenModal.classList.contains('hidden')) {
+        this.renderGardenModal();
+      }
     });
 
     gameEvents.on('textures-ready', () => {
@@ -357,6 +386,16 @@ export class UIController {
     gameEvents.on('open-farm-modal', (focusPlotId) => {
       if (performance.now() - this.farmClosedAt < 80) return;
       this.openFarmModal(focusPlotId);
+    });
+
+    gameEvents.on('open-garden-modal', (focusSlotId) => {
+      if (performance.now() - this.gardenClosedAt < 80) return;
+      this.openGardenModal(focusSlotId);
+    });
+
+    gameEvents.on('fishing-state-changed', ({ phase, caughtToday, limit }) => {
+      this.fishingPhase = phase;
+      this.updateFishingPromptPill(phase, caughtToday, limit);
     });
 
     gameEvents.on('combat-hud-state', (hudState) => {
@@ -475,6 +514,7 @@ export class UIController {
       !this.elRoomEventModal.classList.contains('hidden') ||
       !this.elGearModal.classList.contains('hidden') ||
       !this.elFarmModal.classList.contains('hidden') ||
+      !this.elGardenModal.classList.contains('hidden') ||
       !this.elResetConfirmModal.classList.contains('hidden') ||
       !this.elDayBanner.classList.contains('hidden')
     );
@@ -526,6 +566,19 @@ export class UIController {
       if (e.target === this.elFarmModal) {
         this.closeFarmModal();
       }
+    });
+
+    this.elBtnCloseGarden.addEventListener('click', () => this.closeGardenModal());
+    this.elGardenModal.addEventListener('click', (e) => {
+      if (e.target === this.elGardenModal) {
+        this.closeGardenModal();
+      }
+    });
+
+    this.elFishingPromptPill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.elFishingPromptPill.blur();
+      gameEvents.emit('trigger-pond-cast');
     });
 
     this.elBtnCombatAttack.addEventListener('click', () => {
@@ -790,6 +843,8 @@ export class UIController {
           this.closeRoomEventModal();
         } else if (!this.elFarmModal.classList.contains('hidden')) {
           this.closeFarmModal();
+        } else if (!this.elGardenModal.classList.contains('hidden')) {
+          this.closeGardenModal();
         } else if (!this.elGearModal.classList.contains('hidden')) {
           this.closeGearModal();
         } else if (!this.elWeatherModal.classList.contains('hidden')) {
@@ -1053,6 +1108,7 @@ export class UIController {
 
     this.updateSceneBadge(state);
     this.updateYardFarmNavPill();
+    this.updateYardGardenNavPill();
     this.elBtnTravel.textContent = inHome
       ? isApoc
         ? '⚠️ 下山零元购'
@@ -1068,6 +1124,13 @@ export class UIController {
     }
     if (!inHome && !this.elFarmModal.classList.contains('hidden')) {
       this.closeFarmModal();
+    }
+    if (!inHome && !this.elGardenModal.classList.contains('hidden')) {
+      this.closeGardenModal();
+    }
+    if (!inHome && this.fishingPhase !== 'idle') {
+      this.fishingPhase = 'idle';
+      this.updateFishingPromptPill('idle', state.pondFishesCaughtToday, POND_DAILY_LIMIT);
     }
   }
 
@@ -1391,6 +1454,8 @@ export class UIController {
         const label = document.createElement('span');
         if (roomId === 'front_yard') {
           label.className = 'yard-farm-pill-label';
+        } else if (roomId === 'back_yard') {
+          label.className = 'yard-garden-pill-label';
         }
         label.textContent = labelText;
 
@@ -1402,6 +1467,8 @@ export class UIController {
           gameEvents.emit('focus-room', roomId);
           if (roomId === 'front_yard') {
             this.openFarmModal();
+          } else if (roomId === 'back_yard') {
+            this.openGardenModal();
           }
         });
         return btn;
@@ -1440,6 +1507,7 @@ export class UIController {
 
       this.updateRoomPillHighlights();
       this.updateYardFarmNavPill();
+      this.updateYardGardenNavPill();
       return;
     }
 
@@ -1542,6 +1610,7 @@ export class UIController {
 
     this.updateZoneFloorHighlights();
     this.updateYardFarmNavPill();
+    this.updateYardGardenNavPill();
     this.updateSceneBadge(gameStore.getState());
   }
 
@@ -1615,6 +1684,8 @@ export class UIController {
       this.elGearModal.classList.add('hidden');
       this.elFarmModal.classList.add('hidden');
       this.focusedFarmPlotId = null;
+      this.elGardenModal.classList.add('hidden');
+      this.focusedGardenSlotId = null;
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.syncModalLockState();
@@ -2074,6 +2145,8 @@ export class UIController {
       this.elGearModal.classList.add('hidden');
       this.elFarmModal.classList.add('hidden');
       this.focusedFarmPlotId = null;
+      this.elGardenModal.classList.add('hidden');
+      this.focusedGardenSlotId = null;
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elPhoneModal.classList.remove('hidden');
@@ -2263,6 +2336,8 @@ export class UIController {
       this.elGearModal.classList.add('hidden');
       this.elFarmModal.classList.add('hidden');
       this.focusedFarmPlotId = null;
+      this.elGardenModal.classList.add('hidden');
+      this.focusedGardenSlotId = null;
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elCodexModal.classList.remove('hidden');
@@ -2279,6 +2354,8 @@ export class UIController {
     this.elGearModal.classList.add('hidden');
     this.elFarmModal.classList.add('hidden');
     this.focusedFarmPlotId = null;
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
     sfx.playOpenFridge();
@@ -2307,6 +2384,8 @@ export class UIController {
     this.elWeatherModal.classList.add('hidden');
     this.elFarmModal.classList.add('hidden');
     this.focusedFarmPlotId = null;
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
     sfx.playOpenFridge();
@@ -2626,6 +2705,8 @@ export class UIController {
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
     this.elGearModal.classList.add('hidden');
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
 
@@ -3050,6 +3131,490 @@ export class UIController {
     });
   }
 
+  private updateFishingPromptPill(
+    phase: 'idle' | 'waiting' | 'bite',
+    caughtToday: number,
+    limit: number
+  ): void {
+    if (phase === 'idle') {
+      this.elFishingPromptPill.classList.add('hidden');
+      this.elFishingPromptPill.classList.remove('is-waiting', 'is-bite');
+      return;
+    }
+
+    const remain = Math.max(0, limit - caughtToday);
+    this.elFishingPromptPill.classList.remove('hidden');
+    this.elFishingPromptPill.classList.toggle('is-waiting', phase === 'waiting');
+    this.elFishingPromptPill.classList.toggle('is-bite', phase === 'bite');
+
+    if (phase === 'bite') {
+      this.elFishingPromptText.textContent = '🐟 咬钩啦！立即点击或按 [E] 收杆！';
+      this.elFishingPromptCount.textContent = `余 ${remain}/${limit}`;
+      this.elFishingPromptPill.title = '鱼儿咬钩啦！立即点击此提示或按 [E] 提杆收鱼！';
+    } else {
+      this.elFishingPromptText.textContent = '🎣 浮漂已入水，静候鱼儿咬钩...';
+      this.elFishingPromptCount.textContent = `余 ${remain}/${limit}`;
+      this.elFishingPromptPill.title = '山泉浮漂漂浮中 · 耐心静候鱼儿咬钩（点击或按 [E] 可收线）';
+    }
+  }
+
+  private updateYardGardenNavPill(): void {
+    if (this.navSceneMode !== 'SafeHouseScene') return;
+    const state = gameStore.getState();
+    const summary = gameStore.getGardenSummary();
+    const fishRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
+    const hasBloom = summary.cozyBonus > 0;
+    const isYardMode = this.activeFloor === 'ground' && this.activeZone === 'yard';
+
+    const yardGardenPill = this.elNavRoomsGroup?.querySelector<HTMLButtonElement>(
+      '.room-nav-pill[data-room="back_yard"]'
+    );
+    if (yardGardenPill) {
+      const labelEl = yardGardenPill.querySelector<HTMLSpanElement>('.yard-garden-pill-label');
+      if (labelEl) {
+        labelEl.textContent = hasBloom
+          ? `🎋 后院·+${summary.cozyBonus}温馨`
+          : fishRemaining > 0
+            ? `🎋 后院池塘·可钓${fishRemaining}`
+            : '🎋 后院池塘';
+      }
+      yardGardenPill.classList.toggle('has-bloom', hasBloom);
+      yardGardenPill.title = `🎋 山顶后院园林 — 盛放 ${summary.bloomingCount}/6 处（常驻 +${summary.cozyBonus} 温馨度 · 待照料 ${summary.dryCount} 处）· 山泉垂钓今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次，点击打开后院盆栽与垂钓档案`;
+    }
+
+    const backZonePill = this.elRoomNavBar.querySelector<HTMLButtonElement>(
+      '.zone-pill[data-zone="back_yard"]'
+    );
+    if (backZonePill) {
+      const labelEl = backZonePill.querySelector<HTMLSpanElement>('span');
+      const showIndoorCue = hasBloom && !isYardMode;
+      if (labelEl) {
+        labelEl.textContent = showIndoorCue ? `🎋 后院·+${summary.cozyBonus}` : '🎋 后院';
+      }
+      backZonePill.classList.toggle('has-bloom', showIndoorCue);
+      backZonePill.title = `前往静谧后院园林：盛放 ${summary.bloomingCount}/6 处（+${summary.cozyBonus} 温馨度）· 山泉垂钓余 ${fishRemaining}/${POND_DAILY_LIMIT} 次`;
+    }
+  }
+
+  private openGardenModal(focusSlotId?: string): void {
+    if (!this.elDayBanner.classList.contains('hidden')) return;
+    if (this.decorMode) {
+      gameEvents.emit('toggle-decor-mode', false);
+    }
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
+    this.elResetConfirmModal.classList.add('hidden');
+    this.closeRoomEventModal();
+
+    this.focusedGardenSlotId = focusSlotId ?? null;
+    sfx.playOpenFridge();
+    this.elGardenModal.classList.remove('hidden');
+    this.renderGardenModal();
+    this.syncModalLockState();
+  }
+
+  private closeGardenModal(): void {
+    if (this.elGardenModal.classList.contains('hidden')) return;
+    this.gardenClosedAt = performance.now();
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
+    this.syncModalLockState();
+  }
+
+  private renderGardenModal(): void {
+    const state = gameStore.getState();
+    const isApoc = state.phase === 'apocalypse';
+    const weather = gameStore.getWeatherVisualMode();
+    const summary = gameStore.getGardenSummary();
+    const selectedSp = GARDEN_SPECIES_MAP[this.selectedGardenSpeciesId] ?? GARDEN_SPECIES[0];
+    const fishRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
+    const hasBloomingNightOrchid = state.gardenSlots.some(
+      (s) => s.speciesId === 'moon_orchid' && s.stage >= 3
+    );
+
+    this.elGardenStatusLine.textContent = `盛放 ${summary.bloomingCount}/6 处 · 🌸 常驻 +${summary.cozyBonus} 温馨度 · 💧 待照料 ${summary.dryCount} 处 · 🎣 垂钓余 ${fishRemaining}/${POND_DAILY_LIMIT} 次 · ${
+      isApoc ? '末日自育苗木免费' : `现金 ¥${state.cash.toLocaleString('zh-CN')}`
+    }`;
+
+    let weatherTagHtml = '';
+    if (weather === 'rain_calm') {
+      weatherTagHtml = `<span class="garden-weather-note is-rain">🌧️ 细雨天然润叶 · 稀有鱼概率提升</span>`;
+    } else if (weather === 'blackout') {
+      weatherTagHtml = hasBloomingNightOrchid
+        ? `<span class="garden-weather-note is-glow">✨ 停电夜兰星光绽放 · 稀有鱼概率提升</span>`
+        : `<span class="garden-weather-note is-glow">⚡ 停电夜垂钓稀有概率提升 · 推荐栽荧光夜兰</span>`;
+    } else if (weather === 'drought') {
+      weatherTagHtml = `<span class="garden-weather-note is-drought">☀️ 干旱日 · 玉露多肉耐旱自动生长</span>`;
+    }
+
+    // 1. 5-Species Selector Strip
+    const speciesHtml = GARDEN_SPECIES.map((sp) => {
+      const isSelected = sp.id === selectedSp.id;
+      const priceLabel = isApoc ? '免费' : `¥${sp.seedPrice}`;
+      const canAfford = isApoc || state.cash >= sp.seedPrice;
+
+      let perkTag = `<span class="garden-perk-tag is-bouquet">💐 +¥${sp.bouquetCash}</span>`;
+      if (sp.droughtResilient) {
+        perkTag = `<span class="garden-perk-tag is-drought">🌵 耐旱</span>`;
+      } else if (sp.nightGlow) {
+        perkTag = `<span class="garden-perk-tag is-glow">✨ 停电夜光</span>`;
+      } else if (sp.bouquetMaterials) {
+        perkTag = `<span class="garden-perk-tag is-mat">🔧 赠建材</span>`;
+      }
+
+      return `
+        <button
+          type="button"
+          class="garden-species-card${isSelected ? ' is-selected' : ''}${canAfford ? '' : ' is-unaffordable'}"
+          data-species-id="${sp.id}"
+          style="--species-accent: ${sp.accentHex}"
+          title="${sp.icon} ${sp.name} — ${sp.description}"
+        >
+          <div class="garden-species-top">
+            <span class="garden-species-icon">${sp.icon}</span>
+            <span class="garden-species-price${isApoc ? ' is-free' : ''}">${priceLabel}</span>
+          </div>
+          <div class="garden-species-name">${sp.shortName}</div>
+          <div class="garden-species-meta">
+            <span>⏱️ ${sp.growDays}天</span>
+            <span class="garden-cozy-tag">+${sp.cozyBonus}温馨</span>
+          </div>
+          <div class="garden-species-perk-row">${perkTag}</div>
+        </button>
+      `;
+    }).join('');
+
+    // 2. 2×3 Backyard Bonsai & Flower Slot Grid
+    const slotsHtml = GARDEN_SLOT_DEFS.map((slotDef) => {
+      const slot = state.gardenSlots.find((s) => s.id === slotDef.id) ?? {
+        id: slotDef.id,
+        speciesId: null,
+        stage: 0 as const,
+        wateredToday: false,
+        progressDays: 0,
+      };
+      const sp = slot.speciesId ? GARDEN_SPECIES_MAP[slot.speciesId] : null;
+      const isEmpty = !sp || slot.stage === 0;
+      const isBlooming = Boolean(sp && slot.stage >= 3);
+      const isFocused = this.focusedGardenSlotId === slotDef.id;
+      const isNightGlowing = Boolean(isBlooming && sp?.nightGlow);
+      const accentHex = sp ? sp.accentHex : selectedSp.accentHex;
+
+      let stageBadgeText = '空盆';
+      let stageBadgeClass = 'stage-empty';
+      if (sp) {
+        if (slot.stage >= 3) {
+          stageBadgeText = `🌸 盛放 +${sp.cozyBonus}温馨`;
+          stageBadgeClass = 'stage-blooming';
+        } else if (slot.stage === 2) {
+          stageBadgeText = '🌿 含苞';
+          stageBadgeClass = 'stage-budding';
+        } else {
+          stageBadgeText = '🌱 幼苗';
+          stageBadgeClass = 'stage-seedling';
+        }
+      }
+
+      let bodyHtml = '';
+      let actionHtml = '';
+
+      if (isEmpty) {
+        const seedCost = isApoc ? 0 : selectedSp.seedPrice;
+        const canAfford = seedCost === 0 || state.cash >= seedCost;
+        bodyHtml = `
+          <div class="garden-slot-main is-empty">
+            <span class="garden-slot-icon">🏺</span>
+            <div class="garden-slot-info">
+              <div class="garden-slot-name">素雅空盆 · 可移栽</div>
+              <div class="garden-slot-chips">
+                <span class="garden-slot-chip">待栽：${selectedSp.icon} ${selectedSp.shortName}</span>
+                <span class="garden-slot-chip">${seedCost > 0 ? `¥${seedCost}` : '免费自育'}</span>
+              </div>
+            </div>
+          </div>
+          <div class="garden-slot-progress-track">
+            <div class="garden-slot-progress-bar" style="width: 0%"></div>
+          </div>
+        `;
+        actionHtml = `
+          <button
+            type="button"
+            class="px-btn px-btn-sm garden-slot-btn garden-btn-plant${canAfford ? '' : ' unaffordable'}"
+            data-garden-act="plant"
+            data-slot-id="${slotDef.id}"
+            title="在${slotDef.label}移栽【${selectedSp.name}】（${seedCost > 0 ? `消耗 ¥${seedCost}` : '末日免费'}）"
+          >
+            🪴 移栽【${selectedSp.shortName}】
+          </button>
+        `;
+      } else if (sp) {
+        const curDays = isBlooming ? sp.growDays : Math.min(slot.progressDays, sp.growDays);
+        const pct = isBlooming ? 100 : Math.max(20, Math.round((curDays / Math.max(1, sp.growDays)) * 100));
+
+        let moistureChip = '';
+        if (isBlooming) {
+          moistureChip =
+            sp.nightGlow && weather === 'blackout'
+              ? `<span class="garden-slot-chip is-glow-chip">✨ 停电夜光中</span>`
+              : `<span class="garden-slot-chip is-bloom-chip">🌸 常驻+${sp.cozyBonus}温馨</span>`;
+        } else if (slot.wateredToday) {
+          moistureChip = sp.droughtResilient
+            ? `<span class="garden-slot-chip is-drought-chip">🌵 耐旱自润</span>`
+            : `<span class="garden-slot-chip is-watered">💧 已照料</span>`;
+        } else if (sp.droughtResilient) {
+          moistureChip = `<span class="garden-slot-chip is-drought-chip">🌵 耐旱免浇</span>`;
+        } else {
+          moistureChip = `<span class="garden-slot-chip is-dry">⏳ 待浇水</span>`;
+        }
+
+        bodyHtml = `
+          <div class="garden-slot-main">
+            <span class="garden-slot-icon">${sp.icon}</span>
+            <div class="garden-slot-info">
+              <div class="garden-slot-name">${sp.name}</div>
+              <div class="garden-slot-chips">
+                ${moistureChip}
+                <span class="garden-slot-chip">${curDays}/${sp.growDays} 天</span>
+              </div>
+            </div>
+          </div>
+          <div class="garden-slot-progress-track">
+            <div class="garden-slot-progress-bar${isBlooming ? ' is-blooming' : ''}" style="width: ${pct}%"></div>
+          </div>
+        `;
+
+        if (isBlooming) {
+          const bouquetLabel = sp.bouquetMaterials
+            ? `💐 剪枝花束 (+¥${sp.bouquetCash} / 建材)`
+            : `💐 剪枝花束 (+¥${sp.bouquetCash})`;
+          actionHtml = `
+            <button
+              type="button"
+              class="px-btn px-btn-sm garden-slot-btn garden-btn-bouquet"
+              data-garden-act="bouquet"
+              data-slot-id="${slotDef.id}"
+              title="修剪【${sp.name}】鲜花束换取 +¥${sp.bouquetCash}${sp.bouquetMaterials ? ` + 装潢建材包×${sp.bouquetMaterials}` : ''}（多年生保留花桩，浇水 1 天复花）"
+            >
+              ${bouquetLabel}
+            </button>
+          `;
+        } else if (!slot.wateredToday) {
+          actionHtml = `
+            <button
+              type="button"
+              class="px-btn px-btn-sm garden-slot-btn garden-btn-water"
+              data-garden-act="water"
+              data-slot-id="${slotDef.id}"
+              title="为${slotDef.label}的【${sp.name}】浇灌山泉水并修剪枯叶"
+            >
+              💧 浇水修叶
+            </button>
+          `;
+        } else {
+          actionHtml = `
+            <button
+              type="button"
+              class="px-btn px-btn-sm garden-slot-btn garden-btn-watered"
+              disabled
+            >
+              💧 已照料 · 待明日绽放
+            </button>
+          `;
+        }
+      }
+
+      return `
+        <div
+          class="garden-slot-card${isBlooming ? ' is-blooming' : ''}${isFocused ? ' is-focused' : ''}${isEmpty ? ' is-empty' : ''}${isNightGlowing ? ' is-night-glow' : ''}"
+          style="--species-accent: ${accentHex}"
+          data-slot-id="${slotDef.id}"
+        >
+          <div class="garden-slot-head">
+            <span class="garden-slot-label">${slotDef.label}${isFocused ? ' · 当前' : ''}</span>
+            <span class="garden-stage-badge ${stageBadgeClass}">${stageBadgeText}</span>
+          </div>
+          ${bodyHtml}
+          ${actionHtml}
+        </div>
+      `;
+    }).join('');
+
+    // 3. Bottom Mountain Spring Pond Catch Log Strip (5 compact badges)
+    const pondBadgesHtml = POND_CATCHES.map((catchDef) => {
+      const discovered = state.pondCaughtSpecies.includes(catchDef.id);
+      const shortLabel = POND_CATCH_SHORT_NAMES[catchDef.id] ?? catchDef.name;
+      const rarityLabel =
+        catchDef.rarity === 'rare' ? '稀有' : catchDef.rarity === 'uncommon' ? '珍稀' : '常见';
+      return `
+        <div
+          class="pond-catch-badge${discovered ? ' is-discovered' : ' is-locked'} rarity-${catchDef.rarity}"
+          style="--catch-accent: ${catchDef.accentHex}"
+          title="${
+            discovered
+              ? `${catchDef.icon} ${catchDef.name}（${rarityLabel}）— ${catchDef.description}`
+              : `未钓获（${rarityLabel}）— 在后院山泉池塘抛竿垂钓即可点亮图鉴！`
+          }"
+        >
+          <span class="pond-catch-icon">${catchDef.icon}</span>
+          <span class="pond-catch-name">${discovered ? shortLabel : '？？？'}</span>
+          <span class="pond-catch-check">${discovered ? '✓' : rarityLabel}</span>
+        </div>
+      `;
+    }).join('');
+
+    this.elGardenModalBody.innerHTML = `
+      <div class="garden-toolbar">
+        <div class="garden-toolbar-left">
+          <div class="garden-cozy-badge">🌸 后院盆栽常驻温馨度 +${summary.cozyBonus}</div>
+          ${weatherTagHtml}
+        </div>
+        <div class="garden-toolbar-actions">
+          <button
+            id="btn-garden-water-all"
+            type="button"
+            class="px-btn px-btn-sm farm-btn-water"
+            ${summary.dryCount === 0 ? 'disabled' : ''}
+            title="一键为所有待照料的后院盆栽与花坛喷淋山泉水"
+          >
+            💧 一键全部浇水${summary.dryCount > 0 ? ` (${summary.dryCount})` : ''}
+          </button>
+          <button
+            id="btn-garden-goto-pond"
+            type="button"
+            class="px-btn px-btn-sm garden-btn-pond${fishRemaining <= 0 ? ' is-limit' : ''}"
+            title="${
+              fishRemaining > 0
+                ? `关闭面板前往后院山泉钓鱼台立即抛竿（今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次）`
+                : `今日山泉池塘已钓满 ${POND_DAILY_LIMIT} 次，明日再来垂钓`
+            }"
+          >
+            🎣 去池塘抛竿 (${fishRemaining}/${POND_DAILY_LIMIT})
+          </button>
+        </div>
+      </div>
+
+      <section class="garden-section">
+        <div class="garden-section-head">
+          <span class="garden-section-title">🌸 挑选庭院花木</span>
+          <span class="garden-section-hint">${selectedSp.icon} ${selectedSp.name}：${selectedSp.description}</span>
+        </div>
+        <div class="garden-species-grid">${speciesHtml}</div>
+      </section>
+
+      <section class="garden-section">
+        <div class="garden-section-head">
+          <span class="garden-section-title">🪴 后院盆栽架与双石花坛（2×3 景观位）</span>
+          <span class="garden-section-hint">盛放期间永久累加安全屋温馨度 · 剪枝花束换现金/建材且保留花桩可复花</span>
+        </div>
+        <div class="garden-slot-grid">${slotsHtml}</div>
+      </section>
+
+      <section class="pond-log-strip">
+        <div class="pond-log-head">
+          <span class="pond-log-title">🎣 山泉池塘渔获志</span>
+          <div class="pond-log-stats">
+            <span class="pond-stat-chip">累计渔获 ${state.pondTotalCatches} 次</span>
+            <span class="pond-stat-chip${fishRemaining > 0 ? ' is-ready' : ''}">今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次</span>
+            <span class="pond-stat-chip">图鉴 ${state.pondCaughtSpecies.length}/${POND_CATCHES.length}</span>
+          </div>
+        </div>
+        <div class="pond-catch-list">${pondBadgesHtml}</div>
+      </section>
+    `;
+
+    // Bind Top Bar quick actions
+    this.elGardenModalBody.querySelector('#btn-garden-water-all')?.addEventListener('click', () => {
+      const res = gameStore.waterAllGardenSlots();
+      if (res.ok) {
+        sfx.playWaterSplash();
+        gameEvents.emit('garden-changed', { action: 'water' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.msg);
+    });
+
+    this.elGardenModalBody.querySelector('#btn-garden-goto-pond')?.addEventListener('click', () => {
+      this.closeGardenModal();
+      const st = gameStore.getState();
+      if (st.currentScene === 'SafeHouseScene') {
+        if (
+          st.safeHouseFloor !== 'ground' ||
+          st.safeHouseZone !== 'yard' ||
+          this.currentPlayerRoom !== 'back_yard'
+        ) {
+          gameEvents.emit('enter-safehouse-zone', { zone: 'yard', entry: 'back' });
+        }
+        if (this.activeCameraMode !== 'follow' || this.activeRoomFocus !== 'overview') {
+          this.setActiveRoomPill('overview');
+          gameEvents.emit('camera-mode', 'follow');
+        }
+        gameEvents.emit('trigger-pond-cast');
+      }
+    });
+
+    // Bind 5-species selector strip
+    this.elGardenModalBody
+      .querySelectorAll<HTMLButtonElement>('.garden-species-card[data-species-id]')
+      .forEach((btn, idx) => {
+        btn.addEventListener('click', () => {
+          const speciesId = btn.dataset.speciesId as GardenSpeciesId | undefined;
+          if (!speciesId || !(speciesId in GARDEN_SPECIES_MAP)) return;
+          if (this.selectedGardenSpeciesId === speciesId) return;
+          this.selectedGardenSpeciesId = speciesId;
+          sfx.playPop((idx + 1) % 8);
+          this.renderGardenModal();
+        });
+      });
+
+    // Bind 2×3 slot 1-click action buttons
+    this.elGardenModalBody
+      .querySelectorAll<HTMLButtonElement>('button[data-garden-act]')
+      .forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.gardenAct;
+          const slotId = btn.dataset.slotId;
+          if (!act || !slotId) return;
+
+          if (act === 'plant') {
+            const res = gameStore.plantGardenSlot(slotId, this.selectedGardenSpeciesId);
+            if (res.ok) {
+              this.focusedGardenSlotId = slotId;
+              sfx.playPlantSeed();
+              gameEvents.emit('garden-changed', { slotId, action: 'plant' });
+            } else {
+              sfx.playBonk();
+            }
+            this.showToast(res.msg);
+          } else if (act === 'water') {
+            const res = gameStore.waterGardenSlot(slotId);
+            if (res.ok) {
+              this.focusedGardenSlotId = slotId;
+              sfx.playWaterSplash();
+              gameEvents.emit('garden-changed', { slotId, action: 'water' });
+            } else {
+              sfx.playBonk();
+            }
+            this.showToast(res.msg);
+          } else if (act === 'bouquet') {
+            const res = gameStore.harvestGardenBouquet(slotId);
+            if (res.ok) {
+              this.focusedGardenSlotId = slotId;
+              sfx.playTrimFlower();
+              gameEvents.emit('garden-changed', { slotId, action: 'bouquet' });
+            } else {
+              sfx.playBonk();
+            }
+            this.showToast(res.msg);
+          }
+        });
+      });
+  }
+
   private openResetConfirmModal(): void {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
@@ -3057,6 +3622,8 @@ export class UIController {
     this.elGearModal.classList.add('hidden');
     this.elFarmModal.classList.add('hidden');
     this.focusedFarmPlotId = null;
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
     this.closeRoomEventModal();
     this.elResetConfirmModal.classList.remove('hidden');
     this.syncModalLockState();
@@ -3076,6 +3643,11 @@ export class UIController {
     this.elFarmModal.classList.add('hidden');
     this.focusedFarmPlotId = null;
     this.selectedCropId = 'lettuce';
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
+    this.selectedGardenSpeciesId = 'sakura_bonsai';
+    this.fishingPhase = 'idle';
+    this.updateFishingPromptPill('idle', 0, POND_DAILY_LIMIT);
     this.elDayBanner.classList.add('hidden');
     this.closeRoomEventModal();
     if (this.decorMode) {
@@ -3313,6 +3885,8 @@ export class UIController {
     this.elGearModal.classList.add('hidden');
     this.elFarmModal.classList.add('hidden');
     this.focusedFarmPlotId = null;
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
 
     const state = gameStore.getState();
@@ -3534,6 +4108,8 @@ export class UIController {
     this.elGearModal.classList.add('hidden');
     this.elFarmModal.classList.add('hidden');
     this.focusedFarmPlotId = null;
+    this.elGardenModal.classList.add('hidden');
+    this.focusedGardenSlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.activeRoomEventSource = null;
     this.elRoomEventModal.classList.add('hidden');
