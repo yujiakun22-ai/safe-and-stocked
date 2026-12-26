@@ -120,7 +120,7 @@ export function renderAllItemThumbnails(onBatchReady?: () => void): void {
   renderer.setPixelRatio(1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.08;
 
   // Prefer WebP (faster encode + smaller dataURL with full alpha) with automatic PNG fallback
   const useWebP = renderer.domElement.toDataURL('image/webp', 0.9).startsWith('data:image/webp');
@@ -134,18 +134,18 @@ export function renderAllItemThumbnails(onBatchReady?: () => void): void {
   camera.position.set(1.45, 1.12, 1.72);
   camera.lookAt(0, 0.25, 0);
 
-  // Soft 3-point luxury blind-box studio lighting (warm key + cool cyan fridge rim + soft fill)
-  scene.add(new THREE.HemisphereLight(0xd9f0ff, 0x453528, 1.25));
+  // Soft neutral-warm Nintendo clay studio lighting (warm daylight key + clean neutral rim + gentle fill)
+  scene.add(new THREE.HemisphereLight(0xf6fbff, 0x9a8c78, 1.38));
 
-  const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
+  const keyLight = new THREE.DirectionalLight(0xfff6e4, 1.95);
   keyLight.position.set(2.5, 4.0, 2.8);
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0x88e0ff, 1.35);
+  const rimLight = new THREE.DirectionalLight(0xf2f8ff, 0.85);
   rimLight.position.set(-2.6, 2.4, -1.8);
   scene.add(rimLight);
 
-  const fillLight = new THREE.PointLight(0xffb866, 0.7, 6);
+  const fillLight = new THREE.PointLight(0xffe8c8, 0.45, 6);
   fillLight.position.set(0.5, 0.6, 2.2);
   scene.add(fillLight);
 

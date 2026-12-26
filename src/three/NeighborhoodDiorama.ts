@@ -392,8 +392,8 @@ export class NeighborhoodDiorama {
     this.lastContextHint = '';
 
     this.isApoc = gameStore.getState().phase === 'apocalypse';
-    this.scene.background = new THREE.Color(this.isApoc ? 0x0d1622 : 0x1a2538);
-    this.scene.fog = new THREE.FogExp2(this.isApoc ? 0x0d1622 : 0x1a2538, 0.0072);
+    this.scene.background = new THREE.Color(this.isApoc ? 0x7e99b0 : 0xb7dff6);
+    this.scene.fog = new THREE.FogExp2(this.isApoc ? 0x7e99b0 : 0xb7dff6, 0.0052);
 
     this.buildLighting();
     const staticStreetGroup = new THREE.Group();
@@ -539,13 +539,13 @@ export class NeighborhoodDiorama {
    */
   private buildLighting(): void {
     this.ambientHemi = new THREE.HemisphereLight(
-      this.isApoc ? 0x5ca6eb : 0xfff2da,
-      this.isApoc ? 0x132030 : 0x52453b,
-      this.isApoc ? 0.66 : 1.04
+      this.isApoc ? 0xcde2f2 : 0xf0f8ff,
+      this.isApoc ? 0x647068 : 0x9c8b72,
+      this.isApoc ? 0.94 : 1.12
     );
     this.scene.add(this.ambientHemi);
 
-    this.sunDir = new THREE.DirectionalLight(this.isApoc ? 0x82caff : 0xfff0d4, this.isApoc ? 0.94 : 1.48);
+    this.sunDir = new THREE.DirectionalLight(this.isApoc ? 0xe8f0f8 : 0xfff6e6, this.isApoc ? 1.05 : 1.45);
     this.sunDir.position.set(14, 24, 18);
     this.sunDir.castShadow = true;
     const shadowSz = this.currentQuality === 'low' ? 512 : this.currentQuality === 'balanced' ? 1024 : 2048;
@@ -560,8 +560,8 @@ export class NeighborhoodDiorama {
     this.scene.add(this.sunDir);
 
     // Pooled 2 interior PointLights shared across whichever shop is currently open (visible always true => ZERO shader recompiles!)
-    this.shopFrontLight = new THREE.PointLight(0xffefc9, 0, 8.8, 1.4);
-    this.shopBackLight = new THREE.PointLight(0x52ccff, 0, 8.0, 1.45);
+    this.shopFrontLight = new THREE.PointLight(0xfff2dc, 0, 8.8, 1.4);
+    this.shopBackLight = new THREE.PointLight(0xdff5ec, 0, 8.0, 1.45);
     this.scene.add(this.shopFrontLight, this.shopBackLight);
   }
 
@@ -572,9 +572,9 @@ export class NeighborhoodDiorama {
   private buildStreetPedestalAndRoads(staticStreetGroup: THREE.Group): void {
     const streetVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
 
-    // 1. Thick dark architectural diorama base slab
+    // 1. Clean warm matte clay architectural diorama base slab
     const baseSlab = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(38.8, 0.72, 24.4, 1, 0.09), 0x1b232e),
+      colorizeGeo(optimizeRoundedBox(38.8, 0.72, 24.4, 1, 0.09), 0x697685),
       streetVCMatte
     );
     baseSlab.position.set(5.6, -0.38, 3.8);
@@ -582,20 +582,20 @@ export class NeighborhoodDiorama {
     staticStreetGroup.add(baseSlab);
 
     const trimLip = new THREE.Mesh(
-      colorizeGeo(new THREE.BoxGeometry(38.96, 0.1, 24.56), this.isApoc ? 0x263b52 : 0x3a4659),
+      colorizeGeo(new THREE.BoxGeometry(38.96, 0.1, 24.56), this.isApoc ? 0x7c8a98 : 0x8c98a6),
       streetVCMatte
     );
     trimLip.position.set(5.6, -0.07, 3.8);
     trimLip.receiveShadow = true;
     staticStreetGroup.add(trimLip);
 
-    // 2. Full commercial lot concrete base apron beneath all building lots & alleys
+    // 2. Full commercial lot warm matte sandstone apron beneath all building lots & alleys
     const lotApron = new THREE.Mesh(
       new THREE.BoxGeometry(38.4, 0.12, 24.0),
       new THREE.MeshStandardMaterial({
         map: getCobbleStreetTexture(),
-        color: this.isApoc ? 0x627994 : 0x9b968e,
-        roughness: this.isApoc ? 0.36 : 0.76,
+        color: this.isApoc ? 0x9aa6b2 : 0xd6cfc2,
+        roughness: this.isApoc ? 0.68 : 0.82,
       })
     );
     lotApron.position.set(5.6, -0.04, 3.8);
@@ -606,8 +606,8 @@ export class NeighborhoodDiorama {
     // 3a. North Sidewalk (z ∈ [+0.8, +2.3], centerZ = 1.55) & South Sidewalk (z ∈ [+5.5, +7.0], centerZ = 6.25)
     const sidewalkMat = new THREE.MeshStandardMaterial({
       map: getSidewalkTexture(this.isApoc, 16, 1),
-      roughness: this.isApoc ? 0.34 : 0.64,
-      metalness: this.isApoc ? 0.12 : 0.02,
+      roughness: this.isApoc ? 0.66 : 0.78,
+      metalness: 0.02,
     });
     const northSidewalk = new THREE.Mesh(optimizeRoundedBox(38.2, 0.12, 1.54, 1, 0.02), sidewalkMat);
     northSidewalk.position.set(5.6, 0.0, 1.55);
@@ -619,7 +619,7 @@ export class NeighborhoodDiorama {
     staticStreetGroup.add(northSidewalk, southSidewalk);
 
     // Concrete curbs flanking the 2-lane asphalt road (clean gaps at Central Cross-Street & East Side Road!)
-    const curbHex = this.isApoc ? 0x516275 : 0x9fa6b0;
+    const curbHex = this.isApoc ? 0x8c98a6 : 0xcfc7ba;
     const curbSpans: [number, number][] = [
       [-13.5, 4.6],
       [8.0, 15.6],
@@ -640,18 +640,18 @@ export class NeighborhoodDiorama {
     // Split road segments around the two N-S intersections so yellow lane dashes don't cut through crosswalks!
     const roadMatLong = new THREE.MeshStandardMaterial({
       map: getAsphaltRoadTexture(this.isApoc, 3),
-      roughness: this.isApoc ? 0.28 : 0.72,
-      metalness: this.isApoc ? 0.16 : 0.04,
+      roughness: this.isApoc ? 0.66 : 0.78,
+      metalness: 0.03,
     });
     const roadMatShort = new THREE.MeshStandardMaterial({
       map: getAsphaltRoadTexture(this.isApoc, 1),
-      roughness: this.isApoc ? 0.28 : 0.72,
-      metalness: this.isApoc ? 0.16 : 0.04,
+      roughness: this.isApoc ? 0.66 : 0.78,
+      metalness: 0.03,
     });
     const roadPlainMat = new THREE.MeshStandardMaterial({
       map: getAsphaltPlainTexture(this.isApoc, 1, 1),
-      roughness: this.isApoc ? 0.28 : 0.72,
-      metalness: this.isApoc ? 0.16 : 0.04,
+      roughness: this.isApoc ? 0.66 : 0.78,
+      metalness: 0.03,
     });
 
     const roadSegs: [number, number, THREE.Material][] = [
@@ -671,8 +671,8 @@ export class NeighborhoodDiorama {
     // 4. Road 2: Central North-South Cross-Street (x ∈ [+4.6, +8.0], z ∈ [-7.6, +15.4])
     const crossCobbleMat = new THREE.MeshStandardMaterial({
       map: getCrossStreetCobbleTexture(this.isApoc, 2, 4),
-      roughness: this.isApoc ? 0.34 : 0.65,
-      metalness: this.isApoc ? 0.12 : 0.03,
+      roughness: this.isApoc ? 0.68 : 0.78,
+      metalness: 0.02,
     });
     // North pedestrian leg (z ∈ [-7.6, +2.3])
     const crossNorth = new THREE.Mesh(optimizeRoundedBox(3.4, 0.12, 9.9, 1, 0.02), crossCobbleMat);
@@ -687,7 +687,7 @@ export class NeighborhoodDiorama {
     // 5. Road 3: East Side Road (x ∈ [+15.6, +18.2], z ∈ [-7.6, +15.4])
     const eastRoadMat = new THREE.MeshStandardMaterial({
       map: getAsphaltPlainTexture(this.isApoc, 1, 5),
-      roughness: this.isApoc ? 0.32 : 0.7,
+      roughness: this.isApoc ? 0.66 : 0.78,
     });
     const eastNorth = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.1, 9.9), eastRoadMat);
     eastNorth.position.set(16.9, -0.005, -2.65);
@@ -700,7 +700,7 @@ export class NeighborhoodDiorama {
     // 6. West Shortcut Alley (x ∈ [-3.2, -2.0], z ∈ [-7.2, +14.6]) — clean walkable cobblestone lane!
     const alleyMat = new THREE.MeshStandardMaterial({
       map: getCrossStreetCobbleTexture(this.isApoc, 1, 5),
-      roughness: this.isApoc ? 0.38 : 0.72,
+      roughness: this.isApoc ? 0.68 : 0.78,
     });
     const westAlleyNorth = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.1, 8.2), alleyMat);
     westAlleyNorth.position.set(-2.6, -0.002, -3.2);
@@ -715,7 +715,7 @@ export class NeighborhoodDiorama {
       optimizeRoundedBox(20.1, 0.12, 1.06, 1, 0.02),
       new THREE.MeshStandardMaterial({
         map: getSidewalkTexture(this.isApoc, 9, 1),
-        roughness: this.isApoc ? 0.34 : 0.65,
+        roughness: this.isApoc ? 0.66 : 0.78,
       })
     );
     southProm.position.set(14.65, 0.005, 15.1);
@@ -727,8 +727,8 @@ export class NeighborhoodDiorama {
       optimizeRoundedBox(6.46, 0.12, 7.66, 1, 0.025),
       new THREE.MeshStandardMaterial({
         map: getPlazaTileTexture(this.isApoc),
-        roughness: this.isApoc ? 0.34 : 0.64,
-        metalness: this.isApoc ? 0.1 : 0.02,
+        roughness: this.isApoc ? 0.68 : 0.78,
+        metalness: 0.02,
       })
     );
     plazaFloor.position.set(21.4, 0.006, 10.8);
@@ -736,7 +736,7 @@ export class NeighborhoodDiorama {
     staticStreetGroup.add(plazaFloor);
 
     // 9. Zebra Crosswalks: Home Gate, 4-Way Central Crossroads & East Side Street!
-    const stripeHex = this.isApoc ? 0x8ea1b5 : 0xe8e4d8;
+    const stripeHex = this.isApoc ? 0xd2dbe3 : 0xf7f4ec;
     const addVerticalCrosswalk = (cx: number) => {
       for (let i = 0; i < 5; i++) {
         const z = 2.66 + i * 0.62;
@@ -769,11 +769,12 @@ export class NeighborhoodDiorama {
     addHorizontalCrosswalk(16.9, 1.72, 4);
     addHorizontalCrosswalk(16.9, 6.08, 4);
 
-    // High wall-mounted glowing alley lamps along West Shortcut Alley (no floor obstruction!)
+    // High wall-mounted soft alley sconces along West Shortcut Alley (no floor obstruction!)
     const alleyBulbMat = new THREE.MeshStandardMaterial({
-      color: this.isApoc ? 0xc2f0ff : 0xfff0cc,
-      emissive: this.isApoc ? 0x4bc3ff : 0xffb84d,
-      emissiveIntensity: 2.5,
+      color: 0xfff5de,
+      emissive: this.isApoc ? 0xa3d4e8 : 0xf6c445,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
     });
     for (const az of [-5.2, -1.2, 8.6, 12.6]) {
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), alleyBulbMat);
@@ -790,15 +791,15 @@ export class NeighborhoodDiorama {
     const facadeGroup = new THREE.Group();
     const concreteMat = new THREE.MeshStandardMaterial({
       map: getConcreteWallTexture(),
-      color: 0xaab5c2,
+      color: 0xe6dfd3,
       roughness: 0.78,
     });
-    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.48 });
+    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 });
     const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0xfff5d4,
-      emissive: 0xffb338,
-      emissiveIntensity: 3.1,
-      roughness: 0.14,
+      color: 0xfff5db,
+      emissive: 0xf6c445,
+      emissiveIntensity: 0.55,
+      roughness: 0.32,
     });
 
     const gateVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -814,7 +815,7 @@ export class NeighborhoodDiorama {
       pillar.castShadow = true;
       pillar.receiveShadow = true;
 
-      const cap = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.56, 0.14, 0.56, 1, 0.03), 0x28313d), gateVCMatte);
+      const cap = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.56, 0.14, 0.56, 1, 0.03), 0x6c7886), gateVCMatte);
       cap.position.set(-13.15, 2.62, pz);
       cap.receiveShadow = true;
 
@@ -823,13 +824,13 @@ export class NeighborhoodDiorama {
       facadeGroup.add(plinth, pillar, cap, beacon);
     }
 
-    const gantry = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.36, 0.24, 3.08, 1, 0.03), 0x28313d), gateVCMatte);
+    const gantry = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.36, 0.24, 3.08, 1, 0.03), 0x6c7886), gateVCMatte);
     gantry.position.set(-13.15, 2.48, HOME_GATE_POS.z);
     gantry.castShadow = true;
     gantry.receiveShadow = true;
 
     const signTex = getCheckpointSignTexture(this.isApoc);
-    const signBack = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.14, 0.68, 2.48, 1, 0.03), 0x28313d), gateVCMatte);
+    const signBack = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.14, 0.68, 2.48, 1, 0.03), 0xf4f0e8), gateVCMatte);
     signBack.position.set(-12.96, 2.52, HOME_GATE_POS.z);
     signBack.receiveShadow = true;
     const signFace = new THREE.Mesh(
@@ -838,15 +839,15 @@ export class NeighborhoodDiorama {
         map: signTex,
         emissive: 0xffffff,
         emissiveMap: signTex,
-        emissiveIntensity: 0.85,
-        roughness: 0.2,
+        emissiveIntensity: this.isApoc ? 0.36 : 0.22,
+        roughness: 0.42,
       })
     );
     signFace.rotation.y = Math.PI / 2;
     signFace.position.set(-12.88, 2.52, HOME_GATE_POS.z);
     facadeGroup.add(gantry, signBack, signFace);
 
-    const barrierHousing = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.34, 0.68, 0.3, 1, 0.03), 0xd99026), gateVCMatte);
+    const barrierHousing = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.34, 0.68, 0.3, 1, 0.03), 0xe6a13c), gateVCMatte);
     barrierHousing.position.set(-13.02, 0.64, HOME_GATE_POS.z - 0.94);
     barrierHousing.receiveShadow = true;
     const barrierPivot = new THREE.Group();
@@ -860,7 +861,7 @@ export class NeighborhoodDiorama {
     facadeGroup.add(barrierHousing, barrierPivot);
 
     // PointLight #1 of 8: warm checkpoint gateLight
-    const gateLight = new THREE.PointLight(0xffbe55, 2.25, 7.6, 1.45);
+    const gateLight = new THREE.PointLight(0xffe4ad, 1.35, 7.6, 1.45);
     gateLight.position.set(-12.45, 2.35, HOME_GATE_POS.z);
     facadeGroup.add(gateLight);
 
@@ -872,10 +873,10 @@ export class NeighborhoodDiorama {
     const padBase = new THREE.Mesh(
       optimizeRoundedBox(1.18, 0.08, 1.82, 1, 0.03),
       new THREE.MeshStandardMaterial({
-        color: 0x2da662,
-        emissive: 0x35e07d,
-        emissiveIntensity: 0.78,
-        roughness: 0.34,
+        color: 0x63cfa0,
+        emissive: 0x63cfa0,
+        emissiveIntensity: 0.32,
+        roughness: 0.52,
       })
     );
     padBase.position.set(HOME_GATE_POS.x, 0.075, HOME_GATE_POS.z);
@@ -884,10 +885,10 @@ export class NeighborhoodDiorama {
     const padTrim = new THREE.Mesh(
       new THREE.BoxGeometry(1.26, 0.04, 1.9),
       new THREE.MeshStandardMaterial({
-        color: 0xffd275,
-        emissive: 0xffae33,
-        emissiveIntensity: 1.35,
-        roughness: 0.25,
+        color: 0xf6c445,
+        emissive: 0xf6c445,
+        emissiveIntensity: 0.42,
+        roughness: 0.45,
       })
     );
     padTrim.position.set(HOME_GATE_POS.x, 0.055, HOME_GATE_POS.z);
@@ -903,23 +904,23 @@ export class NeighborhoodDiorama {
 
   /**
    * Streetlamps (EXACTLY 5 PointLights across Crossroads + Plaza, distance ~13.5),
-   * Overhead Glowing Neon Cross-Street Archways (north z=+0.55 & south z=+7.35),
-   * Warm Lantern Garlands (ZERO PointLights, pure emissive!), Street Props & Weather Puddles.
+   * Overhead Matte Enamel Cross-Street Archways (north z=+0.55 & south z=+7.35),
+   * Soft Warm Paper Lantern Garlands (ZERO PointLights!), Street Props & Weather Puddles.
    */
   private buildStreetLampsArchwaysAndPlazaProps(staticStreetGroup: THREE.Group): void {
-    const poleMat = mat(0x28323e, 0.42, 0.68);
+    const poleMat = mat(0x5a6875, 0.52, 0.28);
     const propVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const lampHex = this.isApoc ? 0x62d0ff : 0xffca75;
-    const globeColor = this.isApoc ? 0xd9f6ff : 0xfff5db;
+    const lampHex = this.isApoc ? 0xb5dcf0 : 0xffe4ad;
+    const globeColor = this.isApoc ? 0xeef7fc : 0xfff6e0;
 
     // 1. EXACTLY 5 Street/Crossroads/Plaza PointLights (PointLights #2..#6 of 8 total!)
     const pointLightSpecs: { x: number; y: number; z: number; hex: number; intensity: number; dist: number }[] = [
-      { x: -7.5, y: 3.15, z: 3.9, hex: lampHex, intensity: this.isApoc ? 2.1 : 2.55, dist: 13.5 },
-      { x: 4.85, y: 3.15, z: 2.1, hex: lampHex, intensity: this.isApoc ? 2.15 : 2.6, dist: 13.5 },
-      { x: 7.75, y: 3.15, z: 5.7, hex: lampHex, intensity: this.isApoc ? 2.1 : 2.55, dist: 13.5 },
-      { x: 16.9, y: 3.15, z: 3.9, hex: lampHex, intensity: this.isApoc ? 2.1 : 2.55, dist: 13.5 },
+      { x: -7.5, y: 3.15, z: 3.9, hex: lampHex, intensity: this.isApoc ? 1.45 : 1.55, dist: 13.5 },
+      { x: 4.85, y: 3.15, z: 2.1, hex: lampHex, intensity: this.isApoc ? 1.45 : 1.55, dist: 13.5 },
+      { x: 7.75, y: 3.15, z: 5.7, hex: lampHex, intensity: this.isApoc ? 1.45 : 1.55, dist: 13.5 },
+      { x: 16.9, y: 3.15, z: 3.9, hex: lampHex, intensity: this.isApoc ? 1.45 : 1.55, dist: 13.5 },
       // Warm night-market plaza glow (distance 13.5)
-      { x: 21.4, y: 3.25, z: 10.6, hex: this.isApoc ? 0x72d4ff : 0xffbd66, intensity: this.isApoc ? 2.15 : 2.75, dist: 13.5 },
+      { x: 21.4, y: 3.25, z: 10.6, hex: this.isApoc ? 0xc2e2f2 : 0xffdf9e, intensity: this.isApoc ? 1.5 : 1.65, dist: 13.5 },
     ];
 
     for (const ls of pointLightSpecs) {
@@ -966,8 +967,8 @@ export class NeighborhoodDiorama {
       const bulbMat = new THREE.MeshStandardMaterial({
         color: globeColor,
         emissive: lampHex,
-        emissiveIntensity: this.isApoc ? 2.5 : 2.9,
-        roughness: 0.14,
+        emissiveIntensity: this.isApoc ? 0.58 : 0.48,
+        roughness: 0.32,
       });
       bulbMat.userData.noDedupe = true;
       const globe = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), bulbMat);
@@ -977,7 +978,7 @@ export class NeighborhoodDiorama {
       this.scene.add(globe);
     }
 
-    // 2. Overhead Glowing Neon Street Archways on Central Cross-Street (z = +0.55 & z = +7.35)!
+    // 2. Overhead Matte Enamel Street Archways on Central Cross-Street (z = +0.55 & z = +7.35)!
     const buildNeonArchway = (
       zPos: number,
       title: string,
@@ -989,20 +990,20 @@ export class NeighborhoodDiorama {
       const arch = new THREE.Group();
       arch.position.set(6.3, 0, zPos);
 
-      // Twin slender steel pillars flanking the 3.4m pedestrian avenue (clearance > 2.9m!)
+      // Twin slender painted pillars flanking the 3.4m pedestrian avenue (clearance > 2.9m!)
       for (const sx of [-1.55, 1.55]) {
-        const plinth = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.32, 0.44, 0.32, 1, 0.03), 0x3b4656), propVCMatte);
+        const plinth = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.32, 0.44, 0.32, 1, 0.03), 0x8c98a6), propVCMatte);
         plinth.position.set(sx, 0.22, 0);
         const col = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 3.45, 8), poleMat);
         col.position.set(sx, 1.95, 0);
         arch.add(plinth, col);
       }
 
-      // Crossbeam + Neon Banner Box facing SOUTH (+Z) for crystal-clear reading!
+      // Crossbeam + Matte Enamel Banner Box facing SOUTH (+Z) for crystal-clear reading!
       const beam = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.16, 0.22), poleMat);
       beam.position.set(0, 3.62, 0);
       const signTex = getArchwaySignTexture(title, subtitle, accentHex, this.isApoc, key);
-      const signFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(2.92, 0.72, 0.22, 1, 0.04), 0x1c2230), propVCMatte);
+      const signFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(2.92, 0.72, 0.22, 1, 0.04), 0xf4f0e8), propVCMatte);
       signFrame.position.set(0, 3.92, 0);
       const signFront = new THREE.Mesh(
         new THREE.PlaneGeometry(2.78, 0.6),
@@ -1010,17 +1011,18 @@ export class NeighborhoodDiorama {
           map: signTex,
           emissive: 0xffffff,
           emissiveMap: signTex,
-          emissiveIntensity: this.isApoc ? 0.95 : 0.78,
-          roughness: 0.2,
+          emissiveIntensity: this.isApoc ? 0.38 : 0.22,
+          roughness: 0.42,
         })
       );
       signFront.position.set(0, 3.92, 0.12);
 
-      // Twin hanging glowing neon lanterns beneath the archway
+      // Twin hanging soft paper lanterns beneath the archway
       const lanMat = new THREE.MeshStandardMaterial({
-        color: 0xfff2dc,
+        color: 0xfff4df,
         emissive: accentColor,
-        emissiveIntensity: 2.9,
+        emissiveIntensity: 0.48,
+        roughness: 0.38,
       });
       for (const lx of [-1.15, 1.15]) {
         const lan = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), lanMat);
@@ -1039,23 +1041,23 @@ export class NeighborhoodDiorama {
       staticStreetGroup.add(arch);
     };
 
-    buildNeonArchway(0.55, '十字商业步行街', 'CENTRAL CROSSWALK', '#52dcff', 0x52dcff, 'cross_north');
-    buildNeonArchway(7.35, '老街夜市步行街', 'NIGHT MARKET · PLAZA', '#ff8c4d', 0xff8c4d, 'cross_south');
+    buildNeonArchway(0.55, '十字商业步行街', 'CENTRAL CROSSWALK', '#4a98ba', 0x72c5e0, 'cross_north');
+    buildNeonArchway(7.35, '老街夜市步行街', 'NIGHT MARKET · PLAZA', '#de7249', 0xf29a6b, 'cross_south');
 
-    // 3. Overhead Warm Lantern Garlands across Cross-Street & SE Night-Market Plaza (pure emissive, ZERO PointLights!)
+    // 3. Overhead Soft Warm Paper Lantern Garlands across Cross-Street & SE Night-Market Plaza (ZERO PointLights!)
     const warmLanternMat = new THREE.MeshStandardMaterial({
-      color: 0xfff3d8,
-      emissive: this.isApoc ? 0xff9442 : 0xffb347,
-      emissiveIntensity: 2.85,
-      roughness: 0.2,
+      color: 0xfff4d8,
+      emissive: 0xf6c445,
+      emissiveIntensity: 0.48,
+      roughness: 0.42,
     });
     const redLanternMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4d6,
-      emissive: 0xff5a3d,
-      emissiveIntensity: 2.95,
-      roughness: 0.2,
+      color: 0xffd9cc,
+      emissive: 0xeb6e63,
+      emissiveIntensity: 0.48,
+      roughness: 0.42,
     });
-    const wireMat = mat(0x222933, 0.5, 0.5);
+    const wireMat = mat(0x5a6572, 0.58, 0.22);
 
     const addLanternString = (from: THREE.Vector3, to: THREE.Vector3, count: number, alternatingRed: boolean) => {
       const delta = to.clone().sub(from);
@@ -1110,11 +1112,11 @@ export class NeighborhoodDiorama {
     addLanternString(new THREE.Vector3(18.55, 3.25, 14.3), new THREE.Vector3(24.3, 3.25, 14.3), 5, false);
 
     // 4. Street Props tucked neatly against storefront corners / plaza perimeter (NEVER blocking walkways!)
-    const bushHex = this.isApoc ? 0x2d694c : 0x45a856;
+    const bushHex = this.isApoc ? 0x57994b : 0x68b056;
     const addPlanter = (px: number, pz: number) => {
       const p = new THREE.Group();
       p.position.set(px, 0.06, pz);
-      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.52, 0.34, 0.38, 1, 0.04), 0x7c5439), propVCMatte);
+      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.52, 0.34, 0.38, 1, 0.04), 0xb38254), propVCMatte);
       box.position.y = 0.17;
       const bush = new THREE.Mesh(colorizeGeo(new THREE.SphereGeometry(0.22, 8, 7), bushHex), propVCMatte);
       bush.scale.set(1.15, 0.9, 0.95);
@@ -1155,9 +1157,9 @@ export class NeighborhoodDiorama {
       const bench = new THREE.Group();
       bench.position.set(bx, 0.06, bz);
       bench.rotation.y = rotY;
-      const seat = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.06, 0.08, 0.34), 0x9b6b42), propVCMatte);
+      const seat = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.06, 0.08, 0.34), 0xc4915e), propVCMatte);
       seat.position.y = 0.32;
-      const back = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.06, 0.3, 0.06), 0x9b6b42), propVCMatte);
+      const back = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.06, 0.3, 0.06), 0xc4915e), propVCMatte);
       back.position.set(0, 0.52, -0.14);
       for (const lx of [-0.42, 0.42]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.32, 0.3), poleMat);
@@ -1180,22 +1182,22 @@ export class NeighborhoodDiorama {
     addBench(20.1, 14.15, Math.PI);
     addBench(24.15, 10.45, -Math.PI / 2);
 
-    // Retro Glowing Drink Vending Machine tucked cleanly against Supermarket NW front edge (-9.55, 1.08)
+    // Retro Toy Drink Vending Machine tucked cleanly against Supermarket NW front edge (-9.55, 1.08)
     const vend = new THREE.Group();
     vend.position.set(-9.55, 0.06, 1.08);
-    const vendBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.78, 1.44, 0.44, 1, 0.05), 0xd43838), propVCMatte);
+    const vendBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.78, 1.44, 0.44, 1, 0.05), 0xe0584d), propVCMatte);
     vendBody.position.y = 0.72;
     const vendGlass = new THREE.Mesh(
       new THREE.BoxGeometry(0.58, 0.74, 0.05),
       new THREE.MeshStandardMaterial({
-        color: 0xe6f8ff,
-        emissive: this.isApoc ? 0x52c8ff : 0xffdf99,
-        emissiveIntensity: this.isApoc ? 1.5 : 1.9,
-        roughness: 0.16,
+        color: 0xf2f9fc,
+        emissive: this.isApoc ? 0xa3d8eb : 0xffe4ad,
+        emissiveIntensity: 0.38,
+        roughness: 0.25,
       })
     );
     vendGlass.position.set(0, 0.94, 0.21);
-    const vendSlot = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.52, 0.2, 0.05), 0x222933), propVCMatte);
+    const vendSlot = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.52, 0.2, 0.05), 0x5a6675), propVCMatte);
     vendSlot.position.set(0, 0.26, 0.21);
     vend.add(vendBody, vendGlass, vendSlot);
     vend.traverse((o) => {
@@ -1235,11 +1237,11 @@ export class NeighborhoodDiorama {
       [21.4, 10.6, 1.35, 0.78],
     ]) {
       const puddleMat = new THREE.MeshStandardMaterial({
-        color: 0x325a82,
-        roughness: 0.08,
-        metalness: 0.42,
+        color: 0x6d99ba,
+        roughness: 0.14,
+        metalness: 0.22,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.56,
       });
       puddleMat.userData.noDedupe = true;
       const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 14), puddleMat);
@@ -1265,7 +1267,7 @@ export class NeighborhoodDiorama {
       });
       staticStreetGroup.add(overturnedCart);
 
-      const bandMat = mat(0xfff6e0, 0.3, 0, { emissive: 0xffd27d, emissiveIntensity: 0.6 });
+      const bandMat = mat(0xfff6e0, 0.45, 0, { emissive: 0xf6c445, emissiveIntensity: 0.25 });
       for (const [cx, cz] of [
         [-11.8, 5.2],
         [3.3, 5.2],
@@ -1316,13 +1318,13 @@ export class NeighborhoodDiorama {
 
     // Wooden night-market stall counter body + timber frame posts
     const body = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(stallW, 0.96, stallD, 1, 0.05), 0x875837),
+      colorizeGeo(optimizeRoundedBox(stallW, 0.96, stallD, 1, 0.05), 0xb07c50),
       stallVCMat
     );
     body.position.y = 0.5;
 
     const topBoard = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(stallW + 0.12, 0.1, stallD + 0.12, 1, 0.03), 0xb88454),
+      colorizeGeo(optimizeRoundedBox(stallW + 0.12, 0.1, stallD + 0.12, 1, 0.03), 0xd4a26e),
       stallVCMat
     );
     topBoard.position.y = 1.02;
@@ -1333,40 +1335,41 @@ export class NeighborhoodDiorama {
       [-stallW / 2 + 0.08, stallD / 2 - 0.08],
       [stallW / 2 - 0.08, stallD / 2 - 0.08],
     ]) {
-      const post = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.08, 1.38, 0.08), 0x5c3c24), stallVCMat);
+      const post = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.08, 1.38, 0.08), 0x8c5f3b), stallVCMat);
       post.position.set(px, 1.66, pz);
       group.add(post);
     }
 
     // Striped open-air market canopy roof
     const canopyTex = getAwningStripeTexture(
-      stall.kind === 'snack' ? '#e85d3f' : '#2f9ee0',
-      '#fff5e2',
+      stall.kind === 'snack' ? '#e66c50' : '#4fa3cc',
+      '#fff7e8',
       `plaza_${stall.id}`
     );
     const canopy = new THREE.Mesh(
       optimizeRoundedBox(stallW + 0.36, 0.12, stallD + 0.34, 1, 0.03),
-      new THREE.MeshStandardMaterial({ map: canopyTex, roughness: 0.62 })
+      new THREE.MeshStandardMaterial({ map: canopyTex, roughness: 0.72 })
     );
     canopy.position.y = 2.38;
     canopy.rotation.x = 0.12;
 
-    // Glowing accent stall fascia bar + twin warm stall lanterns (ZERO PointLights!)
+    // Painted matte enamel stall fascia bar + twin warm paper stall lanterns (ZERO PointLights!)
     const fascia = new THREE.Mesh(
       new THREE.BoxGeometry(stallW + 0.18, 0.14, 0.08),
       new THREE.MeshStandardMaterial({
         color: stall.accentColor,
         emissive: stall.accentColor,
-        emissiveIntensity: 1.5,
-        roughness: 0.25,
+        emissiveIntensity: 0.28,
+        roughness: 0.48,
       })
     );
     fascia.position.set(0, 2.22, stallD / 2 + 0.12);
 
     const lanMat = new THREE.MeshStandardMaterial({
-      color: 0xfff2d6,
+      color: 0xfff3d8,
       emissive: stall.accentColor,
-      emissiveIntensity: 2.6,
+      emissiveIntensity: 0.48,
+      roughness: 0.42,
     });
     for (const lx of [-0.62, 0.62]) {
       const lan = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), lanMat);
@@ -1463,8 +1466,8 @@ export class NeighborhoodDiorama {
     const thresholdMat = new THREE.MeshStandardMaterial({
       color: accentColor,
       emissive: accentColor,
-      emissiveIntensity: 0.55,
-      roughness: 0.35,
+      emissiveIntensity: 0.26,
+      roughness: 0.48,
     });
 
     for (const sd of matching) {
@@ -1526,8 +1529,8 @@ export class NeighborhoodDiorama {
     const halfD = def.depth / 2;
     const wallH = def.wallHeight;
     const isSouthRow = def.facing === 'north';
-    const wallMat = mat(def.wallColor, 0.72, 0.04);
-    const innerTrimMat = mat(def.accentColor, 0.42, 0.22);
+    const wallMat = mat(def.wallColor, 0.74, 0.02);
+    const innerTrimMat = mat(def.accentColor, 0.5, 0.12);
 
     // 1. Interior Floor Slab (distinct procedural texture for all 7 floorStyles!)
     const floorTex = getShopFloorTexture(def.floorStyle, this.isApoc);
@@ -1535,21 +1538,21 @@ export class NeighborhoodDiorama {
       new THREE.BoxGeometry(def.width - 0.1, 0.1, def.depth - 0.1),
       new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: this.isApoc ? 0.35 : 0.45,
+        roughness: this.isApoc ? 0.62 : 0.68,
       })
     );
     floorMesh.position.y = 0.0;
     floorMesh.receiveShadow = true;
     shopShellGroup.add(floorMesh);
 
-    // Glowing threshold welcome strip at the main street doorway (stays visible when roof lifts!)
+    // Matte enamel threshold welcome strip at the main street doorway (stays visible when roof lifts!)
     const doorStep = new THREE.Mesh(
       new THREE.BoxGeometry(def.doorWidth - 0.08, 0.04, 0.44),
       new THREE.MeshStandardMaterial({
         color: def.accentColor,
         emissive: def.accentColor,
-        emissiveIntensity: 0.7,
-        roughness: 0.35,
+        emissiveIntensity: 0.28,
+        roughness: 0.48,
       })
     );
     doorStep.position.set(def.doorLocalX, 0.055, isSouthRow ? -halfD + 0.05 : halfD - 0.05);
@@ -1588,8 +1591,8 @@ export class NeighborhoodDiorama {
     // 3. Data-Driven Internal Walls (`def.internalWalls`) + Apoc/Breaker Security Shutters!
     const backroomPartitionGroup = new THREE.Group();
     const shutters: ShutterRuntime3D[] = [];
-    const partMat = mat(def.wallColor, 0.68, 0.08);
-    const halfScreenMat = mat(def.wallColor, 0.64, 0.1);
+    const partMat = mat(def.wallColor, 0.74, 0.02);
+    const halfScreenMat = mat(def.wallColor, 0.72, 0.03);
     const fullPartH = Math.min(2.58, wallH - 0.2);
 
     for (const w of def.internalWalls) {
@@ -1628,12 +1631,14 @@ export class NeighborhoodDiorama {
           header.receiveShadow = true;
           targetParent.add(header);
 
-          // Glowing doorway status neon bar
+          // Clean matte enamel doorway status indicator bar
           const isOpen = this.isInternalWallDoorOpen(def.id, w);
+          const statusHex = w.requiresBreaker ? (isOpen ? 0x63cfa0 : 0xeb6e63) : def.accentColor;
           const neonMat = new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            emissive: w.requiresBreaker ? (isOpen ? 0x4df0a0 : 0xff4b4b) : def.accentColor,
-            emissiveIntensity: isOpen ? 2.4 : 1.05,
+            color: statusHex,
+            emissive: statusHex,
+            emissiveIntensity: isOpen ? 0.55 : 0.35,
+            roughness: 0.42,
           });
           neonMat.userData.noDedupe = true;
           const neon = new THREE.Mesh(new THREE.BoxGeometry(w.doorWidth - 0.14, 0.075, 0.09), neonMat);
@@ -1647,16 +1652,16 @@ export class NeighborhoodDiorama {
             gatePivot.userData.noMerge = true;
 
             const gateW = Math.max(0.5, dRight - dLeft - 0.08);
-            const gateFrameMat = mat(w.requiresBreaker ? 0x263848 : 0x3a4654, 0.4, 0.68);
+            const gateFrameMat = mat(w.requiresBreaker ? 0x5c7285 : 0x6c7886, 0.48, 0.28);
             gateFrameMat.userData.noDedupe = true;
             const gateBar = new THREE.Mesh(new THREE.BoxGeometry(gateW, doorH - 0.06, 0.07), gateFrameMat);
             gateBar.position.set(gateW / 2, (doorH - 0.06) / 2, 0);
 
             const gateGlassMat = new THREE.MeshStandardMaterial({
-              color: w.requiresBreaker ? 0x4de4ff : isOpen ? 0x7effbf : 0xffb36b,
+              color: w.requiresBreaker ? 0x99d9eb : isOpen ? 0xa3e6c7 : 0xf7cfa0,
               transparent: true,
               opacity: isOpen ? 0.26 : 0.52,
-              roughness: 0.2,
+              roughness: 0.28,
             });
             gateGlassMat.userData.noDedupe = true;
             const gateGlass = new THREE.Mesh(new THREE.BoxGeometry(gateW - 0.14, doorH - 0.22, 0.085), gateGlassMat);
@@ -1750,10 +1755,10 @@ export class NeighborhoodDiorama {
     const backroomZone = new THREE.Mesh(
       new THREE.BoxGeometry(def.width - 0.68, 0.03, Math.max(1.2, backSpanD)),
       new THREE.MeshStandardMaterial({
-        color: this.isApoc ? def.accentColor : 0x3b424d,
+        color: this.isApoc ? def.accentColor : 0x8c96a2,
         emissive: this.isApoc ? def.accentColor : 0x000000,
-        emissiveIntensity: this.isApoc ? 0.22 : 0,
-        roughness: 0.42,
+        emissiveIntensity: this.isApoc ? 0.14 : 0,
+        roughness: 0.65,
       })
     );
     backroomZone.position.set(0, 0.052, backCenterZ);
@@ -1879,13 +1884,13 @@ export class NeighborhoodDiorama {
     }
 
     const frontLightHexMap: Record<ShopId, number> = {
-      supermarket: this.isApoc ? 0x8ad4ff : 0xffefc9,
-      pharmacy: 0xd6fff0,
-      hardware: 0xffe0ad,
-      outdoor_depot: 0xc9f4ff,
-      snack_mart: 0xffd7ba,
-      pet_cafe: 0xffe9bf,
-      bath_living: 0xf1d9ff,
+      supermarket: this.isApoc ? 0xdff0fa : 0xfff2dc,
+      pharmacy: 0xe2f7ef,
+      hardware: 0xffebd1,
+      outdoor_depot: 0xdff5ec,
+      snack_mart: 0xffe4d1,
+      pet_cafe: 0xfff0d4,
+      bath_living: 0xf4e6fc,
     };
 
     const runtime: ShopRuntime3D = {
@@ -1895,8 +1900,8 @@ export class NeighborhoodDiorama {
       interiorGroup,
       backroomPartitionGroup,
       cutawayMats,
-      interiorLightColors: [frontLightHexMap[def.id], def.accentColor],
-      interiorBaseIntensities: [this.isApoc ? 2.15 : 2.65, this.isApoc ? 2.0 : 1.15],
+      interiorLightColors: [frontLightHexMap[def.id], 0xdff5ec],
+      interiorBaseIntensities: [this.isApoc ? 1.55 : 1.65, this.isApoc ? 1.05 : 0.75],
       doorInteractiveMeshes,
       interiorInteractiveMeshes,
       propBoxes,
@@ -1930,16 +1935,17 @@ export class NeighborhoodDiorama {
     doorPivot.userData.noMerge = true;
 
     const leafW = sd.width - 0.1;
-    const frameMat = mat(0x3a4654, 0.42, 0.65);
+    const frameMat = mat(0x6c7886, 0.48, 0.28);
     const panel = new THREE.Mesh(optimizeRoundedBox(0.08, doorH, leafW, 1, 0.02), frameMat);
     panel.position.set(0, doorH / 2, leafW / 2);
     panel.castShadow = false;
     panel.receiveShadow = true;
 
     const latchMat = new THREE.MeshStandardMaterial({
-      color: passable ? 0x8effbf : 0xffd478,
-      emissive: passable ? 0x38e08d : 0xff8a3d,
-      emissiveIntensity: passable ? 1.8 : 2.3,
+      color: passable ? 0x8fe0b8 : 0xf6c445,
+      emissive: passable ? 0x63cfa0 : 0xf2a74b,
+      emissiveIntensity: passable ? 0.48 : 0.58,
+      roughness: 0.4,
     });
     latchMat.userData.noDedupe = true;
     const latchBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, leafW * 0.56), latchMat);
@@ -1961,9 +1967,9 @@ export class NeighborhoodDiorama {
     const insideRing = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.6, 20),
       new THREE.MeshBasicMaterial({
-        color: passable ? 0x4df0a0 : 0xffb84d,
+        color: passable ? 0x63cfa0 : 0xf6c445,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.68,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -2003,45 +2009,45 @@ export class NeighborhoodDiorama {
     const g = new THREE.Group();
     g.position.set(localX, 0.05, localZ);
     const counterVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const gearVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.65 });
+    const gearVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.25 });
 
-    const benchBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.72, 0.84, 0.76, 1, 0.04), 0x323b46), gearVCMetal);
+    const benchBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.72, 0.84, 0.76, 1, 0.04), 0x627080), gearVCMetal);
     benchBody.position.y = 0.42;
-    const top = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.82, 0.12, 0.82, 1, 0.03), 0x9a693d), counterVCMatte);
+    const top = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.82, 0.12, 0.82, 1, 0.03), 0xc4915e), counterVCMatte);
     top.position.y = 0.88;
-    const pegboard = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.68, 0.9, 0.07), 0x4a5562), gearVCMetal);
+    const pegboard = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.68, 0.9, 0.07), 0x7a8694), gearVCMetal);
     pegboard.position.set(0, 1.36, -0.32);
 
-    const wrench = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.09, 0.4, 0.03), 0xdce6f0), gearVCMetal);
+    const wrench = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.09, 0.4, 0.03), 0xe6edf2), gearVCMetal);
     wrench.position.set(-0.46, 1.38, -0.26);
     wrench.rotation.z = 0.15;
-    const hammerHead = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.24, 0.09, 0.06), 0x323b46), gearVCMetal);
+    const hammerHead = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.24, 0.09, 0.06), 0x586573), gearVCMetal);
     hammerHead.position.set(0.02, 1.54, -0.26);
-    const hammerHandle = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.026, 0.03, 0.38, 6), 0xe87b2c), counterVCMatte);
+    const hammerHandle = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.026, 0.03, 0.38, 6), 0xe88a42), counterVCMatte);
     hammerHandle.position.set(0.02, 1.34, -0.26);
-    const sawBlade = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.52, 0.14, 0.02), 0xdce6f0), gearVCMetal);
+    const sawBlade = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.52, 0.14, 0.02), 0xe6edf2), gearVCMetal);
     sawBlade.position.set(0.45, 1.4, -0.26);
     sawBlade.rotation.z = -0.1;
 
-    const tb = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.44, 0.24, 0.26, 1, 0.03), 0xd1382d), counterVCMatte);
+    const tb = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.44, 0.24, 0.26, 1, 0.03), 0xde5c50), counterVCMatte);
     tb.position.set(-0.46, 1.06, 0.06);
-    const displayBat = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.052, 0.028, 0.6, 8), 0xe3b272), counterVCMatte);
+    const displayBat = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.052, 0.028, 0.6, 8), 0xe3b87d), counterVCMatte);
     displayBat.rotation.z = Math.PI / 2 - 0.14;
     displayBat.position.set(0.05, 1.0, 0.14);
     const displayBaton = new THREE.Mesh(
       new THREE.CylinderGeometry(0.034, 0.034, 0.44, 8),
-      new THREE.MeshStandardMaterial({ color: 0x304154, emissive: 0x4ef2ff, emissiveIntensity: 1.4, roughness: 0.25 })
+      new THREE.MeshStandardMaterial({ color: 0x5e768c, emissive: 0x6cc9e0, emissiveIntensity: 0.35, roughness: 0.38 })
     );
     displayBaton.rotation.z = Math.PI / 2 + 0.1;
     displayBaton.position.set(0.08, 1.01, -0.08);
     const displayHelmet = new THREE.Mesh(
-      colorizeGeo(new THREE.SphereGeometry(0.16, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), 0x3a4c62),
+      colorizeGeo(new THREE.SphereGeometry(0.16, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), 0x5d7288),
       gearVCMetal
     );
     displayHelmet.position.set(0.54, 0.96, 0.14);
     const lamp = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0xff9b38, emissiveIntensity: 2.3 })
+      new THREE.MeshStandardMaterial({ color: 0xfff3d6, emissive: 0xf6c445, emissiveIntensity: 0.55, roughness: 0.35 })
     );
     lamp.position.set(0.6, 1.06, -0.14);
 
@@ -2108,25 +2114,26 @@ export class NeighborhoodDiorama {
     const g = new THREE.Group();
     g.position.set(localX, 0.05, localZ);
     const vcMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const vcMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.68 });
+    const vcMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.25 });
 
     // Clean clinical exam cot + mint blanket + white pillow + first-aid tray stand
-    const bedFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.18, 0.34, 0.68, 1, 0.04), 0xdbe8e4), vcMetal);
+    const bedFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.18, 0.34, 0.68, 1, 0.04), 0xe4efeb), vcMetal);
     bedFrame.position.y = 0.32;
     const mattress = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.12, 0.14, 0.62, 1, 0.04), 0xf8fffc), vcMatte);
     mattress.position.y = 0.54;
-    const blanket = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.15, 0.64, 1, 0.04), 0x45d698), vcMatte);
+    const blanket = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.15, 0.64, 1, 0.04), 0x63cfa0), vcMatte);
     blanket.position.set(0.2, 0.55, 0);
     const pillow = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.28, 0.12, 0.44, 1, 0.04), 0xffffff), vcMatte);
     pillow.position.set(-0.38, 0.64, 0);
 
-    // Tall chrome IV / medical tray stand with glowing emerald first-aid cross badge
-    const pole = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.025, 0.03, 1.32, 6), 0xcfdce6), vcMetal);
+    // Tall IV / medical tray stand with crisp matte mint enamel first-aid cross badge
+    const pole = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.025, 0.03, 1.32, 6), 0xdde6ed), vcMetal);
     pole.position.set(-0.46, 0.68, -0.36);
     const crossGlowMat = new THREE.MeshStandardMaterial({
-      color: 0xeafff6,
-      emissive: 0x4df0a0,
-      emissiveIntensity: 2.3,
+      color: 0x63cfa0,
+      emissive: 0x63cfa0,
+      emissiveIntensity: 0.48,
+      roughness: 0.4,
     });
     const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.06), crossGlowMat);
     crossV.position.set(-0.46, 1.36, -0.36);
@@ -2136,9 +2143,9 @@ export class NeighborhoodDiorama {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.75, 0.92, 22),
       new THREE.MeshBasicMaterial({
-        color: 0x4df0a0,
+        color: 0x63cfa0,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.68,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -2190,13 +2197,13 @@ export class NeighborhoodDiorama {
     const flipped = Boolean(gameStore.getState().flippedBreakersToday[def.id]);
     const g = new THREE.Group();
     g.position.set(localX, 0.05, localZ);
-    const vcMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.65 });
+    const vcMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.25 });
 
-    const cabinet = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.76, 1.38, 0.42, 1, 0.04), 0x2c3e4d), vcMetal);
+    const cabinet = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.76, 1.38, 0.42, 1, 0.04), 0x5d7285), vcMetal);
     cabinet.position.set(0, 0.69, -0.14);
     const hazard = new THREE.Mesh(
       new THREE.BoxGeometry(0.68, 0.14, 0.04),
-      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 })
     );
     hazard.position.set(0, 0.24, 0.08);
 
@@ -2204,22 +2211,23 @@ export class NeighborhoodDiorama {
     const leverPivot = new THREE.Group();
     leverPivot.position.set(0, 0.88, 0.08);
     leverPivot.userData.noMerge = true;
-    const arm = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.08, 0.34, 0.06), 0xd4e2ed), vcMetal);
+    const arm = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.08, 0.34, 0.06), 0xe2eaf0), vcMetal);
     arm.position.set(0, 0.14, 0.08);
     const grip = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.048, 0.28, 8),
-      mat(0xe64539, 0.4, 0.1)
+      mat(0xeb6e63, 0.48, 0.08)
     );
     grip.rotation.z = Math.PI / 2;
     grip.position.set(0, 0.3, 0.12);
     leverPivot.add(arm, grip);
     leverPivot.rotation.x = flipped ? -0.55 : 0.72;
 
-    // Red -> Cyan-Green glowing status beacon atop cabinet
+    // Coral -> Soft-Mint matte enamel status indicator atop cabinet
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: flipped ? 0xd9ffef : 0xffd6d6,
-      emissive: flipped ? 0x4df0a0 : 0xff4545,
-      emissiveIntensity: 3.1,
+      color: flipped ? 0x99e8c3 : 0xf7a49c,
+      emissive: flipped ? 0x63cfa0 : 0xeb6e63,
+      emissiveIntensity: 0.65,
+      roughness: 0.35,
     });
     bulbMat.userData.noDedupe = true;
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), bulbMat);
@@ -2229,9 +2237,9 @@ export class NeighborhoodDiorama {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.62, 0.78, 22),
       new THREE.MeshBasicMaterial({
-        color: flipped ? 0x4df0a0 : 0x4de4ff,
+        color: flipped ? 0x63cfa0 : 0x6cc9e0,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.72,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -2307,15 +2315,15 @@ export class NeighborhoodDiorama {
     const aisleVCMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 
     const frameColorMap: Record<ContainerKind, number> = {
-      freezer: 0xdcebf5,
-      med: 0xeefaf5,
-      hardware: 0x3f4752,
-      water: 0x385778,
-      dry: 0x7d5d43,
-      snack: 0x6b4b5c,
-      bath: 0xede2f5,
+      freezer: 0xe6f1f7,
+      med: 0xf0faf6,
+      hardware: 0x6e7885,
+      water: 0x6888a8,
+      dry: 0xb58d68,
+      snack: 0xa68396,
+      bath: 0xf2eaf7,
     };
-    const frameColor = locked ? 0x39424d : frameColorMap[aDef.kind];
+    const frameColor = locked ? 0x7c8691 : frameColorMap[aDef.kind];
 
     const frame = new THREE.Mesh(
       colorizeGeo(optimizeRoundedBox(shelfW, 1.36, shelfD, 1, 0.05), frameColor),
@@ -2324,7 +2332,7 @@ export class NeighborhoodDiorama {
     frame.position.y = 0.7;
 
     const midLedge = new THREE.Mesh(
-      colorizeGeo(new THREE.BoxGeometry(shelfW + 0.04, 0.08, shelfD + 0.06), locked ? 0x2c333d : 0x2e3744),
+      colorizeGeo(new THREE.BoxGeometry(shelfW + 0.04, 0.08, shelfD + 0.06), locked ? 0x6c7682 : 0x85909c),
       aisleVCMat
     );
     midLedge.position.y = 0.75;
@@ -2335,21 +2343,22 @@ export class NeighborhoodDiorama {
       const glassPanel = new THREE.Mesh(
         new THREE.BoxGeometry(shelfW - 0.16, 0.96, 0.04),
         new THREE.MeshStandardMaterial({
-          color: 0xc2f2ff,
-          emissive: 0x3eb8e8,
-          emissiveIntensity: 0.42,
+          color: 0xd4f2fa,
+          emissive: 0x80cfe8,
+          emissiveIntensity: 0.18,
           transparent: true,
-          opacity: 0.58,
-          roughness: 0.1,
+          opacity: 0.56,
+          roughness: 0.18,
         })
       );
       glassPanel.position.set(0, 0.72, frontFaceZ);
       group.add(glassPanel);
     } else if (aDef.kind === 'med' && !locked) {
       const medCrossMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0x4df0a0,
-        emissiveIntensity: 1.4,
+        color: 0x63cfa0,
+        emissive: 0x63cfa0,
+        emissiveIntensity: 0.38,
+        roughness: 0.42,
       });
       const cv = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.04), medCrossMat);
       cv.position.set(0, 0.44, frontFaceZ);
@@ -2359,12 +2368,12 @@ export class NeighborhoodDiorama {
     } else if (aDef.kind === 'hardware' && !locked) {
       const kick = new THREE.Mesh(
         new THREE.BoxGeometry(shelfW - 0.04, 0.14, 0.04),
-        new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.48 })
+        new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 })
       );
       kick.position.set(0, 0.16, frontFaceZ);
       group.add(kick);
     } else if (aDef.kind === 'water' && !locked) {
-      const pallet = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(shelfW + 0.06, 0.14, shelfD + 0.08), 0xa67746), aisleVCMat);
+      const pallet = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(shelfW + 0.06, 0.14, shelfD + 0.08), 0xc49562), aisleVCMat);
       pallet.position.y = 0.09;
       group.add(pallet);
     }
@@ -2372,10 +2381,10 @@ export class NeighborhoodDiorama {
     const banner = new THREE.Mesh(
       optimizeRoundedBox(shelfW + 0.04, 0.17, shelfD + 0.04, 1, 0.03),
       new THREE.MeshStandardMaterial({
-        color: locked ? 0x525b66 : headerColors[aDef.kind],
+        color: locked ? 0x828c96 : headerColors[aDef.kind],
         emissive: locked ? 0x000000 : headerColors[aDef.kind],
-        emissiveIntensity: locked ? 0 : 0.72,
-        roughness: 0.28,
+        emissiveIntensity: locked ? 0 : 0.24,
+        roughness: 0.48,
       })
     );
     banner.position.y = 1.42;
@@ -2488,13 +2497,13 @@ export class NeighborhoodDiorama {
     const group = new THREE.Group();
     group.position.copy(pos);
 
-    const oakMat = mat(0x4e3522, 0.56, 0.14);
+    const oakMat = mat(0x8f6440, 0.64, 0.06);
     const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xffd766,
-      emissive: claimed ? 0x000000 : 0xffb326,
-      emissiveIntensity: claimed ? 0 : 0.72,
-      roughness: 0.25,
-      metalness: 0.76,
+      color: 0xf6c445,
+      emissive: claimed ? 0x000000 : 0xf6c445,
+      emissiveIntensity: claimed ? 0 : 0.35,
+      roughness: 0.35,
+      metalness: 0.38,
     });
 
     const base = new THREE.Mesh(optimizeRoundedBox(0.92, 0.52, 0.7, 1, 0.05), oakMat);
@@ -2519,17 +2528,17 @@ export class NeighborhoodDiorama {
     beacon.userData.noMerge = true;
     const scroll = new THREE.Mesh(
       new THREE.CylinderGeometry(0.075, 0.075, 0.5, 10),
-      new THREE.MeshStandardMaterial({ color: 0xb5f3ff, emissive: 0x3ec8ff, emissiveIntensity: 2.2, roughness: 0.2 })
+      new THREE.MeshStandardMaterial({ color: 0xc2ecfa, emissive: 0x6dc7e6, emissiveIntensity: 0.55, roughness: 0.35 })
     );
     scroll.rotation.z = Math.PI / 2;
     const ribbon = new THREE.Mesh(
       new THREE.CylinderGeometry(0.09, 0.09, 0.08, 10),
-      new THREE.MeshStandardMaterial({ color: 0xffe680, emissive: 0xffb326, emissiveIntensity: 2.6 })
+      new THREE.MeshStandardMaterial({ color: 0xffe699, emissive: 0xf6c445, emissiveIntensity: 0.62, roughness: 0.35 })
     );
     ribbon.rotation.z = Math.PI / 2;
     const star = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.13, 0),
-      new THREE.MeshStandardMaterial({ color: 0xfff5c2, emissive: 0xffbe3b, emissiveIntensity: 3.0 })
+      new THREE.MeshStandardMaterial({ color: 0xfff4c2, emissive: 0xf6c445, emissiveIntensity: 0.72, roughness: 0.3 })
     );
     star.position.y = 0.32;
     beacon.add(scroll, ribbon, star);
@@ -2566,14 +2575,14 @@ export class NeighborhoodDiorama {
     const group = new THREE.Group();
     group.position.copy(pos);
 
-    const caseMat = mat(shopId === null ? 0x2c4b59 : 0x323f4d, 0.46, 0.42);
-    const accentColor = shopId === null ? 0x57d6ff : 0xffb84d;
+    const caseMat = mat(shopId === null ? 0x5c8596 : 0x6a7988, 0.55, 0.22);
+    const accentColor = shopId === null ? 0x63cfa0 : 0xf6c445;
     const trimMat = new THREE.MeshStandardMaterial({
       color: accentColor,
       emissive: claimed ? 0x000000 : accentColor,
-      emissiveIntensity: claimed ? 0 : 0.9,
-      roughness: 0.28,
-      metalness: 0.65,
+      emissiveIntensity: claimed ? 0 : 0.38,
+      roughness: 0.4,
+      metalness: 0.3,
     });
 
     const box = new THREE.Mesh(optimizeRoundedBox(0.76, 0.46, 0.56, 1, 0.04), caseMat);
@@ -2594,9 +2603,10 @@ export class NeighborhoodDiorama {
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.12, 0),
       new THREE.MeshStandardMaterial({
-        color: 0xe6fbff,
-        emissive: shopId === null ? 0x4de4ff : 0xffca57,
-        emissiveIntensity: 2.8,
+        color: shopId === null ? 0xd9f7eb : 0xfff2c7,
+        emissive: shopId === null ? 0x63cfa0 : 0xf6c445,
+        emissiveIntensity: 0.68,
+        roughness: 0.32,
       })
     );
     beacon.position.set(0, 1.0, 0);
@@ -2890,9 +2900,9 @@ export class NeighborhoodDiorama {
       sfx.playElectricZap();
       this.spawnShockwaveRing(this.breakerStation.pos, 2.2, 0x4de4ff, 0.42);
       this.breakerStation.leverPivot.rotation.x = -0.55;
-      this.breakerStation.bulbMat.color.setHex(0xd9ffef);
-      this.breakerStation.bulbMat.emissive.setHex(0x4df0a0);
-      (this.breakerStation.ring.material as THREE.MeshBasicMaterial).color.setHex(0x4df0a0);
+      this.breakerStation.bulbMat.color.setHex(0x99e8c3);
+      this.breakerStation.bulbMat.emissive.setHex(0x63cfa0);
+      (this.breakerStation.ring.material as THREE.MeshBasicMaterial).color.setHex(0x63cfa0);
       this.onFloatMsg(
         this.breakerStation.pos.clone().add(new THREE.Vector3(0, 1.75, 0)),
         '⚡ 供电恢复！密库电子门已开',
@@ -2938,9 +2948,9 @@ export class NeighborhoodDiorama {
     if (res.ok) {
       sfx.playOpenFridge();
       sfx.playFullChime();
-      sd.latchMat.color.setHex(0x8effbf);
-      sd.latchMat.emissive.setHex(0x38e08d);
-      (sd.insideRing.material as THREE.MeshBasicMaterial).color.setHex(0x4df0a0);
+      sd.latchMat.color.setHex(0x8fe0b8);
+      sd.latchMat.emissive.setHex(0x63cfa0);
+      (sd.insideRing.material as THREE.MeshBasicMaterial).color.setHex(0x63cfa0);
       this.onFloatMsg(sd.pos.clone().add(new THREE.Vector3(0, 1.65, 0)), '🔓 侧门捷径打通！', '#8effb2');
     }
     gameStore.notifyToast(res.msg);
@@ -4015,13 +4025,13 @@ export class NeighborhoodDiorama {
       if (!bulbMat || !pt) continue;
 
       if (mode === 'blackout' || pt.intensity <= 0.05) {
-        bulbMat.color.setHex(0x28323e);
-        bulbMat.emissive.setHex(0x0b1018);
-        bulbMat.emissiveIntensity = 0.05;
+        bulbMat.color.setHex(0x6c7886);
+        bulbMat.emissive.setHex(0x28323e);
+        bulbMat.emissiveIntensity = 0.04;
       } else {
-        bulbMat.color.setHex(mode === 'clear_pre' ? 0xfff5db : 0xe4f5ff);
+        bulbMat.color.setHex(mode === 'clear_pre' ? 0xfff6e0 : 0xeef7fc);
         bulbMat.emissive.copy(pt.color);
-        let intensity = mode === 'clear_pre' ? 2.9 : 2.55;
+        let intensity = mode === 'clear_pre' ? 0.52 : 0.68;
         if (i === 1 && (mode === 'rain_calm' || mode === 'acid_rain')) {
           const wave = Math.sin(nowSec * 19.0) * Math.sin(nowSec * 7.3);
           if (wave > 0.72) intensity *= 0.4;
@@ -4040,15 +4050,19 @@ export class NeighborhoodDiorama {
 
     const isBlackout = mode === 'blackout';
     const isBloodMoon = mode === 'blood_moon';
+    const warmMult = isBlackout ? 1.35 : 1.0;
     for (const m of this.hilltopWarmMats) {
-      m.emissiveIntensity = isBlackout ? 3.7 : 2.65;
+      const base = typeof m.userData.baseEmissive === 'number' ? m.userData.baseEmissive : 0.45;
+      m.emissiveIntensity = Math.min(0.75, base * warmMult);
     }
+    const fenceMult = isBlackout ? 1.45 : isBloodMoon ? 1.25 : 1.0;
     for (const m of this.hilltopFenceMats) {
-      m.emissiveIntensity = isBlackout ? 4.4 : isBloodMoon ? 3.5 : 2.9;
+      const base = typeof m.userData.baseEmissive === 'number' ? m.userData.baseEmissive : 0.18;
+      m.emissiveIntensity = Math.min(0.68, base * fenceMult);
     }
     if (this.hilltopSearchlightConeMat) {
-      this.hilltopSearchlightConeMat.color.setHex(isBloodMoon ? 0xff7a66 : 0xffd57a);
-      this.hilltopSearchlightConeMat.opacity = isBlackout ? 0.28 : isBloodMoon ? 0.24 : 0.2;
+      this.hilltopSearchlightConeMat.color.setHex(isBloodMoon ? 0xeb7f73 : 0xffe7a8);
+      this.hilltopSearchlightConeMat.opacity = isBlackout ? 0.14 : isBloodMoon ? 0.11 : 0.08;
     }
   }
 
@@ -4135,8 +4149,10 @@ export class NeighborhoodDiorama {
             if (Math.abs(sh.openProgress - wantOpen) < 0.003) sh.openProgress = wantOpen;
             sh.gatePivot.rotation.y = THREE.MathUtils.lerp(sh.closedAngle, sh.openAngle, sh.openProgress);
             if (sh.wallDef.requiresBreaker) {
-              sh.neonMat.emissive.setHex(wantOpen > 0.5 ? 0x4df0a0 : 0xff4b4b);
-              sh.neonMat.emissiveIntensity = wantOpen > 0.5 ? 2.5 : 1.1;
+              const statusHex = wantOpen > 0.5 ? 0x63cfa0 : 0xeb6e63;
+              sh.neonMat.color.setHex(statusHex);
+              sh.neonMat.emissive.setHex(statusHex);
+              sh.neonMat.emissiveIntensity = wantOpen > 0.5 ? 0.55 : 0.35;
             }
           }
         }

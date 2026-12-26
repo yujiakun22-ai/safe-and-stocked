@@ -50,14 +50,14 @@ const QUALITY_PRESETS: Record<GraphicsQuality, QualityPreset> = {
   },
   balanced: {
     maxDpr: 1.25,
-    useBloom: true,
+    useBloom: false,
     msaaSamples: 0,
     shadowType: THREE.PCFShadowMap,
     shadowInterval: 2,
   },
   ultra: {
     maxDpr: 1.5,
-    useBloom: true,
+    useBloom: false,
     msaaSamples: 2,
     shadowType: THREE.PCFSoftShadowMap,
     shadowInterval: 1,
@@ -117,7 +117,7 @@ export class DioramaEngine {
 
   // 3-tier graphics quality, throttled shadows & F3 performance telemetry state
   private quality: GraphicsQuality = loadInitialQuality();
-  private useBloom = true;
+  private useBloom = false;
   private activeMsaaSamples = -1;
   private shadowInterval = 2;
   private frameCounter = 0;
@@ -199,7 +199,7 @@ export class DioramaEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = initPreset.shadowType;
     this.renderer.shadowMap.autoUpdate = false;

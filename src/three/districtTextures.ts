@@ -42,24 +42,24 @@ export function getAsphaltRoadTexture(isApoc: boolean, repeatX = 4): THREE.Canva
     512,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = isApoc ? '#19222d' : '#2a323e';
+      ctx.fillStyle = isApoc ? '#535e6b' : '#65707d';
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle mineral asphalt grain
+      // Subtle matte clay mineral road grain
       for (let i = 0; i < 900; i++) {
         const x = (i * 97) % w;
         const y = (i * 53) % h;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(8,12,18,0.08)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(38,46,56,0.06)';
         ctx.fillRect(x, y, 2, 2);
       }
 
-      // Gutter edge lines near curbs
-      ctx.fillStyle = isApoc ? 'rgba(130, 175, 215, 0.16)' : 'rgba(220, 214, 198, 0.24)';
+      // Clean painted gutter edge lines near curbs
+      ctx.fillStyle = isApoc ? 'rgba(216, 224, 234, 0.24)' : 'rgba(248, 243, 232, 0.38)';
       ctx.fillRect(0, 6, w, 4);
       ctx.fillRect(0, h - 10, w, 4);
 
-      // Dashed yellow center lane markings
-      ctx.fillStyle = isApoc ? '#b89437' : '#f2c144';
+      // Crisp butter-yellow dashed center lane markings
+      ctx.fillStyle = isApoc ? '#e0bf58' : '#f2c84b';
       const dashW = 54;
       const gap = 38;
       for (let x = 18; x < w; x += dashW + gap) {
@@ -79,15 +79,15 @@ export function getAsphaltPlainTexture(isApoc: boolean, repeatX = 1, repeatY = 1
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = isApoc ? '#1b2531' : '#2d3642';
+      ctx.fillStyle = isApoc ? '#535e6b' : '#65707d';
       ctx.fillRect(0, 0, w, h);
       for (let i = 0; i < 700; i++) {
         const x = (i * 89) % w;
         const y = (i * 61) % h;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(8,12,18,0.08)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(38,46,56,0.06)';
         ctx.fillRect(x, y, 2, 2);
       }
-      ctx.strokeStyle = isApoc ? 'rgba(120, 170, 210, 0.1)' : 'rgba(255, 240, 215, 0.08)';
+      ctx.strokeStyle = isApoc ? 'rgba(210, 220, 230, 0.14)' : 'rgba(250, 244, 234, 0.16)';
       ctx.lineWidth = 2;
       ctx.strokeRect(4, 4, w - 8, h - 8);
     },
@@ -102,7 +102,7 @@ export function getSidewalkTexture(isApoc: boolean, repeatX = 14, repeatY = 1): 
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = isApoc ? '#263342' : '#4a5564';
+      ctx.fillStyle = isApoc ? '#647180' : '#c6b8a2';
       ctx.fillRect(0, 0, w, h);
 
       const cols = 4;
@@ -114,15 +114,15 @@ export function getSidewalkTexture(isApoc: boolean, repeatX = 14, repeatY = 1): 
         for (let c = -1; c <= cols; c++) {
           const x = c * cw + shift;
           const y = r * ch;
-          const v = isApoc ? 46 + ((r * 17 + c * 23) & 15) : 96 + ((r * 19 + c * 13) & 15);
+          const v = isApoc ? 118 + ((r * 17 + c * 23) & 11) : 210 + ((r * 19 + c * 13) & 11);
           ctx.fillStyle = isApoc
             ? `rgb(${v}, ${v + 12}, ${v + 24})`
-            : `rgb(${v + 12}, ${v + 8}, ${v})`;
+            : `rgb(${v + 10}, ${v}, ${v - 16})`;
           ctx.beginPath();
           ctx.roundRect(x + 3, y + 3, cw - 6, ch - 6, 4);
           ctx.fill();
 
-          ctx.strokeStyle = isApoc ? 'rgba(130, 200, 255, 0.16)' : 'rgba(255, 240, 214, 0.12)';
+          ctx.strokeStyle = isApoc ? 'rgba(220, 228, 238, 0.18)' : 'rgba(255, 250, 240, 0.34)';
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
@@ -139,7 +139,7 @@ export function getCrossStreetCobbleTexture(isApoc: boolean, repeatX = 2, repeat
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = isApoc ? '#212d3b' : '#4a433d';
+      ctx.fillStyle = isApoc ? '#5e6b79' : '#bfb09a';
       ctx.fillRect(0, 0, w, h);
 
       const rows = 8;
@@ -152,21 +152,21 @@ export function getCrossStreetCobbleTexture(isApoc: boolean, repeatX = 2, repeat
         for (let c = -1; c <= cols; c++) {
           const x = c * cw + offset;
           const y = r * ch;
-          const shade = isApoc ? 42 + ((r * 13 + c * 29) & 15) : 106 + ((r * 17 + c * 19) & 17);
+          const shade = isApoc ? 114 + ((r * 13 + c * 29) & 13) : 204 + ((r * 17 + c * 19) & 13);
           const warmAccent = !isApoc && (r + c) % 5 === 0;
           ctx.fillStyle = isApoc
-            ? `rgb(${shade}, ${shade + 13}, ${shade + 25})`
+            ? `rgb(${shade}, ${shade + 11}, ${shade + 22})`
             : warmAccent
-              ? `rgb(${shade + 24}, ${shade + 8}, ${shade - 8})`
-              : `rgb(${shade + 10}, ${shade + 4}, ${shade - 4})`;
+              ? `rgb(${shade + 16}, ${shade - 30}, ${shade - 52})`
+              : `rgb(${shade + 11}, ${shade + 1}, ${shade - 15})`;
           ctx.beginPath();
           ctx.roundRect(x + 2.5, y + 2.5, cw - 5, ch - 5, 4);
           ctx.fill();
         }
       }
 
-      // Subtle central decorative stone runner band
-      ctx.fillStyle = isApoc ? 'rgba(92, 196, 255, 0.14)' : 'rgba(255, 204, 128, 0.18)';
+      // Subtle central decorative stone / terracotta runner band
+      ctx.fillStyle = isApoc ? 'rgba(212, 222, 232, 0.16)' : 'rgba(224, 158, 118, 0.24)';
       ctx.fillRect(w * 0.44, 0, w * 0.12, h);
     },
     repeatX,
@@ -180,7 +180,7 @@ export function getPlazaTileTexture(isApoc: boolean): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = isApoc ? '#233040' : '#594b42';
+      ctx.fillStyle = isApoc ? '#616e7d' : '#c4b199';
       ctx.fillRect(0, 0, w, h);
 
       const step = 64;
@@ -189,23 +189,23 @@ export function getPlazaTileTexture(isApoc: boolean): THREE.CanvasTexture {
           const alt = ((x + y) / step) % 2 === 0;
           ctx.fillStyle = isApoc
             ? alt
-              ? '#2e3e52'
-              : '#273547'
+              ? '#8391a0'
+              : '#758392'
             : alt
-              ? '#8c7663'
-              : '#786454';
+              ? '#e4d8c6'
+              : '#d5c6b1';
           ctx.beginPath();
           ctx.roundRect(x + 3, y + 3, step - 6, step - 6, 6);
           ctx.fill();
 
-          ctx.strokeStyle = isApoc ? 'rgba(120, 200, 255, 0.14)' : 'rgba(255, 218, 168, 0.18)';
+          ctx.strokeStyle = isApoc ? 'rgba(226, 234, 242, 0.18)' : 'rgba(255, 250, 242, 0.34)';
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
       }
 
-      // Warm terracotta diamond inlays at tile intersections
-      ctx.fillStyle = isApoc ? 'rgba(255, 168, 92, 0.25)' : 'rgba(255, 146, 86, 0.42)';
+      // Warm matte terracotta diamond inlays at tile intersections
+      ctx.fillStyle = isApoc ? 'rgba(186, 154, 130, 0.42)' : 'rgba(216, 132, 96, 0.58)';
       for (let y = 64; y < h; y += 64) {
         for (let x = 64; x < w; x += 64) {
           ctx.save();
@@ -232,18 +232,18 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
       256,
       256,
       (ctx, w, h) => {
-        const c1 = isApoc ? '#1f3b3a' : '#e6f7f1';
-        const c2 = isApoc ? '#193132' : '#d5efe6';
+        const c1 = isApoc ? '#8fb0a8' : '#eef9f4';
+        const c2 = isApoc ? '#81a29a' : '#dff2ea';
         const step = 64;
         for (let y = 0; y < h; y += step) {
           for (let x = 0; x < w; x += step) {
             ctx.fillStyle = ((x + y) / step) % 2 === 0 ? c1 : c2;
             ctx.fillRect(x, y, step, step);
-            ctx.strokeStyle = isApoc ? 'rgba(77, 240, 160, 0.16)' : 'rgba(42, 148, 114, 0.18)';
+            ctx.strokeStyle = isApoc ? 'rgba(220, 238, 232, 0.22)' : 'rgba(74, 156, 126, 0.18)';
             ctx.strokeRect(x + 0.5, y + 0.5, step - 1, step - 1);
           }
         }
-        ctx.fillStyle = isApoc ? 'rgba(77, 240, 160, 0.22)' : 'rgba(54, 186, 132, 0.24)';
+        ctx.fillStyle = isApoc ? 'rgba(205, 232, 222, 0.32)' : 'rgba(84, 182, 142, 0.24)';
         for (let y = 64; y < h; y += 64) {
           for (let x = 64; x < w; x += 64) {
             ctx.beginPath();
@@ -263,15 +263,15 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
       256,
       256,
       (ctx, w, h) => {
-        ctx.fillStyle = isApoc ? '#262b33' : '#585c63';
+        ctx.fillStyle = isApoc ? '#7b8590' : '#b7bcc2';
         ctx.fillRect(0, 0, w, h);
         for (let i = 0; i < 480; i++) {
           const x = (i * 83) % w;
           const y = (i * 47) % h;
-          ctx.fillStyle = i % 2 === 0 ? 'rgba(255,245,230,0.04)' : 'rgba(15,18,22,0.08)';
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(255,250,242,0.08)' : 'rgba(42,48,56,0.07)';
           ctx.fillRect(x, y, 4, 2);
         }
-        ctx.strokeStyle = 'rgba(20, 24, 30, 0.42)';
+        ctx.strokeStyle = isApoc ? 'rgba(54, 62, 72, 0.34)' : 'rgba(92, 98, 108, 0.28)';
         ctx.lineWidth = 2;
         ctx.strokeRect(1, 1, w - 2, h - 2);
         ctx.beginPath();
@@ -281,7 +281,7 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
         ctx.lineTo(w, h / 2);
         ctx.stroke();
 
-        ctx.fillStyle = isApoc ? 'rgba(224, 152, 52, 0.42)' : 'rgba(245, 184, 58, 0.52)';
+        ctx.fillStyle = isApoc ? 'rgba(224, 174, 72, 0.52)' : 'rgba(235, 178, 66, 0.62)';
         ctx.fillRect(8, 12, w - 16, 5);
         ctx.fillRect(8, h - 17, w - 16, 5);
       },
@@ -296,24 +296,24 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
       256,
       256,
       (ctx, w, h) => {
-        // Rugged slate-teal expedition rubber deck tiles with technical grid lines
-        ctx.fillStyle = isApoc ? '#1a2b36' : '#3a4e5c';
+        // Matte coastal slate-blue camp deck tiles with crisp rubber grip pattern
+        ctx.fillStyle = isApoc ? '#647b8a' : '#8ea6b5';
         ctx.fillRect(0, 0, w, h);
 
         const step = 64;
         for (let y = 0; y < h; y += step) {
           for (let x = 0; x < w; x += step) {
             ctx.fillStyle = ((x + y) / step) % 2 === 0
-              ? isApoc ? '#1e3240' : '#415969'
-              : isApoc ? '#182834' : '#364b59';
+              ? isApoc ? '#6e8696' : '#9ab2c1'
+              : isApoc ? '#5d7483' : '#859dad';
             ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-            // Rubber grip tread dots
-            ctx.fillStyle = isApoc ? 'rgba(77, 228, 255, 0.14)' : 'rgba(165, 225, 245, 0.18)';
+            // Matte grip tread dots
+            ctx.fillStyle = isApoc ? 'rgba(216, 232, 240, 0.2)' : 'rgba(240, 248, 252, 0.28)';
             ctx.fillRect(x + 12, y + 12, 10, 4);
             ctx.fillRect(x + 38, y + 38, 10, 4);
           }
         }
-        ctx.strokeStyle = isApoc ? 'rgba(77, 228, 255, 0.22)' : 'rgba(130, 215, 240, 0.25)';
+        ctx.strokeStyle = isApoc ? 'rgba(214, 230, 238, 0.24)' : 'rgba(232, 244, 250, 0.32)';
         ctx.lineWidth = 2;
         ctx.strokeRect(2, 2, w - 4, h - 4);
       },
@@ -328,15 +328,15 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
       256,
       256,
       (ctx, w, h) => {
-        // Cozy retro terracotta & warm cream checkerboard convenience diner tiles
-        const c1 = isApoc ? '#3b2528' : '#f2e4d0';
-        const c2 = isApoc ? '#261d24' : '#d67862';
+        // Cozy retro pastel terracotta & warm cream checkerboard diner tiles
+        const c1 = isApoc ? '#a89c90' : '#f5ead9';
+        const c2 = isApoc ? '#94776e' : '#de9c86';
         const step = 64;
         for (let y = 0; y < h; y += step) {
           for (let x = 0; x < w; x += step) {
             ctx.fillStyle = ((x + y) / step) % 2 === 0 ? c1 : c2;
             ctx.fillRect(x, y, step, step);
-            ctx.strokeStyle = isApoc ? 'rgba(255, 130, 110, 0.14)' : 'rgba(110, 56, 42, 0.18)';
+            ctx.strokeStyle = isApoc ? 'rgba(78, 62, 58, 0.18)' : 'rgba(148, 96, 78, 0.16)';
             ctx.strokeRect(x + 0.5, y + 0.5, step - 1, step - 1);
           }
         }
@@ -356,19 +356,19 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
         const planks = 6;
         const ph = h / planks;
         const pal = isApoc
-          ? ['#3f3227', '#382c22', '#47382b', '#332820']
-          : ['#cfa272', '#c49564', '#d8ad7d', '#bc8c5c'];
+          ? ['#9a8570', '#8f7b67', '#a48e78', '#877460']
+          : ['#ddb688', '#d3aa7b', '#e4bf93', '#cba172'];
         for (let i = 0; i < planks; i++) {
           const y = i * ph;
           ctx.fillStyle = pal[i % pal.length];
           ctx.fillRect(0, y, w, ph);
-          ctx.fillStyle = isApoc ? 'rgba(15,10,6,0.4)' : 'rgba(105,65,32,0.28)';
+          ctx.fillStyle = isApoc ? 'rgba(58,46,36,0.28)' : 'rgba(130,88,52,0.22)';
           ctx.fillRect(0, y + ph - 2, w, 2);
           const jointX = ((i * 113 + 45) % (w - 40)) + 20;
           ctx.fillRect(jointX, y, 2, ph);
         }
         // Subtle adorable paw-print tile stamp
-        ctx.fillStyle = isApoc ? 'rgba(255, 202, 87, 0.16)' : 'rgba(130, 78, 36, 0.15)';
+        ctx.fillStyle = isApoc ? 'rgba(238, 222, 190, 0.24)' : 'rgba(142, 92, 50, 0.16)';
         const drawPaw = (px: number, py: number) => {
           ctx.beginPath();
           ctx.arc(px, py, 7, 0, Math.PI * 2);
@@ -393,22 +393,22 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
     256,
     256,
     (ctx, w, h) => {
-      const c1 = isApoc ? '#2e273d' : '#f2eaf8';
-      const c2 = isApoc ? '#262034' : '#e5d8f2';
+      const c1 = isApoc ? '#8c849e' : '#f5effa';
+      const c2 = isApoc ? '#807892' : '#eadff5';
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           ctx.fillStyle = ((x + y) / step) % 2 === 0 ? c1 : c2;
           ctx.fillRect(x, y, step, step);
-          ctx.strokeStyle = isApoc ? 'rgba(213, 140, 255, 0.16)' : 'rgba(145, 110, 178, 0.2)';
+          ctx.strokeStyle = isApoc ? 'rgba(226, 218, 240, 0.2)' : 'rgba(155, 128, 184, 0.18)';
           ctx.strokeRect(x + 0.5, y + 0.5, step - 1, step - 1);
         }
       }
       // Subtle pastel terrazzo flecks
-      const flecks = isApoc ? ['#d58cff', '#7dd8ff', '#ffe299'] : ['#b77ce6', '#72bfe0', '#f0a680'];
+      const flecks = isApoc ? ['#d8c0ed', '#a6d2e8', '#f0d8a8'] : ['#c494e6', '#85c4e0', '#f0b290'];
       for (let i = 0; i < 65; i++) {
         ctx.fillStyle = flecks[i % flecks.length];
-        ctx.globalAlpha = isApoc ? 0.26 : 0.34;
+        ctx.globalAlpha = isApoc ? 0.3 : 0.34;
         ctx.fillRect((i * 73 + 11) % w, (i * 41 + 19) % h, 4, 3);
       }
       ctx.globalAlpha = 1;
@@ -420,52 +420,70 @@ export function getShopFloorTexture(style: ShopFloorStyle, isApoc: boolean): THR
 
 export function getSignboardTexture(shop: ShopBuildingDef, isApoc: boolean): THREE.CanvasTexture {
   return makeDistrictTex(`shop_sign_${shop.id}_${isApoc ? 'apoc' : 'pre'}`, 512, 144, (ctx, w, h) => {
-    const bgMap: Record<ShopBuildingDef['id'], [string, string]> = {
-      supermarket: ['#2d3b52', '#1e2736'],
-      pharmacy: ['#13473d', '#0d2e28'],
-      hardware: ['#3d2c22', '#2a201b'],
-      outdoor_depot: ['#183c4f', '#102836'],
-      snack_mart: ['#542127', '#36161b'],
-      pet_cafe: ['#523920', '#362616'],
-      bath_living: ['#3d2c57', '#261b38'],
+    const enamelMap: Record<ShopBuildingDef['id'], { border: string; title: string; sub: string; pill: string }> = {
+      supermarket: { border: '#e69838', title: '#3b322a', sub: '#ffffff', pill: '#e69838' },
+      pharmacy: { border: '#4ab888', title: '#254037', sub: '#ffffff', pill: '#4ab888' },
+      hardware: { border: '#d9783b', title: '#3d3028', sub: '#ffffff', pill: '#d9783b' },
+      outdoor_depot: { border: '#4d9ec2', title: '#253947', sub: '#ffffff', pill: '#4d9ec2' },
+      snack_mart: { border: '#df6258', title: '#422929', sub: '#ffffff', pill: '#df6258' },
+      pet_cafe: { border: '#e8a43e', title: '#473422', sub: '#ffffff', pill: '#e8a43e' },
+      bath_living: { border: '#9c74cc', title: '#392d47', sub: '#ffffff', pill: '#9c74cc' },
     };
-    const bgTop = bgMap[shop.id][isApoc ? 1 : 0];
+    const pal = enamelMap[shop.id];
 
+    // Clean matte milk-white / warm porcelain enamel toy plaque (ZERO neon glow!)
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, bgTop);
-    grad.addColorStop(1, '#121822');
+    grad.addColorStop(0, isApoc ? '#eceae4' : '#fcfaf5');
+    grad.addColorStop(1, isApoc ? '#dddad2' : '#f3eee4');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.roundRect(4, 4, w - 8, h - 8, 16);
+    ctx.roundRect(4, 4, w - 8, h - 8, 18);
     ctx.fill();
 
-    // Glowing accent neon border
-    ctx.strokeStyle = shop.accentHex;
-    ctx.lineWidth = 6;
+    // Crisp solid painted enamel border
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 8;
     ctx.beginPath();
-    ctx.roundRect(10, 10, w - 20, h - 20, 12);
+    ctx.roundRect(10, 10, w - 20, h - 20, 14);
     ctx.stroke();
 
-    // Subtle inner hairline
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    // Subtle inner craft hairline
+    ctx.strokeStyle = 'rgba(72, 62, 52, 0.12)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(18, 18, w - 36, h - 36, 8);
+    ctx.roundRect(20, 20, w - 40, h - 40, 8);
     ctx.stroke();
 
-    // Main title
-    ctx.fillStyle = '#fffaf0';
-    ctx.font = '900 46px "Microsoft YaHei", "PingFang SC", sans-serif';
+    // Tactile painted toy corner pins
+    ctx.fillStyle = pal.border;
+    for (const [rx, ry] of [
+      [28, 28],
+      [w - 28, 28],
+      [28, h - 28],
+      [w - 28, h - 28],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crisp charcoal main title (ZERO shadowBlur!)
+    ctx.fillStyle = pal.title;
+    ctx.font = '900 44px "Microsoft YaHei", "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = shop.accentHex;
-    ctx.shadowBlur = 14;
-    ctx.fillText(shop.signTitle, w * 0.5, h * 0.44);
+    ctx.fillText(shop.signTitle, w * 0.5, h * 0.41);
 
-    // Subtitle
-    ctx.shadowBlur = 6;
-    ctx.fillStyle = shop.accentHex;
-    ctx.font = '800 21px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+    // Clean matte enamel subtitle badge
+    ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+    const pillW = Math.min(w - 86, Math.max(230, ctx.measureText(shop.signSub).width + 36));
+    const pillH = 30;
+    ctx.fillStyle = pal.pill;
+    ctx.beginPath();
+    ctx.roundRect(w * 0.5 - pillW * 0.5, h * 0.77 - pillH * 0.5, pillW, pillH, 15);
+    ctx.fill();
+
+    ctx.fillStyle = pal.sub;
     ctx.fillText(shop.signSub, w * 0.5, h * 0.78);
   });
 }
@@ -478,31 +496,51 @@ export function getArchwaySignTexture(
   key: string
 ): THREE.CanvasTexture {
   return makeDistrictTex(`arch_sign_${key}_${isApoc ? 'apoc' : 'pre'}`, 512, 128, (ctx, w, h) => {
+    const borderHex =
+      key === 'cross_north'
+        ? isApoc ? '#5c8ea6' : '#4a98ba'
+        : key === 'cross_south'
+          ? isApoc ? '#b86c52' : '#de7249'
+          : accentHex;
+
+    // Clean matte cream enamel archway banner (ZERO dark neon box!)
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, isApoc ? '#1a1f2e' : '#33222b');
-    grad.addColorStop(1, '#121620');
+    grad.addColorStop(0, isApoc ? '#eae8e2' : '#fcfaf5');
+    grad.addColorStop(1, isApoc ? '#dcd9d1' : '#f2ece0');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.roundRect(4, 4, w - 8, h - 8, 14);
+    ctx.roundRect(4, 4, w - 8, h - 8, 16);
     ctx.fill();
 
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 8;
     ctx.beginPath();
-    ctx.roundRect(10, 10, w - 20, h - 20, 10);
+    ctx.roundRect(10, 10, w - 20, h - 20, 12);
     ctx.stroke();
 
-    ctx.fillStyle = '#fff9eb';
-    ctx.font = '900 42px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.strokeStyle = 'rgba(72, 64, 56, 0.12)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(19, 19, w - 38, h - 38, 7);
+    ctx.stroke();
+
+    // Crisp charcoal typography (ZERO shadowBlur!)
+    ctx.fillStyle = '#323840';
+    ctx.font = '900 40px "Microsoft YaHei", "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = accentHex;
-    ctx.shadowBlur = 16;
-    ctx.fillText(title, w * 0.5, h * 0.42);
+    ctx.fillText(title, w * 0.5, h * 0.4);
 
-    ctx.shadowBlur = 6;
-    ctx.fillStyle = accentHex;
-    ctx.font = '800 19px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+    // Clean matte enamel subtitle pill
+    ctx.font = '800 17px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+    const pillW = Math.min(w - 80, Math.max(210, ctx.measureText(subtitle).width + 32));
+    const pillH = 26;
+    ctx.fillStyle = borderHex;
+    ctx.beginPath();
+    ctx.roundRect(w * 0.5 - pillW * 0.5, h * 0.77 - pillH * 0.5, pillW, pillH, 13);
+    ctx.fill();
+
+    ctx.fillStyle = '#fffdf8';
     ctx.fillText(subtitle, w * 0.5, h * 0.78);
   });
 }
@@ -515,35 +553,38 @@ export function getAwningStripeTexture(colorA: string, colorB: string, key: stri
       ctx.fillStyle = i % 2 === 0 ? colorA : colorB;
       ctx.fillRect(i * sw, 0, sw + 1, h);
     }
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillStyle = 'rgba(55,40,28,0.14)';
     ctx.fillRect(0, h - 12, w, 12);
   });
 }
 
 export function getCheckpointSignTexture(isApoc: boolean): THREE.CanvasTexture {
   return makeDistrictTex(`checkpoint_sign_${isApoc ? 'apoc' : 'pre'}`, 384, 96, (ctx, w, h) => {
+    const borderHex = isApoc ? '#5c8c7e' : '#d9983d';
+
+    // Crisp painted cream wooden-enamel mountain checkpoint signboard
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, isApoc ? '#1a2634' : '#243447');
-    grad.addColorStop(1, '#101720');
+    grad.addColorStop(0, isApoc ? '#ebe9e3' : '#fcfaf5');
+    grad.addColorStop(1, isApoc ? '#dcdad2' : '#f2ece0');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.roundRect(4, 4, w - 8, h - 8, 12);
+    ctx.roundRect(4, 4, w - 8, h - 8, 14);
     ctx.fill();
 
-    ctx.strokeStyle = isApoc ? '#4ef2ff' : '#ffbe55';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 6;
     ctx.beginPath();
     ctx.roundRect(8, 8, w - 16, h - 16, 10);
     ctx.stroke();
 
-    ctx.fillStyle = '#fff9eb';
-    ctx.font = '900 30px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillStyle = '#313940';
+    ctx.font = '900 28px "Microsoft YaHei", "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('⛰️ 山顶安全屋盘山道', w * 0.5, h * 0.42);
+    ctx.fillText('⛰️ 山顶安全屋盘山道', w * 0.5, h * 0.4);
 
-    ctx.fillStyle = isApoc ? '#78f6ff' : '#ffd275';
-    ctx.font = '800 16px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+    ctx.fillStyle = isApoc ? '#3c6e60' : '#b5721d';
+    ctx.font = '800 15px ui-monospace, SFMono-Regular, Menlo, sans-serif';
     ctx.fillText('HILLTOP SAFE HOUSE · CHECKPOINT', w * 0.5, h * 0.76);
   });
 }

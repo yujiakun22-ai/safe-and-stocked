@@ -54,28 +54,28 @@ export function buildShopCutawayFacadeAndRoof(
   const facadeZ = isSouthRow ? -halfD + 0.11 : halfD - 0.11;
   const outwardSign = isSouthRow ? -1 : 1;
 
-  // Per-shop vertex-colored matte & metallic materials (each shop fades opacity independently!)
-  const shopVCMatte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.12 });
-  const shopVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.56 });
+  // Per-shop vertex-colored matte clay & painted-enamel materials (each shop fades opacity independently!)
+  const shopVCMatte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.02 });
+  const shopVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.25 });
 
   const glassColorMap: Record<ShopBuildingDef['id'], [number, number]> = {
-    supermarket: [0xffe9b5, 0xe8a43c],
-    pharmacy: [0xb5ffde, 0x26b874],
-    hardware: [0xffd7a8, 0xd97a28],
-    outdoor_depot: [0xb8f3ff, 0x28b8d9],
-    snack_mart: [0xffcfb8, 0xff6b52],
-    pet_cafe: [0xffecc2, 0xf2ad42],
-    bath_living: [0xecd4ff, 0xb86be8],
+    supermarket: [0xfff0cc, 0xf2c36b],
+    pharmacy: [0xdaf7eb, 0x80dbb5],
+    hardware: [0xffe7c9, 0xe8a560],
+    outdoor_depot: [0xdaf2fa, 0x7ec8e0],
+    snack_mart: [0xffe1d4, 0xf0937a],
+    pet_cafe: [0xfff0d4, 0xf0be6c],
+    bath_living: [0xf3e5fc, 0xc79de8],
   };
   const [glassHex, glassEmissive] = glassColorMap[def.id];
   const glassMat = new THREE.MeshStandardMaterial({
     color: glassHex,
     emissive: glassEmissive,
-    emissiveIntensity: isApoc ? 0.35 : 0.62,
+    emissiveIntensity: isApoc ? 0.26 : 0.18,
     transparent: true,
-    opacity: 0.56,
-    roughness: 0.12,
-    metalness: 0.1,
+    opacity: 0.54,
+    roughness: 0.22,
+    metalness: 0.06,
   });
 
   // 1. Storefront Entrance Facade (at +halfD for North Row, -halfD for South Row)
@@ -112,7 +112,7 @@ export function buildShopCutawayFacadeAndRoof(
     const winW = Math.max(0.4, spanW - pillarW * 2 - 0.04);
     const glass = new THREE.Mesh(new THREE.BoxGeometry(winW, Math.max(0.42, winH - 0.08), 0.06), glassMat);
     glass.position.set(centerX, lowerH + winH / 2, facadeZ);
-    const sill = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(winW + 0.16, 0.09, 0.3), 0x2b3440), shopVCMetal);
+    const sill = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(winW + 0.16, 0.09, 0.3), 0xf4f0e8), shopVCMatte);
     sill.position.set(centerX, lowerH, facadeZ + outwardSign * 0.04);
 
     cutawayGroup.add(lower, upper, pilLeft, pilRight, glass, sill);
@@ -130,7 +130,7 @@ export function buildShopCutawayFacadeAndRoof(
   transom.castShadow = true;
   transom.receiveShadow = true;
 
-  const doorHeaderTrim = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(def.doorWidth + 0.22, 0.12, 0.28), 0x2b3440), shopVCMetal);
+  const doorHeaderTrim = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(def.doorWidth + 0.22, 0.12, 0.28), 0x6c7886), shopVCMetal);
   doorHeaderTrim.position.set(def.doorLocalX, doorH, facadeZ + outwardSign * 0.02);
   cutawayGroup.add(transom, doorHeaderTrim);
 
@@ -164,7 +164,7 @@ export function buildShopCutawayFacadeAndRoof(
     for (const wx of [-halfW * 0.52, halfW * 0.52]) {
       const rearWin = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.56, 0.06), glassMat);
       rearWin.position.set(wx, wallH * 0.62, halfD + 0.01);
-      const rearFrame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.58, 0.08, 0.12), 0x2b3440), shopVCMetal);
+      const rearFrame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.58, 0.08, 0.12), 0xf4f0e8), shopVCMatte);
       rearFrame.position.set(wx, wallH * 0.62 - 0.31, halfD + 0.03);
       cutawayGroup.add(rearWin, rearFrame);
     }
@@ -172,11 +172,11 @@ export function buildShopCutawayFacadeAndRoof(
     cutawayGroup.add(southBackWall, baseBand, accentTrim);
   }
 
-  // 2. Storefront Marquee Neon Signboard — ALWAYS facing SOUTH (+Z) so readable from Overview & Follow-Cam!
+  // 2. Storefront Matte Enamel Signboard — ALWAYS facing SOUTH (+Z) so readable from Overview & Follow-Cam!
   const signW = def.width - 1.05;
   const signTex = getSignboardTexture(def, isApoc);
   const signY = isSouthRow ? wallH + 0.42 : wallH + 0.36;
-  const signBack = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(signW + 0.16, 0.92, 0.22, 1, 0.04), 0x1f2733), shopVCMatte);
+  const signBack = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(signW + 0.16, 0.92, 0.22, 1, 0.04), 0xf4f0e8), shopVCMatte);
   signBack.position.set(0, signY, halfD + 0.06);
   signBack.castShadow = true;
   signBack.receiveShadow = true;
@@ -187,8 +187,8 @@ export function buildShopCutawayFacadeAndRoof(
       map: signTex,
       emissive: 0xffffff,
       emissiveMap: signTex,
-      emissiveIntensity: isApoc ? 0.95 : 0.75,
-      roughness: 0.22,
+      emissiveIntensity: isApoc ? 0.38 : 0.22,
+      roughness: 0.42,
     })
   );
   signFace.position.set(0, signY, halfD + 0.18);
@@ -203,8 +203,8 @@ export function buildShopCutawayFacadeAndRoof(
     const awning = new THREE.Mesh(
       optimizeRoundedBox(def.width - 0.55, 0.12, 0.88, 1, 0.03),
       new THREE.MeshStandardMaterial({
-        map: getAwningStripeTexture('#e88a2e', '#fff4e0', 'supermarket'),
-        roughness: 0.62,
+        map: getAwningStripeTexture('#e8943e', '#fff6e6', 'supermarket'),
+        roughness: 0.72,
       })
     );
     awning.position.set(0, awningY, awningZ);
@@ -213,7 +213,7 @@ export function buildShopCutawayFacadeAndRoof(
     cutawayGroup.add(awning);
   } else if (def.id === 'pharmacy') {
     const canopy = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(def.width - 0.48, 0.14, 0.78, 1, 0.04), 0xf2fff9),
+      colorizeGeo(optimizeRoundedBox(def.width - 0.48, 0.14, 0.78, 1, 0.04), 0xf5fbf8),
       shopVCMatte
     );
     canopy.position.set(0, 2.38, awningZ);
@@ -222,30 +222,32 @@ export function buildShopCutawayFacadeAndRoof(
     const ledStrip = new THREE.Mesh(
       new THREE.BoxGeometry(def.width - 0.66, 0.055, 0.08),
       new THREE.MeshStandardMaterial({
-        color: 0xd9ffef,
-        emissive: 0x4df0a0,
-        emissiveIntensity: 2.9,
+        color: 0x7ddbb0,
+        emissive: 0x62cc9c,
+        emissiveIntensity: 0.28,
+        roughness: 0.45,
       })
     );
     ledStrip.position.set(0, 2.33, halfD + 0.7);
     cutawayGroup.add(canopy, ledStrip);
   } else if (def.id === 'hardware') {
     const rollerBox = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(def.doorWidth + 0.6, 0.46, 0.48, 1, 0.04), 0x3a434f),
+      colorizeGeo(optimizeRoundedBox(def.doorWidth + 0.6, 0.46, 0.48, 1, 0.04), 0x6c7886),
       shopVCMetal
     );
     rollerBox.position.set(0, 2.32, halfD + 0.18);
     rollerBox.castShadow = true;
     const hazardBand = new THREE.Mesh(
       new THREE.BoxGeometry(def.doorWidth + 0.54, 0.14, 0.04),
-      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 })
     );
     hazardBand.position.set(0, 2.18, halfD + 0.43);
 
     const sconceMat = new THREE.MeshStandardMaterial({
-      color: 0xfff0cc,
-      emissive: 0xff8a3d,
-      emissiveIntensity: 2.8,
+      color: 0xfff3d6,
+      emissive: 0xf5b856,
+      emissiveIntensity: 0.42,
+      roughness: 0.35,
     });
     for (const sx of [-def.doorWidth / 2 - 0.42, def.doorWidth / 2 + 0.42]) {
       const sconce = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), sconceMat);
@@ -254,9 +256,9 @@ export function buildShopCutawayFacadeAndRoof(
     }
     cutawayGroup.add(rollerBox, hazardBand);
   } else if (def.id === 'outdoor_depot') {
-    // Sleek steel-cyan expedition canopy + glowing cyan strip
+    // Clean matte coastal slate-blue camp canopy + pastel sky enamel trim strip
     const canopy = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(def.width - 0.5, 0.14, 0.84, 1, 0.04), 0x213b4a),
+      colorizeGeo(optimizeRoundedBox(def.width - 0.5, 0.14, 0.84, 1, 0.04), 0x537c91),
       shopVCMetal
     );
     canopy.position.set(0, 2.36, awningZ);
@@ -265,20 +267,21 @@ export function buildShopCutawayFacadeAndRoof(
     const ledStrip = new THREE.Mesh(
       new THREE.BoxGeometry(def.width - 0.68, 0.06, 0.08),
       new THREE.MeshStandardMaterial({
-        color: 0xdbfaff,
-        emissive: 0x4de4ff,
-        emissiveIntensity: 3.0,
+        color: 0xa8e0f0,
+        emissive: 0x72c8e0,
+        emissiveIntensity: 0.28,
+        roughness: 0.45,
       })
     );
     ledStrip.position.set(0, 2.28, halfD + 0.72);
     cutawayGroup.add(canopy, ledStrip);
   } else if (def.id === 'snack_mart') {
-    // North street entrance crimson-cream awning + glowing warm red izakaya lantern row!
+    // North street entrance coral-cream awning + soft warm izakaya paper lantern row!
     const awning = new THREE.Mesh(
       optimizeRoundedBox(def.width - 0.55, 0.12, 0.82, 1, 0.03),
       new THREE.MeshStandardMaterial({
-        map: getAwningStripeTexture('#d93b3b', '#fff0d6', 'snack_mart'),
-        roughness: 0.62,
+        map: getAwningStripeTexture('#de5c52', '#fff5e4', 'snack_mart'),
+        roughness: 0.72,
       })
     );
     awning.position.set(0, awningY, awningZ);
@@ -286,10 +289,10 @@ export function buildShopCutawayFacadeAndRoof(
     cutawayGroup.add(awning);
 
     const lanternMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4cc,
-      emissive: 0xff5a3d,
-      emissiveIntensity: 2.75,
-      roughness: 0.25,
+      color: 0xffd5bd,
+      emissive: 0xf07a56,
+      emissiveIntensity: 0.44,
+      roughness: 0.45,
     });
     for (const lx of [-2.4, -1.35, 1.35, 2.4]) {
       const l = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), lanternMat);
@@ -302,20 +305,20 @@ export function buildShopCutawayFacadeAndRoof(
     const awning = new THREE.Mesh(
       optimizeRoundedBox(def.width - 0.55, 0.12, 0.8, 1, 0.03),
       new THREE.MeshStandardMaterial({
-        map: getAwningStripeTexture('#f2a841', '#fff8e8', 'pet_cafe'),
-        roughness: 0.62,
+        map: getAwningStripeTexture('#f0ad4a', '#fff8eb', 'pet_cafe'),
+        roughness: 0.72,
       })
     );
     awning.position.set(0, awningY, awningZ);
     awning.rotation.x = awningTilt;
     cutawayGroup.add(awning);
   } else {
-    // bath_living: Pastel lavender-cream boutique awning + subtle warm LED strip on north entrance
+    // bath_living: Pastel lavender-cream boutique awning + matte enamel pastel strip on north entrance
     const awning = new THREE.Mesh(
       optimizeRoundedBox(def.width - 0.55, 0.12, 0.82, 1, 0.03),
       new THREE.MeshStandardMaterial({
-        map: getAwningStripeTexture('#a471d9', '#f7f0ff', 'bath_living'),
-        roughness: 0.62,
+        map: getAwningStripeTexture('#ad82d9', '#f9f4ff', 'bath_living'),
+        roughness: 0.72,
       })
     );
     awning.position.set(0, awningY, awningZ);
@@ -323,9 +326,10 @@ export function buildShopCutawayFacadeAndRoof(
     const led = new THREE.Mesh(
       new THREE.BoxGeometry(def.width - 0.8, 0.05, 0.07),
       new THREE.MeshStandardMaterial({
-        color: 0xf6e6ff,
-        emissive: 0xd58cff,
-        emissiveIntensity: 2.4,
+        color: 0xdfc2f5,
+        emissive: 0xc298e8,
+        emissiveIntensity: 0.28,
+        roughness: 0.45,
       })
     );
     led.position.set(0, awningY - 0.1, -halfD - 0.66);
@@ -359,14 +363,14 @@ export function buildShopCutawayFacadeAndRoof(
 
   // 5. Iconic Shop-Specific Rooftop Architectural Landmarks (all 7 distinct!)
   if (def.id === 'supermarket') {
-    const bladeMat = mat(0xdce6f0, 0.3, 0.7);
+    const bladeMat = mat(0xe6edf2, 0.48, 0.25);
     for (const [hx, hz] of [
       [-1.85, -1.35],
       [1.55, -1.65],
     ]) {
-      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.45, 0.62, 1.15, 1, 0.05), 0x95a4b5), shopVCMetal);
+      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.45, 0.62, 1.15, 1, 0.05), 0xb5c2cf), shopVCMetal);
       box.position.set(hx, wallH + 0.45, hz);
-      const fanRing = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.1, 10), 0x28323d), shopVCMetal);
+      const fanRing = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.1, 10), 0x627080), shopVCMetal);
       fanRing.position.set(hx, wallH + 0.78, hz);
 
       const rotor = new THREE.Group();
@@ -380,45 +384,45 @@ export function buildShopCutawayFacadeAndRoof(
 
       cutawayGroup.add(box, fanRing, rotor);
     }
-    const duct = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.5, 0.26, 0.28), 0xb2c0cf), shopVCMetal);
+    const duct = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.5, 0.26, 0.28), 0xc9d4de), shopVCMetal);
     duct.position.set(-0.15, wallH + 0.34, -1.5);
-    const roofCrate = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.25, 0.44, 0.85, 1, 0.04), 0xd99b38), shopVCMatte);
+    const roofCrate = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.25, 0.44, 0.85, 1, 0.04), 0xe5ad52), shopVCMatte);
     roofCrate.position.set(0.2, wallH + 0.36, 1.2);
     cutawayGroup.add(duct, roofCrate);
   } else if (def.id === 'pharmacy') {
     const skylightFrame = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(2.8, 0.28, 2.2, 1, 0.04), 0xdff5ec),
+      colorizeGeo(optimizeRoundedBox(2.8, 0.28, 2.2, 1, 0.04), 0xf0f8f4),
       shopVCMatte
     );
     skylightFrame.position.set(0, wallH + 0.26, -0.75);
     const skylightGlass = new THREE.Mesh(
       new THREE.BoxGeometry(2.48, 0.18, 1.88),
       new THREE.MeshStandardMaterial({
-        color: 0xbaffde,
-        emissive: 0x38e094,
-        emissiveIntensity: 1.25,
-        roughness: 0.14,
+        color: 0xe2f8f0,
+        emissive: 0x9ce3c6,
+        emissiveIntensity: 0.22,
+        roughness: 0.22,
       })
     );
     skylightGlass.position.set(0, wallH + 0.38, -0.75);
     cutawayGroup.add(skylightFrame, skylightGlass);
 
-    // Iconic 3D Blooming Neon Green Cross `+`
+    // Iconic 3D Painted Matte Mint-Enamel Toy Cross `+`
     const crossGroup = new THREE.Group();
     crossGroup.position.set(0, wallH + 1.48, halfD - 0.65);
 
-    const crossStand = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.72, 8), 0x28473f), shopVCMetal);
+    const crossStand = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.72, 8), 0x6c7886), shopVCMetal);
     crossStand.position.y = -0.82;
     const neonCrossMat = new THREE.MeshStandardMaterial({
-      color: 0xe6fff5,
-      emissive: 0x4df0a0,
-      emissiveIntensity: 2.1,
-      roughness: 0.12,
+      color: 0x5cc996,
+      emissive: 0x5cc996,
+      emissiveIntensity: 0.34,
+      roughness: 0.42,
     });
     const vBar = new THREE.Mesh(optimizeRoundedBox(0.36, 1.18, 0.24, 1, 0.05), neonCrossMat);
     const hBar = new THREE.Mesh(optimizeRoundedBox(1.18, 0.36, 0.24, 1, 0.05), neonCrossMat);
-    const rimV = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.44, 1.26, 0.16), 0x1b4d3f), shopVCMetal);
-    const rimH = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.26, 0.44, 0.16), 0x1b4d3f), shopVCMetal);
+    const rimV = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.44, 1.26, 0.16), 0xf7f4ec), shopVCMatte);
+    const rimH = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.26, 0.44, 0.16), 0xf7f4ec), shopVCMatte);
     crossGroup.add(crossStand, rimV, rimH, vBar, hBar);
     mergeStaticSubtree(crossGroup);
     crossGroup.userData.noMerge = true;
@@ -427,7 +431,7 @@ export function buildShopCutawayFacadeAndRoof(
     onNeonLandmark(crossGroup);
   } else if (def.id === 'hardware') {
     const slopedDeck = new THREE.Mesh(
-      colorizeGeo(new THREE.BoxGeometry(def.width - 0.18, 0.16, def.depth - 0.4), 0x6d584b),
+      colorizeGeo(new THREE.BoxGeometry(def.width - 0.18, 0.16, def.depth - 0.4), 0x8c7769),
       shopVCMetal
     );
     slopedDeck.position.set(0, wallH + 0.46, -0.1);
@@ -436,18 +440,18 @@ export function buildShopCutawayFacadeAndRoof(
     cutawayGroup.add(slopedDeck);
 
     for (let rx = -def.width / 2 + 0.45; rx <= def.width / 2 - 0.45; rx += 0.56) {
-      const rib = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.11, 0.08, def.depth - 0.52), 0x8c705e), shopVCMetal);
+      const rib = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.11, 0.08, def.depth - 0.52), 0xa68e7d), shopVCMetal);
       rib.position.set(rx, wallH + 0.56, -0.1);
       rib.rotation.x = 0.075;
       cutawayGroup.add(rib);
     }
 
-    const galvMat = mat(0xc2cfd9, 0.28, 0.78);
+    const galvMat = mat(0xd4dde6, 0.45, 0.3);
     for (const [vx, vz] of [
       [-1.65, -1.4],
       [1.65, -1.4],
     ]) {
-      const base = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.42, 10), 0xc2cfd9), shopVCMetal);
+      const base = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.42, 10), 0xd4dde6), shopVCMetal);
       base.position.set(vx, wallH + 0.72, vz);
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), galvMat);
       cap.scale.set(1, 0.78, 1);
@@ -460,21 +464,22 @@ export function buildShopCutawayFacadeAndRoof(
     const emblemBar = new THREE.Mesh(
       new THREE.BoxGeometry(2.6, 0.14, 0.14),
       new THREE.MeshStandardMaterial({
-        color: 0xffe8cc,
-        emissive: 0xff8a3d,
-        emissiveIntensity: 2.6,
+        color: 0xf09d54,
+        emissive: 0xe88d42,
+        emissiveIntensity: 0.32,
+        roughness: 0.45,
       })
     );
     emblemBar.position.set(0, wallH + 0.94, halfD - 0.35);
     cutawayGroup.add(emblemBar);
   } else if (def.id === 'outdoor_depot') {
-    // Rooftop Solar Test Array (3 tilted sapphire PV panels) + Rotating Satellite Dish!
+    // Rooftop Solar Test Array (3 tilted matte ceramic slate-blue PV panels) + Rotating Satellite Dish!
     const pvMat = new THREE.MeshStandardMaterial({
-      color: 0x174f8a,
-      emissive: 0x2cb8ff,
-      emissiveIntensity: 0.72,
-      roughness: 0.16,
-      metalness: 0.55,
+      color: 0x455f7a,
+      emissive: 0x4d7ea8,
+      emissiveIntensity: 0.16,
+      roughness: 0.35,
+      metalness: 0.3,
     });
     for (const [sx, sz] of [
       [-1.55, -1.35],
@@ -484,32 +489,32 @@ export function buildShopCutawayFacadeAndRoof(
       const rack = new THREE.Group();
       rack.position.set(sx, wallH + 0.44, sz);
       rack.rotation.x = 0.32;
-      const frame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.32, 0.06, 1.05), 0xd4e2ed), shopVCMetal);
+      const frame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.32, 0.06, 1.05), 0xe2eaf0), shopVCMetal);
       const cells = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.075, 0.92), pvMat);
-      const strut = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.14, 0.34, 0.14), 0x455866), shopVCMetal);
+      const strut = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.14, 0.34, 0.14), 0x667885), shopVCMetal);
       strut.position.set(0, -0.18, -0.12);
       rack.add(frame, cells, strut);
       cutawayGroup.add(rack);
     }
 
     // Parabolic Expedition Satellite Dish on east roof corner (gently rotates!)
-    const dishBase = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.24, 0.32, 0.46, 10), 0x4a5e6e), shopVCMetal);
+    const dishBase = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.24, 0.32, 0.46, 10), 0x6c7d8a), shopVCMetal);
     dishBase.position.set(1.68, wallH + 0.38, 0.65);
     cutawayGroup.add(dishBase);
 
     const dishPivot = new THREE.Group();
     dishPivot.position.set(1.68, wallH + 0.78, 0.65);
     const dishBowl = new THREE.Mesh(
-      colorizeGeo(new THREE.SphereGeometry(0.62, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), 0xe6f2f8),
+      colorizeGeo(new THREE.SphereGeometry(0.62, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), 0xf2f7fa),
       shopVCMatte
     );
     dishBowl.rotation.x = -Math.PI * 0.68;
-    const feedRod = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.52, 6), 0x2c3c4a), shopVCMetal);
+    const feedRod = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.52, 6), 0x596b78), shopVCMetal);
     feedRod.rotation.x = Math.PI * 0.32;
     feedRod.position.set(0, 0.16, 0.24);
     const feedTip = new THREE.Mesh(
       new THREE.SphereGeometry(0.08, 8, 6),
-      new THREE.MeshStandardMaterial({ color: 0xe2fcff, emissive: 0x4de4ff, emissiveIntensity: 3.0 })
+      new THREE.MeshStandardMaterial({ color: 0xd4f2fa, emissive: 0x6ecae3, emissiveIntensity: 0.4, roughness: 0.35 })
     );
     feedTip.position.set(0, 0.34, 0.46);
     dishPivot.add(dishBowl, feedRod, feedTip);
@@ -518,9 +523,9 @@ export function buildShopCutawayFacadeAndRoof(
     hvacFans.push(dishPivot);
     cutawayGroup.add(dishPivot);
   } else if (def.id === 'snack_mart') {
-    // Glowing Crimson Lantern Eaves + Tiled Hip Roof Trim + Warm Exhaust Chimney!
+    // Cozy Terracotta Hip Roof + Warm Paper Lantern Eaves + Exhaust Chimney!
     const hipCap = new THREE.Mesh(
-      colorizeGeo(new THREE.CylinderGeometry(2.2, 3.6, 0.62, 4), 0x6e3136),
+      colorizeGeo(new THREE.CylinderGeometry(2.2, 3.6, 0.62, 4), 0x9e5854),
       shopVCMatte
     );
     hipCap.rotation.y = Math.PI / 4;
@@ -529,25 +534,25 @@ export function buildShopCutawayFacadeAndRoof(
     cutawayGroup.add(hipCap);
 
     const ridge = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(4.2, 0.16, 0.3, 1, 0.04), 0xffb84d),
+      colorizeGeo(optimizeRoundedBox(4.2, 0.16, 0.3, 1, 0.04), 0xf2c45a),
       shopVCMatte
     );
     ridge.position.set(0, wallH + 0.82, 0);
     cutawayGroup.add(ridge);
 
     // Mini steaming kitchen vent chimney
-    const chimney = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.2, 0.24, 0.68, 8), 0x8d9aa6), shopVCMetal);
+    const chimney = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.2, 0.24, 0.68, 8), 0xa8b4be), shopVCMetal);
     chimney.position.set(-2.1, wallH + 0.62, -0.8);
     cutawayGroup.add(chimney);
 
-    // Glowing Crimson Izakaya Lantern Row along the south roof eaves (bright landmark!)
+    // Soft Warm Coral Paper Izakaya Lantern Row along the south roof eaves
     const lanternMat = new THREE.MeshStandardMaterial({
-      color: 0xffead6,
-      emissive: 0xff543d,
-      emissiveIntensity: 2.9,
-      roughness: 0.2,
+      color: 0xffd4bd,
+      emissive: 0xf07352,
+      emissiveIntensity: 0.42,
+      roughness: 0.45,
     });
-    const capHex = 0x261a1c;
+    const capHex = 0x5c4640;
     for (let i = 0; i < 6; i++) {
       const lx = -2.75 + i * 1.1;
       const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), lanternMat);
@@ -558,9 +563,9 @@ export function buildShopCutawayFacadeAndRoof(
       cutawayGroup.add(body, topCap);
     }
   } else if (def.id === 'pet_cafe') {
-    // Adorable 3D Glowing Cat-Ear Rooftop Sign facing South (+Z)!
+    // Adorable 3D Painted Enamel Cat-Ear Rooftop Toy Sign facing South (+Z)!
     const roofPad = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(3.4, 0.22, 2.4, 1, 0.05), 0x7c5c40),
+      colorizeGeo(optimizeRoundedBox(3.4, 0.22, 2.4, 1, 0.05), 0xb0865c),
       shopVCMatte
     );
     roofPad.position.set(0, wallH + 0.24, -0.4);
@@ -569,24 +574,24 @@ export function buildShopCutawayFacadeAndRoof(
     const catSign = new THREE.Group();
     catSign.position.set(0, wallH + 1.38, halfD - 0.72);
 
-    const stand = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.65, 8), 0x473423), shopVCMetal);
+    const stand = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.65, 8), 0x7a5c43), shopVCMetal);
     stand.position.y = -0.78;
     const catGlowMat = new THREE.MeshStandardMaterial({
-      color: 0xfff5db,
-      emissive: 0xffb845,
-      emissiveIntensity: 2.15,
-      roughness: 0.18,
+      color: 0xffe2a3,
+      emissive: 0xf5be5b,
+      emissiveIntensity: 0.32,
+      roughness: 0.45,
     });
     const earPinkMat = new THREE.MeshStandardMaterial({
-      color: 0xffd6e0,
-      emissive: 0xff7da0,
-      emissiveIntensity: 2.3,
-      roughness: 0.2,
+      color: 0xffb8c9,
+      emissive: 0xf28fa8,
+      emissiveIntensity: 0.28,
+      roughness: 0.45,
     });
-    const eyeMat = mat(0x2a1d14, 0.3, 0.1);
+    const eyeMat = mat(0x3a2a1e, 0.45, 0.05);
 
     // Chubby rounded cat head silhouette + twin triangular cat ears!
-    const headBack = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.76, 0.76, 0.18, 16), 0x4d3520), shopVCMatte);
+    const headBack = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.76, 0.76, 0.18, 16), 0xa67c52), shopVCMatte);
     headBack.rotation.x = Math.PI / 2;
     const headGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.22, 16), catGlowMat);
     headGlow.rotation.x = Math.PI / 2;
@@ -618,32 +623,32 @@ export function buildShopCutawayFacadeAndRoof(
     cutawayGroup.add(catSign);
     onNeonLandmark(catSign);
   } else {
-    // bath_living: Pastel Lavender Skylight Dome + Charming Rooftop Planter Terrace!
+    // bath_living: Pastel Lavender Daylight Skylight Dome + Charming Rooftop Planter Terrace!
     const skyFrame = new THREE.Mesh(
-      colorizeGeo(optimizeRoundedBox(2.9, 0.26, 2.3, 1, 0.05), 0xf4ecfa),
+      colorizeGeo(optimizeRoundedBox(2.9, 0.26, 2.3, 1, 0.05), 0xf7f2fc),
       shopVCMatte
     );
     skyFrame.position.set(-0.85, wallH + 0.26, -0.35);
     const skyGlass = new THREE.Mesh(
       new THREE.BoxGeometry(2.55, 0.2, 1.95),
       new THREE.MeshStandardMaterial({
-        color: 0xf4dbff,
-        emissive: 0xcf84ff,
-        emissiveIntensity: 1.35,
-        roughness: 0.14,
+        color: 0xf0e4fa,
+        emissive: 0xd1b0eb,
+        emissiveIntensity: 0.22,
+        roughness: 0.22,
       })
     );
     skyGlass.position.set(-0.85, wallH + 0.38, -0.35);
     cutawayGroup.add(skyFrame, skyGlass);
 
     // Rooftop wooden planter boxes + stylized greenery & pastel blossoms on east side of terrace
-    const bushHex = isApoc ? 0x357557 : 0x52b86a;
+    const bushHex = isApoc ? 0x57994b : 0x68b056;
     for (const [px, pz, bloomHex] of [
-      [1.85, -1.45, 0xffb3d9],
-      [1.85, 0.1, 0xffe080],
-      [1.85, 1.6, 0xd8a8ff],
+      [1.85, -1.45, 0xffb8d9],
+      [1.85, 0.1, 0xffe285],
+      [1.85, 1.6, 0xd9b3ff],
     ] as [number, number, number][]) {
-      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.1, 0.34, 0.9, 1, 0.04), 0x8f6646), shopVCMatte);
+      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.1, 0.34, 0.9, 1, 0.04), 0xb5865a), shopVCMatte);
       box.position.set(px, wallH + 0.32, pz);
       const bush = new THREE.Mesh(colorizeGeo(new THREE.SphereGeometry(0.36, 10, 8), bushHex), shopVCMatte);
       bush.scale.set(1.25, 0.82, 0.95);
@@ -665,21 +670,21 @@ export function buildShopCenterpieceDecor(
 ): ShopPropBox[] {
   const boxes: ShopPropBox[] = [];
   const vcMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const vcMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.65 });
+  const vcMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.25 });
 
   if (def.id === 'supermarket') {
     // 1. Checkout Counter tucked neatly in front-east corner
     const g = new THREE.Group();
     g.position.set(2.95, 0.05, 3.32);
-    const counter = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.72, 0.82, 0.96, 1, 0.04), 0x3a4a5e), vcMatte);
+    const counter = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.72, 0.82, 0.96, 1, 0.04), 0x687e91), vcMatte);
     counter.position.y = 0.41;
-    const belt = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.42, 0.05, 0.78), 0x20262e), vcMatte);
+    const belt = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.42, 0.05, 0.78), 0x4d5661), vcMatte);
     belt.position.set(-0.08, 0.84, 0);
-    const reg = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.3, 0.26, 0.3, 1, 0.03), 0xdde6ee), vcMatte);
+    const reg = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.3, 0.26, 0.3, 1, 0.03), 0xf0f4f7), vcMatte);
     reg.position.set(0.12, 0.95, 0.22);
     const scr = new THREE.Mesh(
       new THREE.BoxGeometry(0.04, 0.16, 0.22),
-      new THREE.MeshStandardMaterial({ color: 0xd8fff0, emissive: 0x4df0a0, emissiveIntensity: 2.0 })
+      new THREE.MeshStandardMaterial({ color: 0xdff7ed, emissive: 0x67cca0, emissiveIntensity: 0.35, roughness: 0.35 })
     );
     scr.position.set(-0.02, 1.02, 0.22);
     g.add(counter, belt, reg, scr);
@@ -721,18 +726,18 @@ export function buildShopCenterpieceDecor(
 
     const rxBadge = new THREE.Mesh(
       new THREE.BoxGeometry(0.46, 0.28, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0xe6fff5, emissive: 0x4df0a0, emissiveIntensity: 2.2 })
+      new THREE.MeshStandardMaterial({ color: 0x63c998, emissive: 0x52bd8a, emissiveIntensity: 0.3, roughness: 0.45 })
     );
     rxBadge.position.set(0, 0.46, 0.22);
 
-    // Glowing emerald banker's lamp
+    // Soft matte emerald banker's lamp
     const lampBase = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.06, 8), 0xd4a442), vcMatte);
     lampBase.position.set(0.28, 1.0, -0.04);
     const lampStem = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.26, 6), 0xd4a442), vcMatte);
     lampStem.position.set(0.28, 1.15, -0.04);
     const lampShade = new THREE.Mesh(
       optimizeRoundedBox(0.22, 0.12, 0.14, 1, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0x35d68a, emissive: 0x26b874, emissiveIntensity: 1.7 })
+      new THREE.MeshStandardMaterial({ color: 0x5ac48e, emissive: 0x47b57d, emissiveIntensity: 0.38, roughness: 0.35 })
     );
     lampShade.position.set(0.28, 1.29, 0.0);
 
@@ -752,43 +757,44 @@ export function buildShopCenterpieceDecor(
     // Welding Bay Anvil Bench & Gas Cylinder in NW welding bay (clears blueprint crate & west side door!)
     const g = new THREE.Group();
     g.position.set(-3.18, 0.05, -3.45);
-    const stump = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.56, 0.5, 1, 0.03), 0x3b434f), vcMetal);
+    const stump = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.56, 0.5, 1, 0.03), 0x687380), vcMetal);
     stump.position.y = 0.28;
-    const anvilBase = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.46, 0.14, 0.24), 0x262d36), vcMetal);
+    const anvilBase = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.46, 0.14, 0.24), 0x515b66), vcMetal);
     anvilBase.position.set(-0.04, 0.63, 0);
-    const anvilHorn = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.11, 0.28, 6), 0x525e6e), vcMetal);
+    const anvilHorn = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.11, 0.28, 6), 0x75818f), vcMetal);
     anvilHorn.rotation.z = -Math.PI / 2;
     anvilHorn.position.set(0.26, 0.66, 0);
-    const tank = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.92, 10), 0xd9483b), vcMatte);
+    const tank = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.92, 10), 0xe06052), vcMatte);
     tank.position.set(-0.34, 0.46, -0.22);
     const sparkLight = new THREE.Mesh(
       new THREE.SphereGeometry(0.08, 8, 6),
-      new THREE.MeshStandardMaterial({ color: 0xfff5d6, emissive: 0xff9838, emissiveIntensity: 2.8 })
+      new THREE.MeshStandardMaterial({ color: 0xfff0cc, emissive: 0xf2b04b, emissiveIntensity: 0.44, roughness: 0.35 })
     );
     sparkLight.position.set(-0.04, 0.78, 0);
     g.add(stump, anvilBase, anvilHorn, tank, sparkLight);
     interiorStaticGroup.add(g);
     boxes.push({ localX: -3.18, localZ: -3.45, halfW: 0.42, halfD: 0.32 });
   } else if (def.id === 'outdoor_depot') {
-    // Miniature Glowing Camping Dome Tent centerpiece in front showroom!
+    // Miniature Camping Dome Tent centerpiece in front showroom!
     const g = new THREE.Group();
     g.position.set(0.05, 0.05, 1.55);
 
-    const matFloor = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.72, 0.06, 0.72, 1, 0.02), 0x2d4a57), vcMatte);
+    const matFloor = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.72, 0.06, 0.72, 1, 0.02), 0x5a7a8a), vcMatte);
     matFloor.position.y = 0.03;
     const dome = new THREE.Mesh(
-      colorizeGeo(new THREE.SphereGeometry(0.36, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), 0x2ec4d6),
+      colorizeGeo(new THREE.SphereGeometry(0.36, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), 0x54bcc9),
       vcMatte
     );
     dome.scale.set(1.04, 1.25, 1.04);
     dome.position.y = 0.05;
-    // Glowing warm amber interior entrance arch of the dome tent
+    // Soft cozy warm amber interior entrance arch of the dome tent
     const tentGlow = new THREE.Mesh(
       new THREE.CircleGeometry(0.19, 12, 0, Math.PI),
       new THREE.MeshStandardMaterial({
-        color: 0xfff0c2,
-        emissive: 0xffb347,
-        emissiveIntensity: 2.35,
+        color: 0xffefcc,
+        emissive: 0xf5be62,
+        emissiveIntensity: 0.42,
+        roughness: 0.45,
         side: THREE.DoubleSide,
       })
     );
@@ -796,7 +802,7 @@ export function buildShopCenterpieceDecor(
     // Tiny camp lantern sitting beside the tent door
     const lantern = new THREE.Mesh(
       new THREE.CylinderGeometry(0.055, 0.065, 0.16, 8),
-      new THREE.MeshStandardMaterial({ color: 0xfff5d4, emissive: 0xffcf5c, emissiveIntensity: 2.8 })
+      new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xf6c445, emissiveIntensity: 0.45, roughness: 0.35 })
     );
     lantern.position.set(0.32, 0.13, 0.28);
 
@@ -804,42 +810,43 @@ export function buildShopCenterpieceDecor(
     interiorStaticGroup.add(g);
     boxes.push({ localX: 0.05, localZ: 1.55, halfW: 0.34, halfD: 0.34 });
   } else if (def.id === 'snack_mart') {
-    // Glowing Late-Night Oden / Noodle Bar + Hanging Warm Paper Lanterns in West Kitchen!
+    // Cozy Late-Night Oden / Noodle Bar + Warm Paper Lanterns in West Kitchen!
     const g = new THREE.Group();
     g.position.set(-2.35, 0.05, -0.02);
 
-    const barBase = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.56, 0.84, 0.58, 1, 0.04), 0x7a4d32), vcMatte);
+    const barBase = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.56, 0.84, 0.58, 1, 0.04), 0x9c6b47), vcMatte);
     barBase.position.y = 0.42;
-    const barTop = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.64, 0.1, 0.66, 1, 0.03), 0xb87e4d), vcMatte);
+    const barTop = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.64, 0.1, 0.66, 1, 0.03), 0xcfa06e), vcMatte);
     barTop.position.y = 0.88;
 
-    // Stainless oden steamer vat with warm glowing broth compartments
-    const vat = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.92, 0.18, 0.42), 0xcfd9e2), vcMetal);
+    // Stainless oden steamer vat with warm appetizing broth compartments
+    const vat = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.92, 0.18, 0.42), 0xdbe3ea), vcMetal);
     vat.position.set(-0.15, 0.98, 0);
     const broth = new THREE.Mesh(
       new THREE.BoxGeometry(0.8, 0.06, 0.32),
-      new THREE.MeshStandardMaterial({ color: 0xffd199, emissive: 0xff7b36, emissiveIntensity: 2.1 })
+      new THREE.MeshStandardMaterial({ color: 0xf2b974, emissive: 0xe69545, emissiveIntensity: 0.32, roughness: 0.32 })
     );
     broth.position.set(-0.15, 1.06, 0);
 
     // Mini bowls & condiment jars on counter
     for (const bx of [0.46, 0.64]) {
-      const bowl = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.05, 0.09, 8), 0xd93b3b), vcMatte);
+      const bowl = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.05, 0.09, 8), 0xde5952), vcMatte);
       bowl.position.set(bx, 0.98, 0.06);
       g.add(bowl);
     }
 
-    // Overhead timber rail + 3 warm glowing hanging paper lanterns above the oden bar!
-    const rail = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.62, 0.07, 0.07), 0x523421), vcMatte);
+    // Overhead timber rail + 3 warm paper lanterns above the oden bar!
+    const rail = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.62, 0.07, 0.07), 0x7a5238), vcMatte);
     rail.position.set(0, 1.82, 0);
-    const postL = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.07, 0.94, 0.07), 0x523421), vcMatte);
+    const postL = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.07, 0.94, 0.07), 0x7a5238), vcMatte);
     postL.position.set(-0.74, 1.38, 0);
     const postR = postL.clone();
     postR.position.x = 0.74;
     const pLanternMat = new THREE.MeshStandardMaterial({
-      color: 0xfff0d4,
-      emissive: 0xff7c3b,
-      emissiveIntensity: 2.6,
+      color: 0xffead1,
+      emissive: 0xf29352,
+      emissiveIntensity: 0.44,
+      roughness: 0.45,
     });
     for (const lx of [-0.46, 0, 0.46]) {
       const lan = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), pLanternMat);
@@ -885,7 +892,7 @@ export function buildShopCenterpieceDecor(
     tubBody.position.y = 0.36;
     const tubWater = new THREE.Mesh(
       new THREE.BoxGeometry(0.94, 0.06, 0.4),
-      new THREE.MeshStandardMaterial({ color: 0xb8f0ff, emissive: 0x57d6ff, emissiveIntensity: 0.65, roughness: 0.12 })
+      new THREE.MeshStandardMaterial({ color: 0xc9f0fa, emissive: 0x8ad8ed, emissiveIntensity: 0.22, roughness: 0.18 })
     );
     tubWater.position.set(0, 0.72, 0);
     const faucet = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.34, 8), 0xd4e2ed), vcMetal);
@@ -930,7 +937,7 @@ export function buildShopCenterpieceDecor(
     stem.position.y = 0.6;
     const domeCap = new THREE.Mesh(
       new THREE.SphereGeometry(0.18, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      new THREE.MeshStandardMaterial({ color: 0xffe4f5, emissive: 0xffb37d, emissiveIntensity: 2.25, roughness: 0.18 })
+      new THREE.MeshStandardMaterial({ color: 0xffe4d6, emissive: 0xf5b884, emissiveIntensity: 0.44, roughness: 0.38 })
     );
     domeCap.position.y = 0.68;
     tbl.add(top, leg, stem, domeCap);

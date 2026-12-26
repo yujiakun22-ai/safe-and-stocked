@@ -72,26 +72,33 @@ function getLushLawnTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#366944';
+      ctx.fillStyle = '#6ab356';
       ctx.fillRect(0, 0, w, h);
 
-      // Soft mossy clover variations
+      // Soft sunlit Nintendo meadow clover patches
       for (let i = 0; i < 180; i++) {
         const x = (i * 71 + 13) % w;
         const y = (i * 103 + 29) % h;
         const r = 6 + (i % 15);
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(72, 140, 82, 0.34)' : 'rgba(34, 72, 46, 0.28)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(134, 204, 110, 0.38)' : 'rgba(90, 158, 72, 0.26)';
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Crisp grass blade flecks & tiny golden clover dots
+      // Bright grass blade flecks & tiny cream clover dots
       for (let i = 0; i < 240; i++) {
         const x = (i * 43 + 7) % w;
         const y = (i * 61 + 19) % h;
-        ctx.fillStyle = i % 19 === 0 ? 'rgba(182, 232, 134, 0.45)' : 'rgba(104, 178, 108, 0.28)';
-        ctx.fillRect(x, y, 2.5, 5);
+        if (i % 19 === 0) {
+          ctx.fillStyle = 'rgba(255, 250, 224, 0.62)';
+          ctx.beginPath();
+          ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = 'rgba(146, 218, 122, 0.36)';
+          ctx.fillRect(x, y, 2.5, 5);
+        }
       }
     },
     3,
@@ -105,7 +112,7 @@ function getWarmCobblePathTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#5c554c';
+      ctx.fillStyle = '#8f8476';
       ctx.fillRect(0, 0, w, h);
 
       const rows = 6;
@@ -113,7 +120,7 @@ function getWarmCobblePathTexture(): THREE.CanvasTexture {
       const rw = w / cols;
       const rh = h / rows;
 
-      const stoneTones = ['#9e9180', '#8d8274', '#a89a87', '#80766a', '#94897b'];
+      const stoneTones = ['#dcd2c2', '#cfc4b2', '#e5dcd0', '#c4b8a6', '#d6cbb9'];
       for (let r = 0; r < rows; r++) {
         const offset = r % 2 === 0 ? 0 : rw * 0.5;
         for (let c = -1; c <= cols; c++) {
@@ -121,10 +128,10 @@ function getWarmCobblePathTexture(): THREE.CanvasTexture {
           const y = r * rh;
           ctx.fillStyle = stoneTones[Math.abs(r * 7 + c * 11) % stoneTones.length];
           ctx.beginPath();
-          ctx.roundRect(x + 3, y + 3, rw - 6, rh - 6, 6);
+          ctx.roundRect(x + 3, y + 3, rw - 6, rh - 6, 8);
           ctx.fill();
 
-          ctx.strokeStyle = 'rgba(255, 245, 228, 0.22)';
+          ctx.strokeStyle = 'rgba(255, 250, 240, 0.32)';
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
@@ -141,25 +148,25 @@ function getTilledSoilTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#4b3322';
+      ctx.fillStyle = '#7c563a';
       ctx.fillRect(0, 0, w, h);
 
-      // Clean parallel tilled earth ridges
+      // Clean parallel warm terracotta-cocoa tilled ridges
       for (let y = 0; y < h; y += 28) {
         const grad = ctx.createLinearGradient(0, y, 0, y + 28);
-        grad.addColorStop(0, '#362316');
-        grad.addColorStop(0.45, '#66462f');
-        grad.addColorStop(0.75, '#593c28');
-        grad.addColorStop(1, '#332115');
+        grad.addColorStop(0, '#69462d');
+        grad.addColorStop(0.45, '#946949');
+        grad.addColorStop(0.75, '#7c563a');
+        grad.addColorStop(1, '#69462d');
         ctx.fillStyle = grad;
         ctx.fillRect(0, y, w, 28);
       }
 
-      // Subtle mineral & compost speckles
+      // Subtle warm clay & compost speckles
       for (let i = 0; i < 240; i++) {
         const x = (i * 59 + 11) % w;
         const y = (i * 83 + 17) % h;
-        ctx.fillStyle = i % 3 === 0 ? 'rgba(130, 96, 68, 0.28)' : 'rgba(28, 16, 8, 0.32)';
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(182, 138, 102, 0.28)' : 'rgba(68, 42, 24, 0.24)';
         ctx.fillRect(x, y, 3, 3);
       }
     },
@@ -173,15 +180,15 @@ function getSpringWaterTexture(): THREE.CanvasTexture {
     const cx = w * 0.5;
     const cy = h * 0.5;
     const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, w * 0.52);
-    grad.addColorStop(0, '#5ce6e8');
-    grad.addColorStop(0.45, '#2eb8cc');
-    grad.addColorStop(0.82, '#1c7c96');
-    grad.addColorStop(1, '#12536b');
+    grad.addColorStop(0, '#8ce6eb');
+    grad.addColorStop(0.45, '#56cadb');
+    grad.addColorStop(0.82, '#38a6bd');
+    grad.addColorStop(1, '#2a89a3');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
     // Gentle concentric water ripple arcs
-    ctx.strokeStyle = 'rgba(210, 255, 255, 0.32)';
+    ctx.strokeStyle = 'rgba(232, 255, 255, 0.42)';
     ctx.lineWidth = 3;
     for (const r of [34, 62, 90]) {
       ctx.beginPath();
@@ -190,7 +197,7 @@ function getSpringWaterTexture(): THREE.CanvasTexture {
     }
 
     // Subtle sunlit caustic sparkles
-    ctx.fillStyle = 'rgba(225, 255, 255, 0.42)';
+    ctx.fillStyle = 'rgba(240, 255, 255, 0.5)';
     for (let i = 0; i < 26; i++) {
       const rx = 28 + ((i * 67) % (w - 56));
       const ry = 28 + ((i * 97) % (h - 56));
@@ -207,20 +214,20 @@ function getGravelPadTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#9e978b';
+      ctx.fillStyle = '#ece6da';
       ctx.fillRect(0, 0, w, h);
 
-      // Gentle zen raked gravel lines
+      // Crisp clean white-cream zen raked gravel grooves
       for (let y = 0; y < h; y += 16) {
-        ctx.fillStyle = 'rgba(255, 250, 240, 0.16)';
+        ctx.fillStyle = 'rgba(255, 253, 248, 0.38)';
         ctx.fillRect(0, y, w, 4);
-        ctx.fillStyle = 'rgba(72, 66, 58, 0.16)';
+        ctx.fillStyle = '#d6cfc1';
         ctx.fillRect(0, y + 8, w, 3);
       }
       for (let i = 0; i < 260; i++) {
         const x = (i * 53) % w;
         const y = (i * 89) % h;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(50,45,40,0.14)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(156,146,132,0.16)';
         ctx.fillRect(x, y, 2, 2);
       }
     },
@@ -255,11 +262,11 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   };
 
   // ==================== SHARED MATERIALS ====================
-  const plinthBaseMat = new THREE.MeshLambertMaterial({ color: 0x222b38 });
-  const plinthLipMat = new THREE.MeshStandardMaterial({ color: 0x374457, roughness: 0.44, metalness: 0.55 });
+  const plinthBaseMat = new THREE.MeshLambertMaterial({ color: 0x58626e });
+  const plinthLipMat = new THREE.MeshStandardMaterial({ color: 0x74808e, roughness: 0.62, metalness: 0.16 });
   const curbConcreteMat = new THREE.MeshLambertMaterial({
     map: getConcreteWallTexture(),
-    color: 0xa4aeb9,
+    color: 0xf0e9dc,
   });
   const lawnMat = new THREE.MeshLambertMaterial({
     map: getLushLawnTexture(),
@@ -269,58 +276,58 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     map: getWarmCobblePathTexture(),
     color: 0xffffff,
   });
-  const flagstoneMat = new THREE.MeshLambertMaterial({ color: 0x9b9286 });
-  const flagstoneAltMat = new THREE.MeshLambertMaterial({ color: 0x8a8277 });
+  const flagstoneMat = new THREE.MeshLambertMaterial({ color: 0xd8cfc0 });
+  const flagstoneAltMat = new THREE.MeshLambertMaterial({ color: 0xcbc1b1 });
   const gravelMat = new THREE.MeshLambertMaterial({
     map: getGravelPadTexture(),
     color: 0xffffff,
   });
   const timberMat = new THREE.MeshLambertMaterial({
     map: getWoodFloorTexture(),
-    color: 0xc28a58,
+    color: 0xe3b17a,
   });
   const darkTimberMat = new THREE.MeshLambertMaterial({
     map: getWoodFloorTexture(),
-    color: 0x7c5334,
+    color: 0xa87a50,
   });
   const soilMat = new THREE.MeshLambertMaterial({
     map: getTilledSoilTexture(),
     color: 0xffffff,
   });
-  const ironMat = new THREE.MeshLambertMaterial({ color: 0x2b3440 });
-  const graniteMat = new THREE.MeshLambertMaterial({ color: 0x7f8892 });
-  const riverStoneMat = new THREE.MeshLambertMaterial({ color: 0x67727d });
-  const mossRockMat = new THREE.MeshLambertMaterial({ color: 0x526b5c });
-  const leafBrightMat = new THREE.MeshLambertMaterial({ color: 0x56b858 });
-  const leafDeepMat = new THREE.MeshLambertMaterial({ color: 0x2f7c46 });
-  const blossomPinkMat = new THREE.MeshLambertMaterial({ color: 0xf48fb1 });
-  const marigoldMat = new THREE.MeshLambertMaterial({ color: 0xffbe3b });
-  const lavenderMat = new THREE.MeshLambertMaterial({ color: 0xb388eb });
-  const creamFlowerMat = new THREE.MeshLambertMaterial({ color: 0xfff3d6 });
-  const clayPotMat = new THREE.MeshLambertMaterial({ color: 0xb05f3c });
-  const ceramicPotMat = new THREE.MeshLambertMaterial({ color: 0x3b6e82 });
-  const bambooMat = new THREE.MeshLambertMaterial({ color: 0x7ba84f });
+  const ironMat = new THREE.MeshLambertMaterial({ color: 0x4c5866 });
+  const graniteMat = new THREE.MeshLambertMaterial({ color: 0xc2bcb2 });
+  const riverStoneMat = new THREE.MeshLambertMaterial({ color: 0xa5a29b });
+  const mossRockMat = new THREE.MeshLambertMaterial({ color: 0x7c9c78 });
+  const leafBrightMat = new THREE.MeshLambertMaterial({ color: 0x62c260 });
+  const leafDeepMat = new THREE.MeshLambertMaterial({ color: 0x3f8f54 });
+  const blossomPinkMat = new THREE.MeshLambertMaterial({ color: 0xf49bb9 });
+  const marigoldMat = new THREE.MeshLambertMaterial({ color: 0xffc64d });
+  const lavenderMat = new THREE.MeshLambertMaterial({ color: 0xb994ed });
+  const creamFlowerMat = new THREE.MeshLambertMaterial({ color: 0xfff5dc });
+  const clayPotMat = new THREE.MeshLambertMaterial({ color: 0xc9734d });
+  const ceramicPotMat = new THREE.MeshLambertMaterial({ color: 0x528da3 });
+  const bambooMat = new THREE.MeshLambertMaterial({ color: 0x88b85c });
   const snowMat = new THREE.MeshLambertMaterial({
-    color: 0xeef7ff,
-    emissive: 0x86c8eb,
-    emissiveIntensity: 0.18,
+    color: 0xf4f9fc,
+    emissive: 0xd6ebf5,
+    emissiveIntensity: 0.08,
   });
 
   // Dynamic glowing garden lamp material (ZERO PointLights!)
   const gardenLampMat = new THREE.MeshLambertMaterial({
     color: 0xfff5d6,
-    emissive: 0xffb84d,
-    emissiveIntensity: 3.0,
+    emissive: 0xffc262,
+    emissiveIntensity: 0.35,
   });
   gardenLampMat.userData.noDedupe = true;
 
   // Dynamic pond water & shimmer materials (marked noDedupe & noMerge!)
-  // Clear translucent spring water (opacity 0.58) so the swimming koi school below glows clearly!
+  // Clear translucent pastel aqua resin water (opacity 0.58) so the swimming koi school below glows clearly!
   const pondWaterMat = new THREE.MeshLambertMaterial({
     map: getSpringWaterTexture(),
-    color: 0x9cf2f5,
-    emissive: 0x1b8aa3,
-    emissiveIntensity: 0.62,
+    color: 0xaef4f7,
+    emissive: 0x4cc4d4,
+    emissiveIntensity: 0.12,
     transparent: true,
     opacity: 0.58,
   });
@@ -474,7 +481,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const soilWetMat = ownShared(
     new THREE.MeshLambertMaterial({
       map: tilledSoilTex,
-      color: 0x6c5442,
+      color: 0x8c6d54,
     })
   );
   soilWetMat.userData.noDedupe = true;
@@ -500,8 +507,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const ripeSparkleMat = ownShared(
     new THREE.MeshLambertMaterial({
       color: 0xfff5bd,
-      emissive: 0xffc83d,
-      emissiveIntensity: 2.2,
+      emissive: 0xffce54,
+      emissiveIntensity: 0.45,
     })
   );
   ripeSparkleMat.userData.noDedupe = true;
@@ -509,10 +516,10 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const ripeBorderMat = ownShared(
     new THREE.MeshLambertMaterial({
       color: 0xffe88c,
-      emissive: 0xffc438,
-      emissiveIntensity: 1.45,
+      emissive: 0xffcb52,
+      emissiveIntensity: 0.28,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.72,
       depthWrite: false,
     })
   );
@@ -1246,7 +1253,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   // Deep sculpted basin rim bed (top at y = 0.003, cleanly above lawn slab y = 0 and below fish layer!)
   const pondBed = new THREE.Mesh(
     new THREE.CylinderGeometry(1.0, 0.85, 0.14, 20),
-    new THREE.MeshLambertMaterial({ color: 0x143b4d })
+    new THREE.MeshLambertMaterial({ color: 0x2a768a })
   );
   pondBed.scale.set(pondRX, 1, pondRZ);
   pondBed.position.set(pondCX, -0.067, pondCZ);
@@ -1300,9 +1307,9 @@ export function createSafeHouseYards(): SafeHouseYardsController {
 
   // Subtle translucent frosted ice-rim ring framing the steaming spring pond ONLY during 'blizzard' (0 PointLights!)
   const pondFrostRimMat = new THREE.MeshLambertMaterial({
-    color: 0xe6f7ff,
-    emissive: 0x8cd4f0,
-    emissiveIntensity: 0.28,
+    color: 0xeaf8ff,
+    emissive: 0xbce6f7,
+    emissiveIntensity: 0.1,
     transparent: true,
     opacity: 0.54,
     depthWrite: false,
@@ -1417,14 +1424,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
       new THREE.MeshLambertMaterial({
         color: cfg.bodyColor,
         emissive: cfg.emissive,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.12,
       })
     );
     const tailMat = ownShared(
       new THREE.MeshLambertMaterial({
         color: cfg.tailColor,
         emissive: cfg.emissive,
-        emissiveIntensity: 0.25,
+        emissiveIntensity: 0.08,
       })
     );
 
@@ -1500,11 +1507,11 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   fishingVisualGroup.add(bobberGroup);
 
   const bobberRedMat = ownShared(
-    new THREE.MeshLambertMaterial({ color: 0xff3b3b, emissive: 0x8f1818, emissiveIntensity: 0.35 })
+    new THREE.MeshLambertMaterial({ color: 0xff4c4c, emissive: 0x8f1818, emissiveIntensity: 0.1 })
   );
   const bobberWhiteMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xfffaf2 }));
   const bobberPinMat = ownShared(
-    new THREE.MeshLambertMaterial({ color: 0xffe45e, emissive: 0xffc830, emissiveIntensity: 0.7 })
+    new THREE.MeshLambertMaterial({ color: 0xffe45e, emissive: 0xffc830, emissiveIntensity: 0.25 })
   );
 
   const bobberTop = new THREE.Mesh(
@@ -1628,7 +1635,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   bambooPipe.rotation.set(0.32, 0.65, 1.22);
   const spoutStream = new THREE.Mesh(
     new THREE.CylinderGeometry(0.022, 0.032, 0.44, 6),
-    new THREE.MeshLambertMaterial({ color: 0xbef9ff, emissive: 0x5eeeff, emissiveIntensity: 1.4, transparent: true, opacity: 0.78 })
+    new THREE.MeshLambertMaterial({ color: 0xdbfaff, emissive: 0x8ae8f2, emissiveIntensity: 0.3, transparent: true, opacity: 0.78 })
   );
   spoutStream.position.set(15.86, 0.26, -3.5);
   staticGroup.add(bambooPost, bambooPipe, spoutStream);
@@ -1721,20 +1728,20 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const orchidLeafMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x25695b }));
   const orchidStemMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x35826c }));
 
-  // Glowing emissive Moon Orchid materials (boosts to emissiveIntensity 3.6 during Blackout / Blood Moon — ZERO PointLights!)
+  // Soft bioluminescent Moon Orchid materials (subtle pastel glow in day, gentle lantern glow in Blackout / Blood Moon — ZERO PointLights!)
   const moonOrchidPetalMat = ownShared(
     new THREE.MeshLambertMaterial({
-      color: 0xc2fbff,
-      emissive: 0x62f2ff,
-      emissiveIntensity: 1.45,
+      color: 0xdcf7f5,
+      emissive: 0x8ee6de,
+      emissiveIntensity: 0.48,
     })
   );
   moonOrchidPetalMat.userData.noDedupe = true;
   const moonOrchidHeartMat = ownShared(
     new THREE.MeshLambertMaterial({
-      color: 0xe4c4ff,
-      emissive: 0x9c66ff,
-      emissiveIntensity: 1.25,
+      color: 0xeadcf7,
+      emissive: 0xb494e8,
+      emissiveIntensity: 0.45,
     })
   );
   moonOrchidHeartMat.userData.noDedupe = true;
@@ -1744,7 +1751,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     new THREE.MeshLambertMaterial({
       color: 0xfff5d4,
       emissive: 0xffc6e0,
-      emissiveIntensity: 2.1,
+      emissiveIntensity: 0.42,
     })
   );
   bloomSparkleMat.userData.noDedupe = true;
@@ -2439,9 +2446,9 @@ export function createSafeHouseYards(): SafeHouseYardsController {
 
   const updateMoonOrchidGlow = (mode: WeatherVisualMode, t = 0): void => {
     const isNightGlow = mode === 'blackout' || mode === 'blood_moon';
-    const pulse = Math.sin(t * 2.4) * (isNightGlow ? 0.28 : 0.14);
-    moonOrchidPetalMat.emissiveIntensity = (isNightGlow ? 3.6 : 1.45) + pulse;
-    moonOrchidHeartMat.emissiveIntensity = (isNightGlow ? 2.85 : 1.2) + pulse * 0.7;
+    const pulse = Math.sin(t * 2.4) * (isNightGlow ? 0.08 : 0.05);
+    moonOrchidPetalMat.emissiveIntensity = (isNightGlow ? 0.87 : 0.5) + pulse;
+    moonOrchidHeartMat.emissiveIntensity = (isNightGlow ? 0.87 : 0.48) + pulse * 0.7;
   };
 
   const setFishingVisual = (phase: FishingVisualPhase): void => {
@@ -2556,42 +2563,42 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     bedSnowGroup.visible = mode === 'blizzard' && !currentCanopyClosed;
     pondFrostRim.visible = mode === 'blizzard';
 
-    // Garden bollard lamps & stone lanterns stay cozy when powered, shine extra bright during blackout!
+    // Garden bollard lamps & stone lanterns stay calm matte in daylight, cozy warm during blackout!
     if (!hasPower) {
-      gardenLampMat.emissiveIntensity = 0.25;
+      gardenLampMat.emissiveIntensity = 0.1;
     } else if (mode === 'blackout') {
-      gardenLampMat.emissiveIntensity = 4.2;
+      gardenLampMat.emissiveIntensity = 0.85;
     } else if (mode === 'blizzard' || mode === 'blood_moon') {
-      gardenLampMat.emissiveIntensity = 3.5;
+      gardenLampMat.emissiveIntensity = 0.55;
     } else {
-      gardenLampMat.emissiveIntensity = 2.9;
+      gardenLampMat.emissiveIntensity = 0.35;
     }
 
-    // Pond water mood palette by weather (translucent so swimming koi stay crisply visible!)
+    // Pond water mood palette by weather (translucent pastel aqua resin so swimming koi stay crisply visible!)
     if (mode === 'blizzard') {
-      pondWaterMat.color.setHex(0xbbeeff);
-      pondWaterMat.emissive.setHex(0x4ba8cc);
-      pondWaterMat.emissiveIntensity = 0.45;
-      pondWaterMat.opacity = 0.7;
-      waterShimmerMat.color.setHex(0xe8fbff);
+      pondWaterMat.color.setHex(0xc8f0ff);
+      pondWaterMat.emissive.setHex(0x88cde6);
+      pondWaterMat.emissiveIntensity = 0.1;
+      pondWaterMat.opacity = 0.68;
+      waterShimmerMat.color.setHex(0xeefaff);
     } else if (mode === 'acid_rain') {
-      pondWaterMat.color.setHex(0x6ee89a);
-      pondWaterMat.emissive.setHex(0x2eb85c);
-      pondWaterMat.emissiveIntensity = 0.72;
+      pondWaterMat.color.setHex(0x8ec99a);
+      pondWaterMat.emissive.setHex(0x5aa368);
+      pondWaterMat.emissiveIntensity = 0.14;
       pondWaterMat.opacity = 0.6;
-      waterShimmerMat.color.setHex(0xa8ffb8);
+      waterShimmerMat.color.setHex(0xc8e8c8);
     } else if (mode === 'blood_moon') {
-      pondWaterMat.color.setHex(0x6c4c70);
-      pondWaterMat.emissive.setHex(0x521d38);
-      pondWaterMat.emissiveIntensity = 0.52;
+      pondWaterMat.color.setHex(0x996d84);
+      pondWaterMat.emissive.setHex(0x7a4259);
+      pondWaterMat.emissiveIntensity = 0.12;
       pondWaterMat.opacity = 0.62;
-      waterShimmerMat.color.setHex(0xffa6b8);
+      waterShimmerMat.color.setHex(0xf2b8c4);
     } else {
-      pondWaterMat.color.setHex(0x9cf2f5);
-      pondWaterMat.emissive.setHex(0x1b8aa3);
-      pondWaterMat.emissiveIntensity = mode === 'blackout' ? 0.78 : 0.62;
+      pondWaterMat.color.setHex(0xaef4f7);
+      pondWaterMat.emissive.setHex(0x4cc4d4);
+      pondWaterMat.emissiveIntensity = mode === 'blackout' ? 0.18 : 0.08;
       pondWaterMat.opacity = 0.58;
-      waterShimmerMat.color.setHex(0xc2fbff);
+      waterShimmerMat.color.setHex(0xd4fcff);
     }
 
     updateMoonOrchidGlow(mode);
@@ -2704,13 +2711,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     }
 
     if (currentHasPower) {
-      const lampBase = currentMode === 'blackout' ? 4.2 : 2.9;
-      gardenLampMat.emissiveIntensity = lampBase + Math.sin(t * 2.3) * 0.18;
+      const lampBase =
+        currentMode === 'blackout' ? 0.8 : currentMode === 'blizzard' || currentMode === 'blood_moon' ? 0.55 : 0.35;
+      gardenLampMat.emissiveIntensity = lampBase + Math.sin(t * 2.3) * 0.05;
     }
 
     if (anyRipePlot) {
-      ripeBorderMat.emissiveIntensity = 1.35 + Math.sin(t * 2.8) * 0.42;
-      ripeSparkleMat.emissiveIntensity = 2.0 + Math.sin(t * 3.4) * 0.45;
+      ripeBorderMat.emissiveIntensity = 0.28 + Math.sin(t * 2.8) * 0.06;
+      ripeSparkleMat.emissiveIntensity = 0.45 + Math.sin(t * 3.4) * 0.08;
     }
 
     if (anyMoonOrchid) {
@@ -2718,7 +2726,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     }
 
     if (anyBloomingGarden) {
-      bloomSparkleMat.emissiveIntensity = 1.85 + Math.sin(t * 3.1) * 0.45;
+      bloomSparkleMat.emissiveIntensity = 0.42 + Math.sin(t * 3.1) * 0.08;
     }
 
     // Animate ripe Stage 3 golden sparkles, Q-elastic plot bounces & gentle crop breeze sway

@@ -55,7 +55,7 @@ function getTimberCladdingTexture(): THREE.CanvasTexture {
     (ctx, w, h) => {
       const slats = 10;
       const sw = w / slats;
-      const tones = ['#96643d', '#875734', '#a06e45', '#7d4f2e', '#905f3a'];
+      const tones = ['#cc9254', '#be8447', '#d79d5f', '#b57b40', '#c78d50'];
       for (let i = 0; i < slats; i++) {
         const x = i * sw;
         ctx.fillStyle = tones[i % tones.length];
@@ -63,14 +63,14 @@ function getTimberCladdingTexture(): THREE.CanvasTexture {
 
         // Soft vertical grain streaks
         for (let g = 0; g < 8; g++) {
-          ctx.fillStyle = g % 2 === 0 ? 'rgba(255, 224, 184, 0.08)' : 'rgba(32, 16, 6, 0.1)';
+          ctx.fillStyle = g % 2 === 0 ? 'rgba(255, 240, 212, 0.1)' : 'rgba(94, 54, 22, 0.08)';
           ctx.fillRect(x + 3 + ((g * 5) % Math.max(4, sw - 6)), 0, 2, h);
         }
 
-        // Shadow tongue-and-groove seam
-        ctx.fillStyle = 'rgba(28, 15, 7, 0.5)';
+        // Soft tongue-and-groove seam
+        ctx.fillStyle = 'rgba(90, 52, 22, 0.3)';
         ctx.fillRect(x + sw - 2, 0, 2, h);
-        ctx.fillStyle = 'rgba(255, 228, 194, 0.14)';
+        ctx.fillStyle = 'rgba(255, 242, 216, 0.18)';
         ctx.fillRect(x, 0, 1.5, h);
       }
     },
@@ -147,20 +147,20 @@ function getFrostedSpaWindowTexture(): THREE.CanvasTexture {
 
 function getHousePlaqueTexture(): THREE.CanvasTexture {
   return makeCachedTex('ext_house_plaque', 512, 128, (ctx, w, h) => {
-    // Deep brushed-slate armored nameplate
+    // Warm matte milk-cream clay nameplate
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#1f2834');
-    grad.addColorStop(0.5, '#2a3545');
-    grad.addColorStop(1, '#1a222d');
+    grad.addColorStop(0, '#faf5eb');
+    grad.addColorStop(0.5, '#f6efe2');
+    grad.addColorStop(1, '#eee5d5');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Warm brushed brass border + corner rivets
-    ctx.strokeStyle = '#f0be6a';
+    // Crisp charcoal-brown border + corner rivets
+    ctx.strokeStyle = '#5b4e42';
     ctx.lineWidth = 6;
     ctx.strokeRect(8, 8, w - 16, h - 16);
 
-    ctx.fillStyle = '#ffd991';
+    ctx.fillStyle = '#7a6a5b';
     for (const [rx, ry] of [
       [24, 24],
       [w - 24, 24],
@@ -172,8 +172,8 @@ function getHousePlaqueTexture(): THREE.CanvasTexture {
       ctx.fill();
     }
 
-    // Crisp Chinese + English title
-    ctx.fillStyle = '#fff0cc';
+    // Bold dark espresso Chinese + English title
+    ctx.fillStyle = '#3a2f26';
     ctx.font = 'bold 38px "Microsoft YaHei", "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -218,27 +218,27 @@ function getRooftopSolarTexture(): THREE.CanvasTexture {
 function getConservatoryGlassTexture(): THREE.CanvasTexture {
   return makeCachedTex('ext_conservatory_glass', 256, 256, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#f3b8ff');
-    grad.addColorStop(0.5, '#d66bff');
-    grad.addColorStop(1, '#7946a8');
+    grad.addColorStop(0, '#e8faf4');
+    grad.addColorStop(0.5, '#cbeee2');
+    grad.addColorStop(1, '#9cd9c7');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle glowing grow-rack bars seen softly through translucent glasshouse
-    ctx.fillStyle = 'rgba(255, 232, 255, 0.35)';
-    ctx.fillRect(16, h * 0.24, w - 32, 12);
-    ctx.fillRect(16, h * 0.52, w - 32, 12);
+    // Subtle sunlit ceiling ribs seen softly through clear conservatory glass
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.fillRect(16, h * 0.24, w - 32, 10);
+    ctx.fillRect(16, h * 0.52, w - 32, 10);
 
-    // Soft leaf silhouettes
-    ctx.fillStyle = 'rgba(60, 170, 108, 0.28)';
+    // Fresh leafy green botanical silhouettes inside the sunlit greenhouse
+    ctx.fillStyle = 'rgba(72, 178, 98, 0.38)';
     for (let i = 0; i < 6; i++) {
       ctx.beginPath();
       ctx.arc(32 + i * 38, h * 0.72 + (i % 2) * 14, 22, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Crisp diagonal glass sheen
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+    // Crisp white diagonal glass specular reflection
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.beginPath();
     ctx.moveTo(w * 0.15, 0);
     ctx.lineTo(w * 0.32, 0);
@@ -279,11 +279,11 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   // ==================== SHARED MATERIALS ====================
   const concreteMat = new THREE.MeshLambertMaterial({
     map: getConcreteWallTexture(),
-    color: 0xb9c2cc,
+    color: 0xf5efe2,
   });
   const concreteDarkMat = new THREE.MeshLambertMaterial({
     map: getConcreteWallTexture(),
-    color: 0x7b8592,
+    color: 0xd6ccbc,
   });
   const timberMat = new THREE.MeshLambertMaterial({
     map: getTimberCladdingTexture(),
@@ -291,104 +291,104 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   });
   const warmWoodMat = new THREE.MeshLambertMaterial({
     map: getWoodFloorTexture(),
-    color: 0xc99663,
+    color: 0xf0cfa4,
   });
   const roofDeckMat = new THREE.MeshLambertMaterial({
     map: getConcreteWallTexture(),
-    color: 0x677280,
+    color: 0x9ea8b2,
   });
   const steelDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x2d3745,
-    roughness: 0.42,
-    metalness: 0.64,
+    color: 0x4e5b6a,
+    roughness: 0.58,
+    metalness: 0.28,
   });
   const steelMidMat = new THREE.MeshStandardMaterial({
-    color: 0x4b596b,
-    roughness: 0.36,
-    metalness: 0.68,
+    color: 0x6e7d8e,
+    roughness: 0.58,
+    metalness: 0.28,
   });
   const copperMat = new THREE.MeshStandardMaterial({
-    color: 0xb3744a,
-    roughness: 0.34,
-    metalness: 0.62,
+    color: 0xc28558,
+    roughness: 0.52,
+    metalness: 0.32,
   });
   const glassFrameWhiteMat = new THREE.MeshLambertMaterial({
-    color: 0xeaf1f7,
+    color: 0x9bd6be,
   });
   const awningGlassMat = new THREE.MeshLambertMaterial({
-    color: 0x99d8f5,
+    color: 0xbce8f5,
     transparent: true,
     opacity: 0.42,
     depthWrite: false,
   });
   const snowMat = new THREE.MeshLambertMaterial({
-    color: 0xeef7ff,
-    emissive: 0x86c8eb,
-    emissiveIntensity: 0.18,
+    color: 0xf4f9fc,
+    emissive: 0xd6ebf5,
+    emissiveIntensity: 0.08,
   });
 
   // Dynamic glowing exterior window & fairy-light materials (ZERO PointLights!)
   const loungeWindowMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
       map: getWarmBayWindowTexture(),
-      color: 0xfff2d6,
-      emissive: 0xffae42,
-      emissiveIntensity: 1.85,
+      color: 0xfff5df,
+      emissive: 0xffba5c,
+      emissiveIntensity: 0.42,
     })
   );
   const spaWindowMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
       map: getFrostedSpaWindowTexture(),
-      color: 0xfff5e8,
-      emissive: 0xffcca3,
-      emissiveIntensity: 1.55,
+      color: 0xfff6eb,
+      emissive: 0xffcfa6,
+      emissiveIntensity: 0.34,
     })
   );
   const airlockWindowMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
-      color: 0xffe9bd,
-      emissive: 0xffb84d,
-      emissiveIntensity: 1.75,
+      color: 0xffeed0,
+      emissive: 0xffc46b,
+      emissiveIntensity: 0.38,
     })
   );
   const medbayWindowMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
-      color: 0xd8fff0,
-      emissive: 0x5beea0,
-      emissiveIntensity: 1.45,
+      color: 0xe6faf0,
+      emissive: 0x7fd9ad,
+      emissiveIntensity: 0.26,
     })
   );
   const conservatoryGlassMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
       map: getConservatoryGlassTexture(),
-      color: 0xf4ccff,
-      emissive: 0xd45cff,
-      emissiveIntensity: 1.35,
+      color: 0xe8faf4,
+      emissive: 0xb8ebd9,
+      emissiveIntensity: 0.14,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.5,
       side: THREE.DoubleSide,
     })
   );
   const conservatoryGrowStripMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
-      color: 0xffe6ff,
-      emissive: 0xe570ff,
-      emissiveIntensity: 2.8,
+      color: 0xfffdf5,
+      emissive: 0xfff1c9,
+      emissiveIntensity: 0.25,
     })
   );
   const fairyBulbMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
       color: 0xfff8de,
-      emissive: 0xffbe55,
-      emissiveIntensity: 3.1,
+      emissive: 0xffc466,
+      emissiveIntensity: 0.75,
     })
   );
   const plaqueMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
       map: getHousePlaqueTexture(),
       color: 0xffffff,
-      emissive: 0x705128,
-      emissiveIntensity: 0.65,
+      emissive: 0xfff3dc,
+      emissiveIntensity: 0.12,
     })
   );
 
@@ -661,8 +661,8 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   // --- A. Rooftop Galvanized Water Tank (NW roof: x = -7.7, z = -2.65) ---
   const tankGroup = new THREE.Group();
   tankGroup.position.set(-7.7, 4.08, -2.65);
-  const tankMat = new THREE.MeshStandardMaterial({ color: 0x8ea1b2, roughness: 0.34, metalness: 0.65 });
-  const tankBandMat = new THREE.MeshLambertMaterial({ color: 0x3b8ed6 });
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0xb6c3cf, roughness: 0.52, metalness: 0.3 });
+  const tankBandMat = new THREE.MeshLambertMaterial({ color: 0x5ea8dc });
   for (const [lx, lz] of [
     [-0.62, -0.62],
     [0.62, -0.62],
@@ -690,15 +690,15 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   const solarCellMat = new THREE.MeshLambertMaterial({
     map: getRooftopSolarTexture(),
     color: 0xffffff,
-    emissive: 0x102f66,
-    emissiveIntensity: 0.35,
+    emissive: 0x1e4378,
+    emissiveIntensity: 0.12,
   });
-  const aluMat = new THREE.MeshStandardMaterial({ color: 0xc2d0dc, roughness: 0.3, metalness: 0.72 });
+  const aluMat = new THREE.MeshStandardMaterial({ color: 0xd6e0e8, roughness: 0.45, metalness: 0.35 });
   const solarLedMat = registerWindowMat(
     new THREE.MeshLambertMaterial({
-      color: 0xccffe6,
-      emissive: 0x3ef59e,
-      emissiveIntensity: 2.6,
+      color: 0xdffaf0,
+      emissive: 0x63cfa0,
+      emissiveIntensity: 0.35,
     })
   );
 
@@ -767,8 +767,8 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
     registerWindowMat(
       new THREE.MeshLambertMaterial({
         color: 0xffe4d6,
-        emissive: 0xff5a3d,
-        emissiveIntensity: 3.4,
+        emissive: 0xf06b59,
+        emissiveIntensity: 0.65,
       })
     )
   );
@@ -846,11 +846,11 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   // Ridge beam crown
   addStaticBox(consW + 0.18, 0.1, 0.12, consCX, consRidgeY + 0.02, consCZ, glassFrameWhiteMat, false, false, 0.01);
 
-  // Subtle glowing hydroponic grow-light tubes & lush botanical silhouette inside the glass conservatory
+  // Subtle warm daylight ribs & lush bright clay botanical silhouette inside the glass conservatory
   const greenerySilhouetteMat = new THREE.MeshLambertMaterial({
-    color: 0x2f9458,
-    emissive: 0x204f38,
-    emissiveIntensity: 0.45,
+    color: 0x57b868,
+    emissive: 0x2b6e3a,
+    emissiveIntensity: 0.1,
   });
   for (const gx of [4.35, 6.45, 8.35]) {
     addStaticBox(1.55, 0.07, 0.16, gx, 4.92, -3.55, conservatoryGrowStripMat, false, false, 0.01);
@@ -909,16 +909,16 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
     snowGroup.visible = mode === 'blizzard';
 
     if (!hasPower) {
-      glowMultiplier = 0.28;
+      glowMultiplier = 0.22;
     } else if (mode === 'blackout') {
-      // Cozy glowing refuge windows pop dramatically against the pitch-dark blackout storm!
-      glowMultiplier = 1.55;
+      // Cozy glowing refuge windows pop warmly against the indigo twilight blackout!
+      glowMultiplier = 1.45;
     } else if (mode === 'blizzard' || mode === 'blood_moon') {
-      glowMultiplier = 1.28;
-    } else if (mode === 'rain_calm' || mode === 'acid_rain') {
       glowMultiplier = 1.15;
+    } else if (mode === 'rain_calm' || mode === 'acid_rain') {
+      glowMultiplier = 0.95;
     } else {
-      glowMultiplier = 1.0;
+      glowMultiplier = 0.75;
     }
 
     for (const entry of windowEntries) {
@@ -929,10 +929,10 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   const update = (_dt: number, t: number): void => {
     if (!root.visible || !currentHasPower) return;
     // Gentle warm hearth breathing shimmer on the Living Lounge bay window & fairy lights
-    const pulse = currentMode === 'blackout' ? 0.14 : 0.06;
+    const pulse = currentMode === 'blackout' ? 0.12 : 0.05;
     const wave = 1 + Math.sin(t * 1.9) * pulse;
-    loungeWindowMat.emissiveIntensity = 1.85 * glowMultiplier * wave;
-    fairyBulbMat.emissiveIntensity = 3.1 * glowMultiplier * (1 + Math.sin(t * 2.6 + 1.1) * 0.08);
+    loungeWindowMat.emissiveIntensity = 0.42 * glowMultiplier * wave;
+    fairyBulbMat.emissiveIntensity = 0.75 * glowMultiplier * (1 + Math.sin(t * 2.6 + 1.1) * 0.08);
   };
 
   setWeatherAndPower('clear_pre', true);

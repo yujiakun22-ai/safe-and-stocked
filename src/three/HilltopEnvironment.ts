@@ -64,25 +64,25 @@ function getGraniteRockTexture(): THREE.CanvasTexture {
     256,
     (ctx, w, h) => {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#444e5c');
-      grad.addColorStop(0.5, '#333b47');
-      grad.addColorStop(1, '#252c36');
+      grad.addColorStop(0, '#a3998b');
+      grad.addColorStop(0.5, '#8f8578');
+      grad.addColorStop(1, '#786f63');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      // Horizontal stratified granite ledges & mineral fissures
+      // Horizontal stratified clay-sandstone ledges & soft mineral lines
       for (let y = 12; y < h; y += 22) {
-        ctx.fillStyle = y % 44 === 12 ? 'rgba(135, 158, 186, 0.14)' : 'rgba(14, 18, 25, 0.34)';
+        ctx.fillStyle = y % 44 === 12 ? 'rgba(244, 236, 222, 0.18)' : 'rgba(72, 62, 52, 0.18)';
         ctx.fillRect(0, y, w, 4 + ((y * 7) % 5));
       }
 
-      // Stylized angular rock facets & subtle mineral speckles
+      // Stylized warm matte sandstone facets & soft speckles
       for (let i = 0; i < 320; i++) {
         const x = (i * 89 + 17) % w;
         const y = (i * 53 + 29) % h;
         const rw = 4 + (i % 14);
         const rh = 2 + (i % 6);
-        ctx.fillStyle = i % 3 === 0 ? 'rgba(180, 200, 224, 0.08)' : 'rgba(12, 16, 22, 0.16)';
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(250, 242, 228, 0.12)' : 'rgba(66, 56, 46, 0.12)';
         ctx.fillRect(x, y, rw, rh);
       }
     },
@@ -97,25 +97,25 @@ function getAlpineGrassTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#264937';
+      ctx.fillStyle = '#66ab54';
       ctx.fillRect(0, 0, w, h);
 
-      // Soft mossy patches
+      // Soft sunlit Nintendo meadow clover patches
       for (let i = 0; i < 160; i++) {
         const x = (i * 73 + 11) % w;
         const y = (i * 107 + 23) % h;
         const r = 6 + (i % 16);
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(54, 114, 76, 0.28)' : 'rgba(24, 48, 36, 0.28)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(126, 196, 104, 0.36)' : 'rgba(82, 148, 68, 0.28)';
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Tiny alpine grass tufts & granite gravel flecks
+      // Crisp bright meadow grass blades & tiny cream clover dots
       for (let i = 0; i < 220; i++) {
         const x = (i * 41 + 9) % w;
         const y = (i * 67 + 19) % h;
-        ctx.fillStyle = i % 5 === 0 ? 'rgba(130, 148, 158, 0.18)' : 'rgba(92, 164, 108, 0.24)';
+        ctx.fillStyle = i % 9 === 0 ? 'rgba(250, 245, 218, 0.35)' : 'rgba(142, 212, 118, 0.3)';
         ctx.fillRect(x, y, 3, 5);
       }
     },
@@ -130,23 +130,23 @@ function getValleyAsphaltTexture(): THREE.CanvasTexture {
     512,
     128,
     (ctx, w, h) => {
-      ctx.fillStyle = '#1d2530';
+      ctx.fillStyle = '#5b6470';
       ctx.fillRect(0, 0, w, h);
 
       for (let i = 0; i < 700; i++) {
         const x = (i * 83) % w;
         const y = (i * 47) % h;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(6,10,16,0.1)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,252,244,0.06)' : 'rgba(42,48,58,0.08)';
         ctx.fillRect(x, y, 2, 2);
       }
 
-      // Faint edge gutters
-      ctx.fillStyle = 'rgba(150, 185, 220, 0.18)';
+      // Soft daytime edge gutters
+      ctx.fillStyle = 'rgba(224, 232, 240, 0.28)';
       ctx.fillRect(0, 5, w, 3);
       ctx.fillRect(0, h - 8, w, 3);
 
-      // Dashed yellow center lane lines
-      ctx.fillStyle = '#e5b73b';
+      // Dashed warm butter-yellow center lane lines
+      ctx.fillStyle = '#f2c64b';
       for (let x = 16; x < w; x += 68) {
         ctx.beginPath();
         ctx.roundRect(x, h * 0.5 - 4, 38, 8, 3);
@@ -329,9 +329,9 @@ export class HilltopEnvironment {
   private readonly zapCoreGeo = markShared(new THREE.SphereGeometry(0.14, 8, 6));
   private readonly zapSparkMat = markShared(
     new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      emissive: 0x78f6ff,
-      emissiveIntensity: 5.2,
+      color: 0xfff8dc,
+      emissive: 0xffd266,
+      emissiveIntensity: 1.2,
     })
   );
 
@@ -340,9 +340,9 @@ export class HilltopEnvironment {
   private hasPower = true;
   private elapsed = 0;
   private zapFlashTimer = 0;
-  private baseFenceIntensity = 2.65;
+  private baseFenceIntensity = 0.16;
   private baseMistOpacity = 0;
-  private baseConeOpacity = 0.2;
+  private baseConeOpacity = 0.06;
 
   constructor(options?: HilltopEnvironmentOptions) {
     this.onGateClick = options?.onGateClick;
@@ -411,72 +411,72 @@ export class HilltopEnvironment {
     this.metalVertexMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.38,
-      metalness: 0.72,
+      roughness: 0.6,
+      metalness: 0.18,
     });
     this.hazardMat = new THREE.MeshLambertMaterial({
       map: getHazardStripeTexture(),
     });
     this.snowMat = new THREE.MeshLambertMaterial({
-      color: 0xeef7ff,
-      emissive: 0x86c8eb,
-      emissiveIntensity: 0.18,
+      color: 0xf4f9fc,
+      emissive: 0xd6ebf5,
+      emissiveIntensity: 0.08,
     });
 
     // Dynamic weather/power-mutated materials (all marked noDedupe = true so live mutations stay exact!)
     this.fenceCyanMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
-        color: 0xdffcff,
-        emissive: 0x4ef2ff,
-        emissiveIntensity: 2.65,
+        color: 0xb6d6cc,
+        emissive: 0x67c9a6,
+        emissiveIntensity: 0.16,
       })
     );
 
     this.fenceInsulatorMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
-        color: 0xe6fdff,
-        emissive: 0x4ef2ff,
-        emissiveIntensity: 2.8,
+        color: 0xeef7f3,
+        emissive: 0x7fd6b8,
+        emissiveIntensity: 0.2,
       })
     );
 
     this.pulseBeadMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
         color: 0xffffff,
-        emissive: 0x7ef8ff,
-        emissiveIntensity: 4.5,
+        emissive: 0x9ef0d2,
+        emissiveIntensity: 0.55,
       })
     );
 
     this.gateBeaconMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
         color: 0xfff5d6,
-        emissive: 0xffa82e,
-        emissiveIntensity: 3.2,
+        emissive: 0xffb84d,
+        emissiveIntensity: 0.55,
       })
     );
 
     this.roadLampMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
         color: 0xfff4d4,
-        emissive: 0xffc66b,
-        emissiveIntensity: 2.5,
+        emissive: 0xffcb78,
+        emissiveIntensity: 0.45,
       })
     );
 
     this.pharmacyCrossMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
-        color: 0xeafff5,
-        emissive: 0x4df0a0,
-        emissiveIntensity: 3.3,
+        color: 0xeafaf2,
+        emissive: 0x68cca4,
+        emissiveIntensity: 0.55,
       })
     );
 
     this.searchlightLensMat = this.markDynamic(
       new THREE.MeshLambertMaterial({
         color: 0xfff7dc,
-        emissive: 0xffca62,
-        emissiveIntensity: 4.0,
+        emissive: 0xffd27a,
+        emissiveIntensity: 0.65,
       })
     );
 
@@ -493,10 +493,10 @@ export class HilltopEnvironment {
 
     this.searchlightConeMat = this.markDynamic(
       new THREE.MeshBasicMaterial({
-        color: 0xffe29c,
+        color: 0xffe8b0,
         alphaMap: beamAlphaTex,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.06,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.FrontSide,
@@ -505,10 +505,10 @@ export class HilltopEnvironment {
 
     this.searchlightInnerMat = this.markDynamic(
       new THREE.MeshBasicMaterial({
-        color: 0xfff3cc,
+        color: 0xfff5d6,
         alphaMap: beamAlphaTex,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.04,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.FrontSide,
@@ -519,7 +519,7 @@ export class HilltopEnvironment {
     this.valleyMistMat = this.markDynamic(
       new THREE.MeshBasicMaterial({
         map: mistTex,
-        color: 0x5cff68,
+        color: 0x9ec796,
         transparent: true,
         opacity: 0.0,
         depthWrite: false,
@@ -530,7 +530,7 @@ export class HilltopEnvironment {
     this.valleyMistUpperMat = this.markDynamic(
       new THREE.MeshBasicMaterial({
         map: mistTex,
-        color: 0x5cff68,
+        color: 0x9ec796,
         transparent: true,
         opacity: 0.0,
         depthWrite: false,
@@ -555,7 +555,7 @@ export class HilltopEnvironment {
   // ============================================================================
   private buildGraniteCliffAndAlpineSummit(parent: THREE.Group, pendingSnowMeshes: THREE.Mesh[]): void {
     const cliffGroup = new THREE.Group();
-    const rockColors = [0x9aa9bd, 0x8493a6, 0x677487];
+    const rockColors = [0xd8cfc2, 0xc4baab, 0xb0a698];
 
     // Helper for beveled granite strata blocks (low-poly segment=1 bevels, vertex-colored Lambert!)
     const addRockBlock = (
@@ -592,21 +592,21 @@ export class HilltopEnvironment {
 
     // --- A. Solid Mountain Summit Bedrock Core (36m×13.05m estate + west approach road; strictly below y = -0.77!) ---
     // Top core spans x ∈ [-21.2, +19.2], z ∈ [-7.2, +7.2], safely under Safe House plinth (-0.76) & Yard slabs (-0.72)
-    addRockBlock(-1.0, -0.77, -4.24, 0.0, 40.4, 14.4, 0x677487);
-    addRockBlock(-1.0, -1.78, -4.26, 0.15, 42.2, 15.0, 0x8493a6);
-    addRockBlock(-1.0, -2.98, -4.28, 0.25, 43.8, 15.3, 0x677487);
+    addRockBlock(-1.0, -0.77, -4.24, 0.0, 40.4, 14.4, 0xb0a698);
+    addRockBlock(-1.0, -1.78, -4.26, 0.15, 42.2, 15.0, 0xc4baab);
+    addRockBlock(-1.0, -2.98, -4.28, 0.25, 43.8, 15.3, 0xb0a698);
 
     // --- B. Upper Summit Rim Shelves (framing expanded perimeter edges with ZERO yard/road Z-fighting!) ---
     // North rim shelf along z ≈ -7.15 (z ∈ [-7.95, -6.35], x ∈ [-20.6, +19.6])
-    addRockBlock(-0.5, -0.1, -2.15, -7.15, 40.2, 1.6, 0x9aa9bd, 0, 0, 0, true);
+    addRockBlock(-0.5, -0.1, -2.15, -7.15, 40.2, 1.6, 0xd8cfc2, 0, 0, 0, true);
     // East rim shelf along x ≈ +18.88 (x ∈ [+17.97, +19.79], z ∈ [-7.1, +7.2])
-    addRockBlock(18.88, -0.1, -2.25, 0.05, 1.82, 14.3, 0x9aa9bd, 0, 0, 0, true);
+    addRockBlock(18.88, -0.1, -2.25, 0.05, 1.82, 14.3, 0xd8cfc2, 0, 0, 0, true);
     // South rim ledge along z ≈ +7.06 (z ∈ [+6.53, +7.59], x ∈ [-18.5, +19.0], strictly below y = -0.14!)
-    addRockBlock(0.25, -0.14, -1.85, 7.06, 37.5, 1.06, 0x9aa9bd, 0, 0, 0, true);
+    addRockBlock(0.25, -0.14, -1.85, 7.06, 37.5, 1.06, 0xd8cfc2, 0, 0, 0, true);
     // West cliff shoulder along x ≈ -21.72 (x ∈ [-22.47, -20.97], framing exterior approach road x ∈ [-21.0, -18.2]!)
-    addRockBlock(-21.72, -0.14, -2.45, -0.6, 1.5, 13.6, 0x8493a6, 0, 0, 0, true);
+    addRockBlock(-21.72, -0.14, -2.45, -0.6, 1.5, 13.6, 0xc4baab, 0, 0, 0, true);
     // Dedicated granite footing plinth beneath relocated Guard Watchtower (-18.75, -2.2)
-    addRockBlock(ESTATE_BOUNDS.watchtowerX, -0.055, -0.77, ESTATE_BOUNDS.watchtowerZ, 1.42, 1.42, 0x9aa9bd);
+    addRockBlock(ESTATE_BOUNDS.watchtowerX, -0.055, -0.77, ESTATE_BOUNDS.watchtowerZ, 1.42, 1.42, 0xd8cfc2);
 
     // --- C. Sculpted Jagged Mid-Cliff Strata Buttresses & Angled Shelves ---
     const buttresses: [number, number, number, number, number, number, number, number, boolean][] = [
@@ -649,8 +649,8 @@ export class HilltopEnvironment {
     });
 
     // Faceted stylized talus rock boulders tucked around expanded cliff corners & foothills
-    const boulderGeoMid = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0x9aa9bd);
-    const boulderGeoDark = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0x8493a6);
+    const boulderGeoMid = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0xd8cfc2);
+    const boulderGeoDark = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0xc4baab);
     const boulders: [number, number, number, number, number, number][] = [
       [-21.8, -3.95, 5.4, 1.45, 0.92, 1.2],
       [-15.6, -3.96, 7.95, 1.25, 0.82, 1.05],
@@ -701,10 +701,10 @@ export class HilltopEnvironment {
     addMossStrip(-21.68, -0.09, -1.65, 1.24, 10.6);
 
     // --- E. 16 Stylized Blind-Box Pine Trees (ALL cleanly outside the expanded perimeter!) ---
-    const trunkGeo = paintGeometry(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 6), 0x5c3e28);
-    const coneBotGeo = paintGeometry(new THREE.ConeGeometry(0.68, 0.95, 7), 0x1a4a35);
-    const coneMidGeo = paintGeometry(new THREE.ConeGeometry(0.54, 0.84, 7), 0x225c42);
-    const coneTopGeo = paintGeometry(new THREE.ConeGeometry(0.39, 0.72, 7), 0x2d7050);
+    const trunkGeo = paintGeometry(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 6), 0x8c6142);
+    const coneBotGeo = paintGeometry(new THREE.ConeGeometry(0.68, 0.95, 7), 0x4c9655);
+    const coneMidGeo = paintGeometry(new THREE.ConeGeometry(0.54, 0.84, 7), 0x5eaa62);
+    const coneTopGeo = paintGeometry(new THREE.ConeGeometry(0.39, 0.72, 7), 0x72bd72);
     const snowTopGeo = new THREE.ConeGeometry(0.415, 0.44, 7);
     const snowMidGeo = new THREE.ConeGeometry(0.555, 0.24, 7);
 
@@ -774,13 +774,13 @@ export class HilltopEnvironment {
 
     const curbMat = new THREE.MeshLambertMaterial({
       map: getConcreteWallTexture(),
-      color: 0x8d97a3,
+      color: 0xf0e9dc,
     });
 
-    const tallPostGeo = paintGeometry(new THREE.CylinderGeometry(0.044, 0.054, 2.15, 6), 0x34404e);
-    const postCollarGeo = paintGeometry(new THREE.BoxGeometry(0.16, 0.08, 0.16), 0x2b3440);
-    const armGeo = paintGeometry(new THREE.CylinderGeometry(0.026, 0.032, 0.44, 5), 0x34404e);
-    const shortPostGeo = paintGeometry(new THREE.CylinderGeometry(0.038, 0.046, 0.72, 6), 0x34404e);
+    const tallPostGeo = paintGeometry(new THREE.CylinderGeometry(0.044, 0.054, 2.15, 6), 0x657282);
+    const postCollarGeo = paintGeometry(new THREE.BoxGeometry(0.16, 0.08, 0.16), 0x768392);
+    const armGeo = paintGeometry(new THREE.CylinderGeometry(0.026, 0.032, 0.44, 5), 0x657282);
+    const shortPostGeo = paintGeometry(new THREE.CylinderGeometry(0.038, 0.046, 0.72, 6), 0x657282);
     const tallInsulatorGeo = new THREE.SphereGeometry(0.052, 6, 5);
     const shortInsulatorGeo = new THREE.SphereGeometry(0.042, 6, 5);
 
@@ -821,24 +821,24 @@ export class HilltopEnvironment {
       const pGroup = new THREE.Group();
       pGroup.position.set(x, 0, z);
 
-      // Vertical dark-steel buttress pilaster straddling the reinforced concrete blast wall
+      // Vertical soft-slate buttress pilaster straddling the creamy clay blast wall
       const pilW = isAlongX ? 0.22 : 0.38;
       const pilD = isAlongX ? 0.38 : 0.22;
       const pilaster = new THREE.Mesh(
-        paintGeometry(optimizeRoundedBox(pilW, wallTallH + wallTallEmbed + 0.04, pilD, 1, 0.025), 0x2b3440),
+        paintGeometry(optimizeRoundedBox(pilW, wallTallH + wallTallEmbed + 0.04, pilD, 1, 0.025), 0x768392),
         this.metalVertexMat
       );
       pilaster.position.y = (wallTallH - wallTallEmbed) * 0.5 + 0.02;
       pGroup.add(pilaster);
 
-      // Sloped outer steel buttress gusset reinforcing the blast wall base
+      // Sloped outer buttress gusset reinforcing the blast wall base
       const len = Math.hypot(outX, outZ) || 1;
       const nx = outX / len;
       const nz = outZ / len;
       const gusW = isAlongX ? 0.16 : 0.2;
       const gusD = isAlongX ? 0.2 : 0.16;
       const gusset = new THREE.Mesh(
-        paintGeometry(optimizeRoundedBox(gusW, 0.52, gusD, 1, 0.02), 0x3b4756),
+        paintGeometry(optimizeRoundedBox(gusW, 0.52, gusD, 1, 0.02), 0x8592a1),
         this.metalVertexMat
       );
       gusset.position.set(nx * 0.2, 0.22, nz * 0.2);
@@ -941,7 +941,7 @@ export class HilltopEnvironment {
         const capW = isAlongX ? bayLen : wallTallThickness + 0.04;
         const capD = isAlongX ? wallTallThickness + 0.04 : bayLen;
         const wallCap = new THREE.Mesh(
-          paintGeometry(optimizeRoundedBox(capW, 0.055, capD, 1, 0.015), 0x2b3440),
+          paintGeometry(optimizeRoundedBox(capW, 0.055, capD, 1, 0.015), 0x768392),
           this.metalVertexMat
         );
         wallCap.position.set(cx, wallTallH + 0.02, cz);
@@ -972,7 +972,7 @@ export class HilltopEnvironment {
 
       // 2 horizontal steel security mesh wires above the blast wall (y = 1.48 & 1.74)
       for (const wy of [1.48, 1.74]) {
-        addWireSpan(new THREE.Vector3(x1, wy, z1), new THREE.Vector3(x2, wy, z2), 0.014, this.metalVertexMat, 0x6f7f90);
+        addWireSpan(new THREE.Vector3(x1, wy, z1), new THREE.Vector3(x2, wy, z2), 0.014, this.metalVertexMat, 0x94a2b0);
       }
 
       // Vertical wire mesh ribs every ~0.85m above the concrete wall (y = 1.26..1.98)
@@ -981,7 +981,7 @@ export class HilltopEnvironment {
         const t = i / ribCount;
         const rx = THREE.MathUtils.lerp(x1, x2, t);
         const rz = THREE.MathUtils.lerp(z1, z2, t);
-        addWireSpan(new THREE.Vector3(rx, 1.26, rz), new THREE.Vector3(rx, 1.98, rz), 0.008, this.metalVertexMat, 0x6f7f90);
+        addWireSpan(new THREE.Vector3(rx, 1.26, rz), new THREE.Vector3(rx, 1.98, rz), 0.008, this.metalVertexMat, 0x94a2b0);
       }
 
       // 2 glowing cyan high-voltage electric wires (main crest y = 2.05 & outer angled arm y = 2.42!)
@@ -1104,7 +1104,7 @@ export class HilltopEnvironment {
             1,
             0.015
           ),
-          0x2b3440
+          0x768392
         ),
         this.metalVertexMat
       );
@@ -1128,7 +1128,7 @@ export class HilltopEnvironment {
       const pil = new THREE.Mesh(
         paintGeometry(
           optimizeRoundedBox(isAlongX ? 0.18 : 0.31, wallLowH + wallLowEmbed + 0.03, isAlongX ? 0.31 : 0.18, 1, 0.02),
-          0x2b3440
+          0x768392
         ),
         this.metalVertexMat
       );
@@ -1205,7 +1205,7 @@ export class HilltopEnvironment {
     }
     this.fenceLoopTotalLen = Math.max(1, acc);
 
-    const beadGeo = new THREE.SphereGeometry(0.088, 8, 6);
+    const beadGeo = new THREE.SphereGeometry(0.06, 8, 6);
     for (let i = 0; i < 6; i++) {
       const bead = new THREE.Mesh(beadGeo, this.pulseBeadMat);
       bead.castShadow = false;
@@ -1246,13 +1246,13 @@ export class HilltopEnvironment {
   private buildFortifiedGateAndWatchtower(pendingSnowMeshes: THREE.Mesh[]): THREE.Group {
     const concreteMat = new THREE.MeshLambertMaterial({
       map: getConcreteWallTexture(),
-      color: 0x9da7b2,
+      color: 0xf0e9dc,
     });
     const barrierMat = new THREE.MeshLambertMaterial({ map: getBarrierStripeTexture() });
     const hvSignMat = new THREE.MeshLambertMaterial({
       map: getHighVoltageSignTexture(),
-      emissive: 0xffc83b,
-      emissiveIntensity: 0.32,
+      emissive: 0xffd266,
+      emissiveIntensity: 0.08,
     });
 
     // --- A. Fortified Mountain Gate Assembly at (ESTATE_BOUNDS.gateX, -0.04, ESTATE_BOUNDS.gateZ) = (-18.0, -0.04, +2.90) ---
@@ -1329,7 +1329,7 @@ export class HilltopEnvironment {
     armCounterweight.position.set(0, 0, -0.18);
     const armTipLed = new THREE.Mesh(
       new THREE.SphereGeometry(0.06, 8, 6),
-      new THREE.MeshLambertMaterial({ color: 0xffd6d6, emissive: 0xff3b3b, emissiveIntensity: 3.0 })
+      new THREE.MeshLambertMaterial({ color: 0xffd6d6, emissive: 0xe85a5a, emissiveIntensity: 0.65 })
     );
     armTipLed.position.set(0, 0, 2.52);
     armPivot.add(barrierArm, armCounterweight, armTipLed);
@@ -1446,14 +1446,14 @@ export class HilltopEnvironment {
     deckHazard.position.y = platformY - 0.04;
     towerGroup.add(deck, deckHazard);
 
-    const boothBody = new THREE.Mesh(paintGeometry(optimizeRoundedBox(0.84, 0.94, 0.84, 1, 0.04), 0x4b5969), this.metalVertexMat);
+    const boothBody = new THREE.Mesh(paintGeometry(optimizeRoundedBox(0.84, 0.94, 0.84, 1, 0.04), 0x768392), this.metalVertexMat);
     boothBody.position.y = platformY + 0.52;
     const boothWindow = new THREE.Mesh(
       new THREE.BoxGeometry(0.88, 0.28, 0.88),
       new THREE.MeshLambertMaterial({
-        color: 0xdcf7ff,
-        emissive: 0x52d6ff,
-        emissiveIntensity: 1.55,
+        color: 0xfff4d8,
+        emissive: 0xffd28a,
+        emissiveIntensity: 0.35,
       })
     );
     boothWindow.position.y = platformY + 0.68;
@@ -1552,47 +1552,47 @@ export class HilltopEnvironment {
       map: getMiniAwningTexture(),
     });
 
-    // Shared dynamic emissive valley light materials (6 distinct palettes -> 6 batched draw calls total, all blackout-synced!)
+    // Shared dynamic emissive valley light materials (soft matte clay daylight glow, all blackout-synced!)
     const valleyWarmAmberMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
-        color: 0xfff2d2,
-        emissive: 0xffbc55,
-        emissiveIntensity: 2.35,
+        color: 0xfff5dc,
+        emissive: 0xffc86b,
+        emissiveIntensity: 0.48,
       })
     );
     const valleyOrangeMarqueeMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
-        color: 0xffebd0,
-        emissive: 0xff9236,
-        emissiveIntensity: 2.45,
+        color: 0xffefd6,
+        emissive: 0xf5a456,
+        emissiveIntensity: 0.5,
       })
     );
     const valleyTurquoiseMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
-        color: 0xd6fff6,
-        emissive: 0x45ebb8,
-        emissiveIntensity: 2.3,
+        color: 0xe2faf3,
+        emissive: 0x6cd6b4,
+        emissiveIntensity: 0.44,
       })
     );
     const valleyCyanMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
-        color: 0xd8faff,
-        emissive: 0x45dcff,
-        emissiveIntensity: 2.35,
+        color: 0xe6f7fc,
+        emissive: 0x7ecae6,
+        emissiveIntensity: 0.42,
       })
     );
     const valleyCrimsonMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
-        color: 0xffe0e0,
-        emissive: 0xff5454,
-        emissiveIntensity: 2.4,
+        color: 0xffe6e4,
+        emissive: 0xe8726b,
+        emissiveIntensity: 0.48,
       })
     );
     const valleyLavenderMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
-        color: 0xf4e3ff,
-        emissive: 0xcc7aff,
-        emissiveIntensity: 2.25,
+        color: 0xf4ebfc,
+        emissive: 0xc29ae6,
+        emissiveIntensity: 0.42,
       })
     );
 
@@ -1600,7 +1600,7 @@ export class HilltopEnvironment {
     const valleyShiftZ = 0.8; // Shifts miniature Valley Town plinth north edge to z = +7.90, safely clear of expanded south cliff!
     const vz = (z: number) => z + valleyShiftZ;
 
-    const apron = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 0.16, 2.8, 1, 0.04), 0x222a36), this.matteVertexMat);
+    const apron = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 0.16, 2.8, 1, 0.04), 0x646e7a), this.matteVertexMat);
     apron.position.set(-19.55, -0.125, 4.45);
     apron.rotation.y = 0.2;
     worldGroup.add(apron);
@@ -1634,7 +1634,7 @@ export class HilltopEnvironment {
       // Solid stone retaining embankment beneath each road segment down to valley floor y = -4.28!
       const wallH = Math.max(0.18, mid.y - -4.28);
       const support = new THREE.Mesh(
-        paintGeometry(new THREE.BoxGeometry(roadWidth * 0.96, wallH, segLen + 0.24), 0x6f7e91),
+        paintGeometry(new THREE.BoxGeometry(roadWidth * 0.96, wallH, segLen + 0.24), 0xc4baab),
         this.graniteVertexMat
       );
       support.position.set(mid.x, -4.28 + wallH * 0.5, mid.z);
@@ -1649,7 +1649,7 @@ export class HilltopEnvironment {
       slabHolder.rotation.x = pitch;
 
       const deck = new THREE.Mesh(
-        paintGeometry(optimizeRoundedBox(roadWidth, 0.14, segLen + 0.2, 1, 0.025), 0x222a36),
+        paintGeometry(optimizeRoundedBox(roadWidth, 0.14, segLen + 0.2, 1, 0.025), 0x646e7a),
         this.matteVertexMat
       );
       deck.position.y = -0.05;
@@ -1658,7 +1658,7 @@ export class HilltopEnvironment {
       // Dashed yellow centerline markings on alternating road segments
       if (i % 2 === 0) {
         const dash = new THREE.Mesh(
-          paintGeometry(new THREE.BoxGeometry(0.09, 0.016, segLen * 0.62), 0xebc044),
+          paintGeometry(new THREE.BoxGeometry(0.09, 0.016, segLen * 0.62), 0xf2c64b),
           this.matteVertexMat
         );
         dash.position.y = 0.026;
@@ -1720,11 +1720,11 @@ export class HilltopEnvironment {
     // --- B. Expanded Miniature Crossroads Valley Terrace Plinth (y = -4.2, x ∈ [-17.6, +9.1], z ∈ [+7.9, +15.5]) ---
     const valleyY = -4.2;
 
-    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.7, 0.64, 7.6, 1, 0.08), 0x202936), this.matteVertexMat);
+    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.7, 0.64, 7.6, 1, 0.08), 0x6e7884), this.matteVertexMat);
     valleyPlinth.position.set(-4.25, valleyY - 0.32, vz(10.9));
-    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.88, 0.12, 7.78, 1, 0.03), 0x364457), this.matteVertexMat);
+    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.88, 0.12, 7.78, 1, 0.03), 0x86909c), this.matteVertexMat);
     valleyLip.position.set(-4.25, valleyY - 0.6, vz(10.9));
-    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(26.4, 0.06, 7.3), 0x7c9487), this.mossVertexMat);
+    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(26.4, 0.06, 7.3), 0xd4ebd0), this.mossVertexMat);
     valleyGrassBed.position.set(-4.25, valleyY + 0.01, vz(10.9));
     worldGroup.add(valleyPlinth, valleyLip, valleyGrassBed);
 
@@ -1750,9 +1750,9 @@ export class HilltopEnvironment {
       [5.15, 7.2], // East block: x ∈ [+1.55, +8.75]
     ];
     for (const [sx, sw] of sidewalkSpans) {
-      const nWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0x3b4858), this.matteVertexMat);
+      const nWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0xbbb6ad), this.matteVertexMat);
       nWalk.position.set(sx, valleyY + 0.055, vz(9.72));
-      const sWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0x3b4858), this.matteVertexMat);
+      const sWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0xbbb6ad), this.matteVertexMat);
       sWalk.position.set(sx, valleyY + 0.055, vz(11.48));
       worldGroup.add(nWalk, sWalk);
     }
@@ -1761,7 +1761,7 @@ export class HilltopEnvironment {
     const addCrossRoadArm = (cx: number, width: number, zMin: number, zMax: number, paverHex: number) => {
       const len = zMax - zMin;
       const cz = (zMin + zMax) * 0.5;
-      const base = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(width, 0.076, len), 0x263140), this.matteVertexMat);
+      const base = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(width, 0.076, len), 0x67707c), this.matteVertexMat);
       base.position.set(cx, valleyY + 0.038, cz);
       const centerPaver = new THREE.Mesh(
         paintGeometry(new THREE.BoxGeometry(width * 0.56, 0.014, len - 0.12), paverHex),
@@ -1771,23 +1771,23 @@ export class HilltopEnvironment {
       worldGroup.add(base, centerPaver);
     };
     // Central Cross-Street (x = -3.50, width = 1.90; south arm butts cleanly into southPromenade)
-    addCrossRoadArm(-3.5, 1.9, vz(7.45), vz(9.97), 0x4b5868);
-    addCrossRoadArm(-3.5, 1.9, vz(11.23), vz(14.02), 0x4b5868);
+    addCrossRoadArm(-3.5, 1.9, vz(7.45), vz(9.97), 0xb8b2a6);
+    addCrossRoadArm(-3.5, 1.9, vz(11.23), vz(14.02), 0xb8b2a6);
     // Crossroads Intersection Pad (sits crisp on Main Street with zero Z-fighting)
-    const crossHub = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.94, 0.014, 1.24), 0x242e3b), this.matteVertexMat);
+    const crossHub = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.94, 0.014, 1.24), 0x626b78), this.matteVertexMat);
     crossHub.position.set(-3.5, valleyY + 0.073, vz(10.6));
     worldGroup.add(crossHub);
 
     // East Side Street (东侧商业辅道, x = +1.00, width = 1.10; south arm butts cleanly into southPromenade)
-    addCrossRoadArm(1.0, 1.1, vz(7.55), vz(9.97), 0x3b4757);
-    addCrossRoadArm(1.0, 1.1, vz(11.23), vz(14.02), 0x3b4757);
+    addCrossRoadArm(1.0, 1.1, vz(7.55), vz(9.97), 0xa8a49c);
+    addCrossRoadArm(1.0, 1.1, vz(11.23), vz(14.02), 0xa8a49c);
 
     // West Shortcut Alley (西侧小巷, x = -7.50, width = 0.66)
-    addCrossRoadArm(-7.5, 0.66, vz(7.65), vz(9.52), 0x384454);
-    addCrossRoadArm(-7.5, 0.66, vz(11.68), vz(14.22), 0x384454);
+    addCrossRoadArm(-7.5, 0.66, vz(7.65), vz(9.52), 0xa29e96);
+    addCrossRoadArm(-7.5, 0.66, vz(11.68), vz(14.22), 0xa29e96);
 
     // South Night-Market Promenade (南侧夜市步道, z = +15.04, linking Cross-Street to SE Night-Market Plaza!)
-    const southPromenade = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(12.5, 0.088, 0.44), 0x3e4b5c), this.matteVertexMat);
+    const southPromenade = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(12.5, 0.088, 0.44), 0xb2aba0), this.matteVertexMat);
     southPromenade.position.set(1.85, valleyY + 0.044, vz(14.24));
     worldGroup.add(southPromenade);
 
@@ -1885,9 +1885,9 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(-9.3, landmarkBaseY, northRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.75, 1.48, 1.88, 1, 0.05), 0xd8d2c6), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.75, 1.48, 1.88, 1, 0.05), 0xf5efe2), this.matteVertexMat);
       body.position.y = 0.74;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.85, 0.2, 1.98, 1, 0.03), 0x354354), this.matteVertexMat);
+      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.85, 0.2, 1.98, 1, 0.03), 0x6d7c8c), this.matteVertexMat);
       parapet.position.y = 1.54;
 
       const awning = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.09, 0.48), miniAwningMat);
@@ -1980,16 +1980,16 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(-1.05, landmarkBaseY, northRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.58, 1.42, 1.86, 1, 0.05), 0x6b5f56), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.58, 1.42, 1.86, 1, 0.05), 0xd6c4ae), this.matteVertexMat);
       body.position.y = 0.71;
 
-      // Sloped corrugated bronze tin roof!
+      // Sloped corrugated terracotta-bronze tin roof!
       const roofPivot = new THREE.Group();
       roofPivot.position.set(0, 1.56, 0);
       roofPivot.rotation.x = 0.12;
-      const roofDeck = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.74, 0.11, 2.02), 0x7c5a44), this.metalVertexMat);
+      const roofDeck = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.74, 0.11, 2.02), 0xc27a57), this.metalVertexMat);
       roofPivot.add(roofDeck);
-      const ribGeo = paintGeometry(new THREE.BoxGeometry(0.06, 0.055, 1.96), 0x9c765c);
+      const ribGeo = paintGeometry(new THREE.BoxGeometry(0.06, 0.055, 1.96), 0xd69370);
       for (let rx = -1.16; rx <= 1.16; rx += 0.29) {
         const rib = new THREE.Mesh(ribGeo, this.metalVertexMat);
         rib.position.set(rx, 0.065, 0);
@@ -2025,9 +2025,9 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(3.15, landmarkBaseY, northRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 1.44, 1.84, 1, 0.05), 0xcbdbe6), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 1.44, 1.84, 1, 0.05), 0xe6eff5), this.matteVertexMat);
       body.position.y = 0.72;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.82, 0.18, 1.94, 1, 0.03), 0x264152), this.metalVertexMat);
+      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.82, 0.18, 1.94, 1, 0.03), 0x5c7c94), this.metalVertexMat);
       parapet.position.y = 1.5;
 
       // Slanted dual photovoltaic solar panel array with metallic silver grid + cyan energy trim!
@@ -2109,13 +2109,13 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(-9.3, landmarkBaseY, southRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.66, 1.22, 1.56, 1, 0.05), 0xf0dfcc), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.66, 1.22, 1.56, 1, 0.05), 0xf8efe2), this.matteVertexMat);
       body.position.y = 0.61;
-      const eaveTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.84, 0.16, 1.78, 1, 0.03), 0x6b2f38), this.matteVertexMat);
+      const eaveTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.84, 0.16, 1.78, 1, 0.03), 0xc45e58), this.matteVertexMat);
       eaveTrim.position.y = 1.25;
-      const roofCrown = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.56, 0.26, 1.42, 1, 0.06), 0x823642), this.matteVertexMat);
+      const roofCrown = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.56, 0.26, 1.42, 1, 0.06), 0xd9736b), this.matteVertexMat);
       roofCrown.position.y = 1.44;
-      const roofRidge = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.44, 0.08, 0.14), 0x4a1d24), this.matteVertexMat);
+      const roofRidge = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.44, 0.08, 0.14), 0xa84844), this.matteVertexMat);
       roofRidge.position.y = 1.6;
 
       // Double-sided glowing crimson rooftop marquee sign (crisp from hilltop & main street!)
@@ -2170,9 +2170,9 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(-5.8, landmarkBaseY, southRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 1.22, 1.56, 1, 0.05), 0xf7ecd8), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 1.22, 1.56, 1, 0.05), 0xfbf3e4), this.matteVertexMat);
       body.position.y = 0.61;
-      const roofParapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.52, 0.18, 1.66, 1, 0.04), 0x5c4632), this.matteVertexMat);
+      const roofParapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.52, 0.18, 1.66, 1, 0.04), 0xa37c58), this.matteVertexMat);
       roofParapet.position.y = 1.28;
 
       // Iconic Rooftop Orange-Cat Ear Neon Sign (visible from both Hilltop & Boulevard!)
@@ -2239,9 +2239,9 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(-1.05, landmarkBaseY, southRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.6, 1.24, 1.56, 1, 0.05), 0xf2ebf7), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.6, 1.24, 1.56, 1, 0.05), 0xf6f0fb), this.matteVertexMat);
       body.position.y = 0.62;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 0.18, 1.66, 1, 0.03), 0x45385c), this.matteVertexMat);
+      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 0.18, 1.66, 1, 0.03), 0x8a79a8), this.matteVertexMat);
       parapet.position.y = 1.3;
 
       // Glowing lavender rooftop skylight pavilion (super crisp from hilltop isometric angle!)
@@ -2293,16 +2293,16 @@ export class HilltopEnvironment {
       const pg = new THREE.Group();
       pg.position.set(plazaX, valleyY, plazaZ);
 
-      // Warm terracotta & cobble plaza deck
-      const deck = new THREE.Mesh(paintGeometry(optimizeRoundedBox(5.7, 0.12, 2.12, 1, 0.03), 0x463b3e), this.matteVertexMat);
+      // Warm sandstone & cobble plaza deck
+      const deck = new THREE.Mesh(paintGeometry(optimizeRoundedBox(5.7, 0.12, 2.12, 1, 0.03), 0xa89b91), this.matteVertexMat);
       deck.position.y = 0.06;
-      const court = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(5.36, 0.022, 1.78), 0x6a5952), this.matteVertexMat);
+      const court = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(5.36, 0.022, 1.78), 0xc7bab0), this.matteVertexMat);
       court.position.y = 0.124;
       pg.add(deck, court);
 
-      // Corner decorative planters with tiny stylized emerald bushes
-      const planterGeo = paintGeometry(new THREE.BoxGeometry(0.28, 0.14, 0.28), 0x3b4858);
-      const bushGeo = paintGeometry(new THREE.DodecahedronGeometry(0.14, 0), 0x2c6e4b);
+      // Corner decorative planters with tiny stylized sunny meadow bushes
+      const planterGeo = paintGeometry(new THREE.BoxGeometry(0.28, 0.14, 0.28), 0x86909c);
+      const bushGeo = paintGeometry(new THREE.DodecahedronGeometry(0.14, 0), 0x58a662);
       for (const [bx, bz] of [
         [-2.58, -0.82],
         [2.58, -0.82],
@@ -2486,8 +2486,8 @@ export class HilltopEnvironment {
       worldGroup.add(g);
     };
 
-    buildCozyHouse({ x: 6.5, z: vz(8.7), w: 2.24, h: 1.42, d: 1.72, wallHex: 0x7da39e, roofHex: 0x994a3b, hasCafeCanopy: true });
-    buildCozyHouse({ x: -12.45, z: vz(12.6), w: 1.66, h: 1.16, d: 1.28, wallHex: 0xc2b29c, roofHex: 0x455366, rotY: Math.PI });
+    buildCozyHouse({ x: 6.5, z: vz(8.7), w: 2.24, h: 1.42, d: 1.72, wallHex: 0xa8d4c8, roofHex: 0xd9735b, hasCafeCanopy: true });
+    buildCozyHouse({ x: -12.45, z: vz(12.6), w: 1.66, h: 1.16, d: 1.28, wallHex: 0xf4e8d2, roofHex: 0x738ca6, rotY: Math.PI });
 
     // --- D. 11 Tiny Valley Streetlamps flanking Main Boulevard, Switchback Mouth & Central Crossroads ---
     const vNeckGeo = paintGeometry(new THREE.BoxGeometry(0.055, 0.05, 0.24), 0x293340);
@@ -2606,73 +2606,73 @@ export class HilltopEnvironment {
       }
     }
 
-    // Keep only a faint 0.25 emergency dim glow on the pharmacy neon green cross during blackout!
+    // Keep only a faint 0.18 emergency dim glow on the pharmacy green cross during blackout!
     if (isBlackout) {
-      this.pharmacyCrossMat.color.setHex(0x285442);
-      this.pharmacyCrossMat.emissive.setHex(0x2dd686);
-      this.pharmacyCrossMat.emissiveIntensity = 0.25;
+      this.pharmacyCrossMat.color.setHex(0x4a7866);
+      this.pharmacyCrossMat.emissive.setHex(0x52b88a);
+      this.pharmacyCrossMat.emissiveIntensity = 0.18;
     } else {
-      this.pharmacyCrossMat.color.setHex(0xeafff5);
-      this.pharmacyCrossMat.emissive.setHex(0x4df0a0);
-      this.pharmacyCrossMat.emissiveIntensity = mode === 'blood_moon' ? 2.2 : 3.3;
+      this.pharmacyCrossMat.color.setHex(0xeafaf2);
+      this.pharmacyCrossMat.emissive.setHex(0x68cca4);
+      this.pharmacyCrossMat.emissiveIntensity = mode === 'blood_moon' ? 0.45 : 0.55;
     }
 
-    // 3. Switchback road lamps & fortified gate beacons (crimson-tinted in blood_moon, dark road in blackout!)
+    // 3. Switchback road lamps & fortified gate beacons (dusty coral in blood_moon, dark road in blackout!)
     if (mode === 'blood_moon') {
-      this.roadLampMat.color.setHex(0xffc2c8);
-      this.roadLampMat.emissive.setHex(0xff2e44);
-      this.roadLampMat.emissiveIntensity = 2.7;
+      this.roadLampMat.color.setHex(0xffd6d9);
+      this.roadLampMat.emissive.setHex(0xe86c74);
+      this.roadLampMat.emissiveIntensity = 0.65;
 
-      this.gateBeaconMat.color.setHex(0xffccd2);
-      this.gateBeaconMat.emissive.setHex(0xff263b);
-      this.gateBeaconMat.emissiveIntensity = hasPower ? 3.8 : 0.35;
+      this.gateBeaconMat.color.setHex(0xffd6d9);
+      this.gateBeaconMat.emissive.setHex(0xe8646d);
+      this.gateBeaconMat.emissiveIntensity = hasPower ? 0.85 : 0.15;
     } else if (isBlackout) {
-      this.roadLampMat.color.setHex(0x222933);
+      this.roadLampMat.color.setHex(0x3a4452);
       this.roadLampMat.emissive.setHex(0x000000);
       this.roadLampMat.emissiveIntensity = 0;
 
       this.gateBeaconMat.color.setHex(0xfff5d6);
-      this.gateBeaconMat.emissive.setHex(0xffaa33);
-      this.gateBeaconMat.emissiveIntensity = hasPower ? 3.8 : 0.22;
+      this.gateBeaconMat.emissive.setHex(0xffb84d);
+      this.gateBeaconMat.emissiveIntensity = hasPower ? 0.85 : 0.12;
     } else {
       this.roadLampMat.color.setHex(0xfff4d4);
-      this.roadLampMat.emissive.setHex(0xffc66b);
-      this.roadLampMat.emissiveIntensity = mode === 'acid_rain' ? 1.65 : mode === 'drought' ? 2.0 : 2.5;
+      this.roadLampMat.emissive.setHex(0xffcb78);
+      this.roadLampMat.emissiveIntensity = mode === 'acid_rain' ? 0.4 : mode === 'drought' ? 0.35 : 0.45;
 
       this.gateBeaconMat.color.setHex(0xfff5d6);
-      this.gateBeaconMat.emissive.setHex(0xffa82e);
-      this.gateBeaconMat.emissiveIntensity = hasPower ? 3.2 : 0.25;
+      this.gateBeaconMat.emissive.setHex(0xffb84d);
+      this.gateBeaconMat.emissiveIntensity = hasPower ? 0.55 : 0.15;
     }
 
-    // 4. Hilltop 360° Electric Perimeter Fence & Watchtower Searchlight (dramatic 4.2 boost during blackout!)
+    // 4. Hilltop 360° Pastel-Mint Ceramic Security Perimeter & Watchtower Searchlight (clean matte trim, NO neon cyan!)
     if (hasPower) {
-      this.baseFenceIntensity = isBlackout ? 4.2 : 2.65;
-      this.fenceCyanMat.color.setHex(0xe2fdff);
-      this.fenceCyanMat.emissive.setHex(0x4ef2ff);
+      this.baseFenceIntensity = isBlackout ? 0.55 : 0.16;
+      this.fenceCyanMat.color.setHex(0xb6d6cc);
+      this.fenceCyanMat.emissive.setHex(0x67c9a6);
       this.fenceCyanMat.emissiveIntensity = this.baseFenceIntensity;
 
-      this.fenceInsulatorMat.color.setHex(0xe8fdff);
-      this.fenceInsulatorMat.emissive.setHex(0x4ef2ff);
-      this.fenceInsulatorMat.emissiveIntensity = isBlackout ? 4.3 : 2.85;
+      this.fenceInsulatorMat.color.setHex(0xeef7f3);
+      this.fenceInsulatorMat.emissive.setHex(0x7fd6b8);
+      this.fenceInsulatorMat.emissiveIntensity = isBlackout ? 0.55 : 0.2;
 
-      this.pulseBeadMat.emissiveIntensity = isBlackout ? 5.2 : 4.5;
+      this.pulseBeadMat.emissiveIntensity = isBlackout ? 0.85 : 0.55;
       for (const bead of this.pulseBeads) {
         bead.visible = true;
       }
 
       const beamHex =
         mode === 'blood_moon'
-          ? 0xff7b66
+          ? 0xffa69e
           : isBlizzard
-            ? 0xd6f4ff
+            ? 0xe8f7ff
             : mode === 'drought'
-              ? 0xffd584
-              : 0xffe29c;
+              ? 0xffe2a8
+              : 0xffe8b0;
       this.searchlightLensMat.color.setHex(0xfff7dc);
-      this.searchlightLensMat.emissive.setHex(mode === 'blood_moon' ? 0xff5a45 : 0xffca62);
-      this.searchlightLensMat.emissiveIntensity = isBlackout ? 4.6 : 4.0;
+      this.searchlightLensMat.emissive.setHex(mode === 'blood_moon' ? 0xe87b72 : 0xffd27a);
+      this.searchlightLensMat.emissiveIntensity = isBlackout ? 0.95 : 0.65;
 
-      this.baseConeOpacity = isBlackout ? 0.26 : 0.2;
+      this.baseConeOpacity = isBlackout ? 0.16 : 0.06;
       this.searchlightConeMat.color.setHex(beamHex);
       this.searchlightConeMat.opacity = this.baseConeOpacity;
       this.searchlightConeMat.visible = true;
@@ -2680,20 +2680,20 @@ export class HilltopEnvironment {
       this.searchlightInnerMat.opacity = this.baseConeOpacity * 0.65;
       this.searchlightInnerMat.visible = true;
     } else {
-      this.baseFenceIntensity = 0.08;
-      this.fenceCyanMat.color.setHex(0x3a4858);
-      this.fenceCyanMat.emissive.setHex(0x143342);
-      this.fenceCyanMat.emissiveIntensity = 0.08;
+      this.baseFenceIntensity = 0.04;
+      this.fenceCyanMat.color.setHex(0x7b888c);
+      this.fenceCyanMat.emissive.setHex(0x3a4d47);
+      this.fenceCyanMat.emissiveIntensity = 0.04;
 
-      this.fenceInsulatorMat.color.setHex(0x465668);
-      this.fenceInsulatorMat.emissive.setHex(0x122c38);
-      this.fenceInsulatorMat.emissiveIntensity = 0.08;
+      this.fenceInsulatorMat.color.setHex(0x94a2a6);
+      this.fenceInsulatorMat.emissive.setHex(0x3a4d47);
+      this.fenceInsulatorMat.emissiveIntensity = 0.04;
 
       for (const bead of this.pulseBeads) {
         bead.visible = false;
       }
 
-      this.searchlightLensMat.color.setHex(0x3a424d);
+      this.searchlightLensMat.color.setHex(0x5b6470);
       this.searchlightLensMat.emissive.setHex(0x000000);
       this.searchlightLensMat.emissiveIntensity = 0;
       this.searchlightConeMat.visible = false;
@@ -2702,38 +2702,38 @@ export class HilltopEnvironment {
 
     // 5. Valley Basin Translucent Mist Sheet
     let mistVisible = false;
-    let mistHex = 0x5cff68;
+    let mistHex = 0x9ec796;
     let mistOpacity = 0;
 
     switch (mode) {
       case 'acid_rain':
         mistVisible = true;
-        mistHex = 0x5cff68;
-        mistOpacity = 0.22;
+        mistHex = 0x9ec796;
+        mistOpacity = 0.16;
         break;
       case 'blizzard':
         mistVisible = true;
-        mistHex = 0xc8f0ff;
-        mistOpacity = 0.2;
+        mistHex = 0xe4f5ff;
+        mistOpacity = 0.18;
         break;
       case 'blood_moon':
         mistVisible = true;
-        mistHex = 0xcf243b;
-        mistOpacity = 0.22;
+        mistHex = 0xc96875;
+        mistOpacity = 0.16;
         break;
       case 'drought':
         mistVisible = true;
-        mistHex = 0xd99b52;
-        mistOpacity = 0.17;
+        mistHex = 0xe8c796;
+        mistOpacity = 0.13;
         break;
       case 'blackout':
         mistVisible = true;
-        mistHex = 0x182742;
+        mistHex = 0x32435e;
         mistOpacity = 0.12;
         break;
       case 'rain_calm':
         mistVisible = true;
-        mistHex = 0x4f7fb3;
+        mistHex = 0xa8c2d6;
         mistOpacity = 0.1;
         break;
       case 'clear_pre':
@@ -2818,21 +2818,21 @@ export class HilltopEnvironment {
         this.pulseBeads[i].scale.setScalar(s);
       }
 
-      // Electric hum pulse + brief surge flash when zombie gets zapped
+      // Gentle security wire hum pulse + brief warm surge flash when zombie gets zapped
       let surge = 0;
       if (this.zapFlashTimer > 0) {
         this.zapFlashTimer = Math.max(0, this.zapFlashTimer - step);
-        surge = (this.zapFlashTimer / 0.22) * 2.2;
+        surge = (this.zapFlashTimer / 0.22) * 0.75;
       }
-      const hum = Math.sin(this.elapsed * 7.5) * 0.22;
-      this.fenceCyanMat.emissiveIntensity = this.baseFenceIntensity + hum + surge;
-      this.fenceInsulatorMat.emissiveIntensity = this.baseFenceIntensity + 0.2 + hum + surge * 0.8;
+      const hum = Math.sin(this.elapsed * 7.5) * 0.04;
+      this.fenceCyanMat.emissiveIntensity = Math.max(0.05, this.baseFenceIntensity + hum + surge);
+      this.fenceInsulatorMat.emissiveIntensity = Math.max(0.08, this.baseFenceIntensity + 0.04 + hum + surge * 0.6);
     }
 
     // 2. Gently pulse fortified gate warning beacons
     if (this.hasPower) {
-      const beaconPulse = 0.78 + 0.34 * Math.sin(this.elapsed * (this.weatherMode === 'blood_moon' ? 6.5 : 3.2));
-      const baseBeacon = this.weatherMode === 'blood_moon' || this.weatherMode === 'blackout' ? 3.8 : 3.2;
+      const beaconPulse = 0.85 + 0.2 * Math.sin(this.elapsed * (this.weatherMode === 'blood_moon' ? 6.5 : 3.2));
+      const baseBeacon = this.weatherMode === 'blood_moon' || this.weatherMode === 'blackout' ? 0.85 : 0.55;
       this.gateBeaconMat.emissiveIntensity = baseBeacon * beaconPulse;
     }
 

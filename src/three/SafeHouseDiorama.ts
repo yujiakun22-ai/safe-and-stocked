@@ -227,17 +227,19 @@ function makeSolarCellTexture(): THREE.CanvasTexture {
 
 function makeElevatorSignTexture(direction: 'down' | 'up'): THREE.CanvasTexture {
   return makeRoomFloorTexture(256, 96, 1, 1, (ctx, w, h) => {
-    ctx.fillStyle = '#141e29';
+    ctx.fillStyle = '#faf5eb';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#5ee8ff';
+    ctx.fillStyle = direction === 'down' ? '#7fd6b8' : '#f2c66d';
+    ctx.fillRect(6, 6, w - 12, 12);
+    ctx.strokeStyle = '#4e5b6a';
     ctx.lineWidth = 4;
     ctx.strokeRect(4, 4, w - 8, h - 8);
 
-    ctx.fillStyle = direction === 'down' ? '#70e8ff' : '#ffd573';
+    ctx.fillStyle = '#333d47';
     ctx.font = 'bold 34px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(direction === 'down' ? '▼  B1 BUNKER' : '▲  1F LIVING', w / 2, h / 2 + 2);
+    ctx.fillText(direction === 'down' ? '▼  B1 BUNKER' : '▲  1F LIVING', w / 2, h / 2 + 6);
   });
 }
 
@@ -411,8 +413,8 @@ export class SafeHouseDiorama {
 
   constructor(onFloatMsg: (worldPos: THREE.Vector3, text: string, color?: string) => void) {
     this.onFloatMsg = onFloatMsg;
-    this.scene.background = new THREE.Color(0x151d2a);
-    this.scene.fog = new THREE.FogExp2(0x151d2a, 0.0085);
+    this.scene.background = new THREE.Color(0xb7dff6);
+    this.scene.fog = new THREE.FogExp2(0xcbe8f8, 0.0052);
 
     this.estateAlwaysGroup.name = 'estate_always_group';
     this.exteriorShellGroup.name = 'exterior_shell_group';
@@ -886,19 +888,19 @@ export class SafeHouseDiorama {
     if (this.activeFloor === 'basement') {
       // Keep underground B1 concrete bunker cozy and completely isolated from outdoor sky/storms
       if (this.scene.background instanceof THREE.Color) {
-        this.scene.background.setHex(0x111722);
+        this.scene.background.setHex(0x465260);
       } else {
-        this.scene.background = new THREE.Color(0x111722);
+        this.scene.background = new THREE.Color(0x465260);
       }
       if (this.scene.fog instanceof THREE.FogExp2) {
-        this.scene.fog.color.setHex(0x111722);
-        this.scene.fog.density = 0.0085;
+        this.scene.fog.color.setHex(0x465260);
+        this.scene.fog.density = 0.0065;
       }
-      this.ambientHemi.color.setHex(0xb2d8ff);
-      this.ambientHemi.groundColor.setHex(0x3b2c20);
-      this.ambientHemi.intensity = 0.66;
-      this.sunDir.color.setHex(0xfff1d8);
-      this.sunDir.intensity = 1.24;
+      this.ambientHemi.color.setHex(0xe6f2fc);
+      this.ambientHemi.groundColor.setHex(0x7a6c5a);
+      this.ambientHemi.intensity = 0.96;
+      this.sunDir.color.setHex(0xfff5e4);
+      this.sunDir.intensity = 1.28;
     } else if (this.weatherCtrl) {
       this.weatherCtrl.setMode(gameStore.getWeatherVisualMode());
     }
@@ -1009,11 +1011,23 @@ export class SafeHouseDiorama {
 
       if (this.frontYardLight) {
         this.frontYardLight.visible = isGround;
-        this.frontYardLight.intensity = !isGround ? 0 : !hasPower ? 0.55 : blackoutSelfPowered ? 3.0 : 2.55;
+        this.frontYardLight.intensity = !isGround
+          ? 0
+          : !hasPower
+            ? 0.35
+            : resolvedWeather === 'blackout'
+              ? 2.1
+              : 0.9;
       }
       if (this.backYardLight) {
         this.backYardLight.visible = isGround;
-        this.backYardLight.intensity = !isGround ? 0 : !hasPower ? 0.5 : blackoutSelfPowered ? 2.75 : 2.35;
+        this.backYardLight.intensity = !isGround
+          ? 0
+          : !hasPower
+            ? 0.35
+            : resolvedWeather === 'blackout'
+              ? 2.1
+              : 0.9;
       }
     } else {
       // Indoor 1F+2F mode: disable yard lights (keep total active PointLights <= 6!)
@@ -1027,21 +1041,21 @@ export class SafeHouseDiorama {
       }
 
       const groundFireplaceLit = this.decorRenderer.hasLitFireplaceOnFloor('ground');
-      const hearthFlicker = groundFireplaceLit ? 0.38 + Math.sin(t * 11.2) * 0.14 + Math.sin(t * 17.5) * 0.08 : 0;
+      const hearthFlicker = groundFireplaceLit ? 0.24 + Math.sin(t * 11.2) * 0.1 + Math.sin(t * 17.5) * 0.06 : 0;
       if (this.loungeLight) {
-        this.loungeLight.intensity = (blackoutSelfPowered ? 4.45 + Math.sin(t * 2.2) * 0.14 : 4.1) + hearthFlicker;
+        this.loungeLight.intensity = (blackoutSelfPowered ? 2.9 + Math.sin(t * 2.2) * 0.1 : 2.6) + hearthFlicker;
       }
       if (this.airlockLight) {
-        this.airlockLight.intensity = blackoutSelfPowered ? 3.2 : 2.9;
+        this.airlockLight.intensity = blackoutSelfPowered ? 2.3 : 2.0;
       }
       if (this.medbayLight) {
-        this.medbayLight.intensity = blackoutSelfPowered ? 3.7 : 3.5;
+        this.medbayLight.intensity = blackoutSelfPowered ? 2.4 : 2.2;
       }
       if (this.spaLight) {
-        this.spaLight.intensity = blackoutSelfPowered ? 3.5 : 3.3;
+        this.spaLight.intensity = blackoutSelfPowered ? 2.4 : 2.2;
       }
       if (this.greenhouseLight) {
-        this.greenhouseLight.intensity = blackoutSelfPowered ? 3.6 : 3.4;
+        this.greenhouseLight.intensity = blackoutSelfPowered ? 2.4 : 2.2;
       }
     }
   }
@@ -1070,10 +1084,10 @@ export class SafeHouseDiorama {
   }
 
   private buildLighting(): void {
-    this.ambientHemi = new THREE.HemisphereLight(0xb2d8ff, 0x3b2c20, 0.66);
+    this.ambientHemi = new THREE.HemisphereLight(0xf0f8ff, 0x9c8b72, 1.08);
     this.scene.add(this.ambientHemi);
 
-    this.sunDir = new THREE.DirectionalLight(0xfff1d8, 1.32);
+    this.sunDir = new THREE.DirectionalLight(0xfff6e6, 1.42);
     this.sunDir.position.set(10, 19, 13);
     this.sunDir.castShadow = true;
     this.sunDir.shadow.mapSize.set(2048, 2048);
@@ -1086,61 +1100,61 @@ export class SafeHouseDiorama {
     this.sunDir.shadow.bias = -0.0007;
     this.scene.add(this.sunDir);
 
-    const rim = new THREE.DirectionalLight(0x6ec2ff, 0.62);
+    const rim = new THREE.DirectionalLight(0xd9eeff, 0.38);
     rim.position.set(-14, 11, -10);
     this.scene.add(rim);
   }
 
   private makeIndustrialFloorMaterial(): THREE.MeshStandardMaterial {
     const industrialFloorTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
-      ctx.fillStyle = '#333d4a';
+      ctx.fillStyle = '#b5bdc4';
       ctx.fillRect(0, 0, w, h);
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           const alt = ((x + y) / step) % 2 === 0;
-          ctx.fillStyle = alt ? '#36414f' : '#2f3946';
+          ctx.fillStyle = alt ? '#b5bdc4' : '#a9b2ba';
           ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-          ctx.strokeStyle = 'rgba(14, 19, 27, 0.55)';
+          ctx.strokeStyle = 'rgba(92, 102, 114, 0.32)';
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
-          ctx.fillStyle = 'rgba(170, 200, 228, 0.09)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
           ctx.fillRect(x + 4, y + 4, step - 8, 2);
         }
       }
     });
-    return new THREE.MeshStandardMaterial({ map: industrialFloorTex, roughness: 0.44, metalness: 0.16 });
+    return new THREE.MeshStandardMaterial({ map: industrialFloorTex, roughness: 0.62, metalness: 0.06 });
   }
 
   private createGroundFloorMaterials() {
     const greenhouseFloorTex = makeRoomFloorTexture(256, 256, 2.5, 2, (ctx, w, h) => {
-      ctx.fillStyle = '#475955';
+      ctx.fillStyle = '#a8c7b8';
       ctx.fillRect(0, 0, w, h);
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           const alt = ((x + y) / step) % 2 === 0;
-          ctx.fillStyle = alt ? '#5a736b' : '#4f665f';
+          ctx.fillStyle = alt ? '#a8c7b8' : '#99bba9';
           ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-          ctx.strokeStyle = 'rgba(26, 38, 35, 0.45)';
+          ctx.strokeStyle = 'rgba(68, 96, 82, 0.28)';
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
-          ctx.fillStyle = 'rgba(182, 232, 206, 0.1)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
           ctx.fillRect(x + 5, y + 5, step - 10, 2);
         }
       }
     });
 
     const ceramicTileTex = makeRoomFloorTexture(256, 256, 2.4, 2, (ctx, w, h) => {
-      ctx.fillStyle = '#dfd5c7';
+      ctx.fillStyle = '#e8dfd2';
       ctx.fillRect(0, 0, w, h);
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           const alt = ((x + y) / step) % 2 === 0;
-          ctx.fillStyle = alt ? '#f5efe6' : '#ece4d8';
+          ctx.fillStyle = alt ? '#f7f2e9' : '#efe7db';
           ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-          ctx.strokeStyle = 'rgba(154, 138, 120, 0.28)';
+          ctx.strokeStyle = 'rgba(154, 138, 120, 0.26)';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
           ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
@@ -1151,23 +1165,23 @@ export class SafeHouseDiorama {
 
     return {
       industrial: this.makeIndustrialFloorMaterial(),
-      greenhouse: new THREE.MeshStandardMaterial({ map: greenhouseFloorTex, roughness: 0.44, metalness: 0.06 }),
-      ceramic: new THREE.MeshStandardMaterial({ map: ceramicTileTex, roughness: 0.24, metalness: 0.04 }),
-      oakLounge: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.2, 1.8), roughness: 0.3, metalness: 0.05 }),
+      greenhouse: new THREE.MeshStandardMaterial({ map: greenhouseFloorTex, roughness: 0.56, metalness: 0.04 }),
+      ceramic: new THREE.MeshStandardMaterial({ map: ceramicTileTex, roughness: 0.44, metalness: 0.03 }),
+      oakLounge: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.2, 1.8), roughness: 0.52, metalness: 0.03 }),
     };
   }
 
   private createBasementFloorMaterials() {
     const coldTileTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
-      ctx.fillStyle = '#b4dced';
+      ctx.fillStyle = '#c4e3f0';
       ctx.fillRect(0, 0, w, h);
       const step = 64;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           const alt = ((x + y) / step) % 2 === 0;
-          ctx.fillStyle = alt ? '#c7eaf7' : '#b7e1f2';
+          ctx.fillStyle = alt ? '#d5eef7' : '#c6e5f2';
           ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-          ctx.strokeStyle = 'rgba(72, 134, 168, 0.34)';
+          ctx.strokeStyle = 'rgba(96, 148, 174, 0.3)';
           ctx.lineWidth = 2;
           ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
           ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
@@ -1178,9 +1192,9 @@ export class SafeHouseDiorama {
 
     return {
       industrial: this.makeIndustrialFloorMaterial(),
-      cold: new THREE.MeshStandardMaterial({ map: coldTileTex, roughness: 0.22, metalness: 0.08 }),
-      oakVault: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(3.4, 1.3), roughness: 0.34, metalness: 0.05 }),
-      oakDry: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.0, 1.5), roughness: 0.38, metalness: 0.06 }),
+      cold: new THREE.MeshStandardMaterial({ map: coldTileTex, roughness: 0.44, metalness: 0.04 }),
+      oakVault: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(3.4, 1.3), roughness: 0.52, metalness: 0.03 }),
+      oakDry: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.0, 1.5), roughness: 0.54, metalness: 0.03 }),
     };
   }
 
@@ -1252,7 +1266,7 @@ export class SafeHouseDiorama {
     lenX: number,
     lenZ: number,
     hex: number,
-    intensity = 2.6
+    intensity = 0.45
   ): void {
     const m = new THREE.Mesh(
       new RoundedBoxGeometry(lenX, 0.055, lenZ, 2, 0.015),
@@ -1260,7 +1274,7 @@ export class SafeHouseDiorama {
         color: 0xffffff,
         emissive: hex,
         emissiveIntensity: intensity,
-        roughness: 0.15,
+        roughness: 0.45,
       })
     );
     m.position.set(x, y, z);
@@ -1296,9 +1310,9 @@ export class SafeHouseDiorama {
 
   private createCargoElevator(direction: 'down' | 'up', _withLight = false): { group: THREE.Group; pad: THREE.Mesh } {
     const g = new THREE.Group();
-    const steelDark = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.44, metalness: 0.68 });
-    const steelMid = new THREE.MeshStandardMaterial({ color: 0x4c5a6b, roughness: 0.34, metalness: 0.72 });
-    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.52 });
+    const steelDark = new THREE.MeshStandardMaterial({ color: 0x4e5b6a, roughness: 0.58, metalness: 0.26 });
+    const steelMid = new THREE.MeshStandardMaterial({ color: 0x6e7d8e, roughness: 0.55, metalness: 0.28 });
+    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 });
 
     // Recessed steel hydraulic shaft frame + hazard warning border
     const outerFrame = new THREE.Mesh(new RoundedBoxGeometry(2.14, 0.1, 2.14, 2, 0.025), steelDark);
@@ -1313,13 +1327,13 @@ export class SafeHouseDiorama {
     hazardRight.position.x = 1.02;
     g.add(outerFrame, hazardFront, hazardBack, hazardLeft, hazardRight);
 
-    // Glowing cyan-amber cargo platform pad
+    // Soft matte pastel cargo platform pad
     const pad = new THREE.Mesh(
       new RoundedBoxGeometry(1.76, 0.11, 1.76, 3, 0.03),
       new THREE.MeshStandardMaterial({
-        color: 0x3b4958,
-        roughness: 0.32,
-        metalness: 0.56,
+        color: 0x5c6b7c,
+        roughness: 0.54,
+        metalness: 0.24,
       })
     );
     pad.position.y = 0.09;
@@ -1327,10 +1341,10 @@ export class SafeHouseDiorama {
     const glowRing = new THREE.Mesh(
       new RoundedBoxGeometry(1.56, 0.03, 1.56, 2, 0.015),
       new THREE.MeshStandardMaterial({
-        color: 0xe6fbff,
-        emissive: direction === 'down' ? 0x4ce8ff : 0xffbe4a,
-        emissiveIntensity: 2.3,
-        roughness: 0.16,
+        color: direction === 'down' ? 0xe6faf3 : 0xfff4d9,
+        emissive: direction === 'down' ? 0x7fd6b8 : 0xf2c66d,
+        emissiveIntensity: 0.45,
+        roughness: 0.36,
       })
     );
     glowRing.position.y = 0.14;
@@ -1339,11 +1353,11 @@ export class SafeHouseDiorama {
     g.add(pad, glowRing, centerPlate);
 
     // Rear tall hydraulic columns + overhead gantry sign + beacon (front posts kept low for zero occlusion!)
-    const pistonMat = new THREE.MeshStandardMaterial({ color: 0xd5e3ef, roughness: 0.18, metalness: 0.88 });
+    const pistonMat = new THREE.MeshStandardMaterial({ color: 0xd8e2ec, roughness: 0.38, metalness: 0.45 });
     const bollardCapMat = new THREE.MeshStandardMaterial({
-      color: 0xfff2cc,
-      emissive: direction === 'down' ? 0x52eaff : 0xffbd4f,
-      emissiveIntensity: 2.6,
+      color: 0xfff5db,
+      emissive: direction === 'down' ? 0x7fd6b8 : 0xf2c66d,
+      emissiveIntensity: 0.48,
     });
     for (const px of [-0.96, 0.96]) {
       const rearCol = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 2.55, 12), steelMid);
@@ -1364,9 +1378,9 @@ export class SafeHouseDiorama {
       new RoundedBoxGeometry(1.48, 0.44, 0.06, 2, 0.02),
       new THREE.MeshStandardMaterial({
         map: makeElevatorSignTexture(direction),
-        emissive: direction === 'down' ? 0x3ec8eb : 0xffb13d,
-        emissiveIntensity: 1.1,
-        roughness: 0.2,
+        emissive: 0xfff5e4,
+        emissiveIntensity: 0.16,
+        roughness: 0.48,
       })
     );
     signFace.position.set(0, 2.45, -0.75);
@@ -1375,8 +1389,8 @@ export class SafeHouseDiorama {
       new THREE.SphereGeometry(0.1, 12, 10),
       new THREE.MeshStandardMaterial({
         color: 0xfff5d4,
-        emissive: 0xffb845,
-        emissiveIntensity: 3.0,
+        emissive: 0xf2b857,
+        emissiveIntensity: 0.6,
       })
     );
     beacon.position.set(0, 2.75, -0.92);
@@ -1412,16 +1426,16 @@ export class SafeHouseDiorama {
     root.add(staticArchGroup);
 
     const concreteTex = getConcreteWallTexture();
-    const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTex, roughness: 0.8, metalness: 0.06 });
+    const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTex, color: 0xf7f2e8, roughness: 0.82, metalness: 0.02 });
     const partitionMat = new THREE.MeshStandardMaterial({
       map: concreteTex,
-      color: 0xdbe2ea,
-      roughness: 0.74,
-      metalness: 0.05,
+      color: 0xfaf5ec,
+      roughness: 0.8,
+      metalness: 0.02,
     });
-    const warmWainscotMat = new THREE.MeshStandardMaterial({ color: 0xb68151, roughness: 0.44, metalness: 0.05 });
-    const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x323d4c, roughness: 0.44, metalness: 0.44 });
-    const darkBaseMat = new THREE.MeshLambertMaterial({ color: 0x222b38 });
+    const warmWainscotMat = new THREE.MeshStandardMaterial({ color: 0xc9935c, roughness: 0.58, metalness: 0.03 });
+    const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x5c6978, roughness: 0.58, metalness: 0.2 });
+    const darkBaseMat = new THREE.MeshLambertMaterial({ color: 0x58626e });
     const floors = this.createGroundFloorMaterials();
 
     // ==================== 1. Permanent House Foundation Pedestal (always visible in Yard & Interior!) ====================
@@ -1434,7 +1448,7 @@ export class SafeHouseDiorama {
 
     const plinthLip = new THREE.Mesh(
       optimizeRoundedBox(20.66, 0.12, 11.32, 1, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0x374457, roughness: 0.42, metalness: 0.55 })
+      new THREE.MeshStandardMaterial({ color: 0x74808e, roughness: 0.6, metalness: 0.18 })
     );
     plinthLip.position.set(0, -0.7, -0.05);
     plinthGroup.add(plinthLip);
@@ -1486,16 +1500,16 @@ export class SafeHouseDiorama {
     // Warm architectural recessed cove light along south fascia of 2F plinth (facing 1F lounge & spa!)
     const coveRecess = new THREE.Mesh(
       optimizeRoundedBox(6.8, 0.14, 0.1, 1, 0.02),
-      new THREE.MeshStandardMaterial({ color: 0x262e39, roughness: 0.55, metalness: 0.4 })
+      new THREE.MeshStandardMaterial({ color: 0x4e5b6a, roughness: 0.6, metalness: 0.2 })
     );
     coveRecess.position.set(6.1, 1.88, -0.39);
     const coveGlow = new THREE.Mesh(
       optimizeRoundedBox(6.5, 0.06, 0.06, 1, 0.015),
       new THREE.MeshStandardMaterial({
-        color: 0xfff4d8,
-        emissive: 0xffba5c,
-        emissiveIntensity: 2.7,
-        roughness: 0.18,
+        color: 0xfff6e0,
+        emissive: 0xffcc78,
+        emissiveIntensity: 0.5,
+        roughness: 0.35,
       })
     );
     coveGlow.position.set(6.1, 1.88, -0.36);
@@ -1504,33 +1518,33 @@ export class SafeHouseDiorama {
     // Sleek Glass Solar-Inverter Telemetry Observation Fascia inlaid on south face of 2F plinth
     const fasciaFrame = new THREE.Mesh(
       optimizeRoundedBox(3.4, 1.02, 0.12, 1, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0x2d3846, roughness: 0.36, metalness: 0.68 })
+      new THREE.MeshStandardMaterial({ color: 0x526070, roughness: 0.56, metalness: 0.25 })
     );
     fasciaFrame.position.set(6.15, 1.02, -0.39);
     const fasciaBack = new THREE.Mesh(
       new THREE.BoxGeometry(3.12, 0.78, 0.04),
-      new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.32, metalness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: 0x2c3b4a, roughness: 0.52, metalness: 0.14 })
     );
     fasciaBack.position.set(6.15, 1.02, -0.35);
     const fasciaGlass = new THREE.Mesh(
       optimizeRoundedBox(3.18, 0.84, 0.03, 1, 0.01),
       new THREE.MeshStandardMaterial({
-        color: 0xa6ecff,
+        color: 0xdff5f0,
         transparent: true,
         opacity: 0.24,
-        roughness: 0.06,
-        metalness: 0.14,
+        roughness: 0.12,
+        metalness: 0.06,
       })
     );
     fasciaGlass.position.set(6.15, 1.02, -0.31);
     staticArchGroup.add(fasciaFrame, fasciaBack, fasciaGlass);
 
-    // Glowing solar battery bars inside telemetry observation fascia
+    // Soft matte mint solar battery bars inside telemetry observation fascia
     const inverterBarMat = new THREE.MeshStandardMaterial({
-      color: 0xd8fff2,
-      emissive: 0x4effb8,
-      emissiveIntensity: 2.4,
-      roughness: 0.16,
+      color: 0xdffaf0,
+      emissive: 0x68cca4,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
     });
     for (let i = 0; i < 6; i++) {
       const h = 0.24 + (i % 3) * 0.14;
@@ -1540,7 +1554,7 @@ export class SafeHouseDiorama {
     }
     const solarStatusStrip = new THREE.Mesh(
       optimizeRoundedBox(0.75, 0.1, 0.04, 1, 0.01),
-      new THREE.MeshStandardMaterial({ color: 0xffe6a3, emissive: 0xffb338, emissiveIntensity: 2.5 })
+      new THREE.MeshStandardMaterial({ color: 0xffecc2, emissive: 0xf2c25c, emissiveIntensity: 0.48 })
     );
     solarStatusStrip.position.set(7.15, 1.15, -0.34);
     staticArchGroup.add(solarStatusStrip);
@@ -1548,21 +1562,21 @@ export class SafeHouseDiorama {
     // 2F Sage Greenhouse Tile Floor (y = 2.05)
     addFloorZone(6.1, -2.9, 7.4, 5.0, floors.greenhouse, this.loftElevation);
 
-    // 2F Glowing Sky-Glass Perimeter Balustrade (south edge z = -0.45, west edge x = 2.45 with stair doorway gap)
+    // 2F Sunlit Mint-Glass Perimeter Balustrade (south edge z = -0.45, west edge x = 2.45 with stair doorway gap)
     const glassRailMat = new THREE.MeshStandardMaterial({
-      color: 0xaee8ff,
+      color: 0xd8f5ed,
       transparent: true,
-      opacity: 0.28,
-      roughness: 0.06,
-      metalness: 0.1,
+      opacity: 0.3,
+      roughness: 0.12,
+      metalness: 0.04,
       depthWrite: false,
     });
-    const steelPostMat = new THREE.MeshStandardMaterial({ color: 0x425061, roughness: 0.32, metalness: 0.75 });
+    const steelPostMat = new THREE.MeshStandardMaterial({ color: 0x6c7c8c, roughness: 0.54, metalness: 0.26 });
     const railGlowMat = new THREE.MeshStandardMaterial({
-      color: 0xe8fbff,
-      emissive: 0x72e3ff,
-      emissiveIntensity: 2.1,
-      roughness: 0.18,
+      color: 0xedf8f4,
+      emissive: 0x8fd6ba,
+      emissiveIntensity: 0.35,
+      roughness: 0.38,
     });
 
     const addGlassBalustrade = (x1: number, z1: number, x2: number, z2: number) => {
@@ -1612,12 +1626,12 @@ export class SafeHouseDiorama {
     // ==================== 4. Walkable 1F ↔ 2F Split-Level Wood-and-Steel Staircase ====================
     // 8 solid oak treads climbing x = 0.85 (y = 0) -> x = 2.45 (y = 2.05) across z ∈ [-2.45, -0.95]
     const stairGroup = new THREE.Group();
-    const treadOakMat = new THREE.MeshStandardMaterial({ color: 0xb88454, roughness: 0.36, metalness: 0.05 });
-    const stringerSteelMat = new THREE.MeshStandardMaterial({ color: 0x333f4d, roughness: 0.38, metalness: 0.7 });
+    const treadOakMat = new THREE.MeshStandardMaterial({ color: 0xd29c64, roughness: 0.54, metalness: 0.03 });
+    const stringerSteelMat = new THREE.MeshStandardMaterial({ color: 0x526070, roughness: 0.56, metalness: 0.28 });
     const stepLedMat = new THREE.MeshStandardMaterial({
-      color: 0xfff4d6,
-      emissive: 0xffbc57,
-      emissiveIntensity: 2.2,
+      color: 0xfff6dc,
+      emissive: 0xffcb78,
+      emissiveIntensity: 0.45,
     });
 
     const stepCount = 8;
@@ -1732,14 +1746,14 @@ export class SafeHouseDiorama {
     rightWallLoft.receiveShadow = true;
     const rightCapLoft = new THREE.Mesh(optimizeRoundedBox(0.48, 0.1, 5.16, 1, 0.02), capTrimMat);
     rightCapLoft.position.set(10.05, 5.48, -2.92);
-    // Decorative warm backlit loft greenhouse window panel on east wall
+    // Decorative sunlit loft greenhouse window panel on east wall
     const loftWindow = new THREE.Mesh(
       optimizeRoundedBox(0.08, 1.65, 2.6, 1, 0.02),
       new THREE.MeshStandardMaterial({
-        color: 0xdff5ff,
-        emissive: 0x62b8e8,
-        emissiveIntensity: 0.75,
-        roughness: 0.15,
+        color: 0xeaf8f2,
+        emissive: 0xbae6d6,
+        emissiveIntensity: 0.28,
+        roughness: 0.32,
       })
     );
     loftWindow.position.set(9.84, 3.72, -2.9);
@@ -1871,34 +1885,34 @@ export class SafeHouseDiorama {
     pipeRightSpa.position.set(9.78, 3.45, 2.5);
     staticArchGroup.add(pipeBack1, pipeBack2, pipeRightSpa);
 
-    // Signature room LED accent tubes
-    // Medbay emerald LED accent
-    this.addAccentTube(staticArchGroup, -6.6, 3.06, -5.18, 5.4, 0.08, 0x63f59b, 2.7);
-    // 2F Greenhouse magenta-violet grow crown strip
-    this.addAccentTube(staticArchGroup, 5.55, 4.92, -5.18, 5.6, 0.08, 0xe066ff, 3.1);
+    // Signature room soft pastel accent tubes (calm matte daylight lighting!)
+    // Medbay soft mint LED accent
+    this.addAccentTube(staticArchGroup, -6.6, 3.06, -5.18, 5.4, 0.08, 0x78d9a8, 0.45);
+    // 2F Greenhouse warm sunlit white/mint crown strip (ZERO magenta neon!)
+    this.addAccentTube(staticArchGroup, 5.55, 4.92, -5.18, 5.6, 0.08, 0xfff6dc, 0.5);
     // 1F Spa warm peach wall halo strip (south of Back Garden Glass Sliding Door)
-    this.addAccentTube(staticArchGroup, 9.78, 2.82, 3.45, 0.08, 3.35, 0xffcfb0, 2.6);
+    this.addAccentTube(staticArchGroup, 9.78, 2.82, 3.45, 0.08, 3.35, 0xffd9bd, 0.45);
 
     // Warm fairy lights + twin brass pendant lamps in Living Lounge (batched in staticArchGroup!)
     const bulbGeo = new THREE.SphereGeometry(0.078, 8, 8);
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xfff7da,
-      emissive: 0xffbc52,
-      emissiveIntensity: 3.6,
-      roughness: 0.14,
+      emissive: 0xffc86e,
+      emissiveIntensity: 0.65,
+      roughness: 0.32,
     });
-    const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
+    const wireMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.75 });
 
     // Draped warm festoon strand across Living Lounge ceiling arch & Medbay back wall
     this.addFairyStrand(staticArchGroup, -4.9, 1.85, 0.25, 3.06, 9, bulbGeo, bulbMat, wireMat);
     this.addFairyStrand(staticArchGroup, -9.5, -3.6, -5.14, 3.24, 7, bulbGeo, bulbMat, wireMat);
 
     // Twin warm brass pendant lamps over Living Lounge hotpot!
-    const pendantCordMat = new THREE.MeshStandardMaterial({ color: 0x252a32 });
+    const pendantCordMat = new THREE.MeshStandardMaterial({ color: 0x3b444f });
     const pendantShadeMat = new THREE.MeshStandardMaterial({
-      color: 0xd99b38,
-      roughness: 0.3,
-      metalness: 0.45,
+      color: 0xdfa64d,
+      roughness: 0.48,
+      metalness: 0.25,
       side: THREE.DoubleSide,
     });
     for (const [lx, lz] of [
@@ -1917,7 +1931,7 @@ export class SafeHouseDiorama {
     // Batch all static 1F+2F architecture meshes to dramatically cut draw calls!
     mergeStaticSubtree(staticArchGroup);
 
-    const loungeLight = new THREE.PointLight(0xffbc61, 4.3, 12.2, 1.35);
+    const loungeLight = new THREE.PointLight(0xffdfab, 2.6, 12.2, 1.35);
     loungeLight.position.set(-1.8, 3.05, 2.65);
     this.loungeLight = loungeLight;
     root.add(loungeLight);
@@ -1928,16 +1942,16 @@ export class SafeHouseDiorama {
 
     const doorFrame = new THREE.Mesh(
       new RoundedBoxGeometry(0.58, 2.72, 1.78, 3, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0x3b4552, roughness: 0.44, metalness: 0.68 })
+      new THREE.MeshStandardMaterial({ color: 0x526070, roughness: 0.58, metalness: 0.28 })
     );
     doorFrame.position.y = 1.36;
     const doorSlab = new THREE.Mesh(
       new RoundedBoxGeometry(0.64, 2.46, 1.46, 3, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0x586573, roughness: 0.36, metalness: 0.74 })
+      new THREE.MeshStandardMaterial({ color: 0x6f7e8e, roughness: 0.54, metalness: 0.3 })
     );
     doorSlab.position.y = 1.25;
 
-    const rivetMat = new THREE.MeshStandardMaterial({ color: 0x8d9aa8, roughness: 0.3, metalness: 0.85 });
+    const rivetMat = new THREE.MeshStandardMaterial({ color: 0x9aa7b4, roughness: 0.45, metalness: 0.4 });
     for (const rz of [-0.56, 0.56]) {
       for (const ry of [0.55, 1.25, 1.95]) {
         const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), rivetMat);
@@ -1953,24 +1967,24 @@ export class SafeHouseDiorama {
     const peephole = new THREE.Mesh(
       new RoundedBoxGeometry(0.68, 0.38, 0.34, 2, 0.03),
       new THREE.MeshStandardMaterial({
-        color: 0xffe4a8,
-        emissive: 0xffb242,
-        emissiveIntensity: 1.5,
-        roughness: 0.2,
+        color: 0xffecc2,
+        emissive: 0xffc66e,
+        emissiveIntensity: 0.42,
+        roughness: 0.35,
       })
     );
     peephole.position.set(0, 1.78, 0);
 
     const hazard = new THREE.Mesh(
       new RoundedBoxGeometry(0.68, 0.24, 1.46, 2, 0.02),
-      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.55 })
+      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 })
     );
     hazard.position.y = 0.14;
 
     const amberLampMat = new THREE.MeshStandardMaterial({
       color: 0xfff5d4,
-      emissive: 0xffba52,
-      emissiveIntensity: 3.4,
+      emissive: 0xffc86e,
+      emissiveIntensity: 0.65,
     });
     const doorLampOut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), amberLampMat);
     doorLampOut.scale.set(1.2, 0.75, 1.4);
@@ -1978,7 +1992,7 @@ export class SafeHouseDiorama {
     const doorLampIn = doorLampOut.clone();
     doorLampIn.position.set(0.34, 2.86, 0);
 
-    const airlockLight = new THREE.PointLight(0xffba52, 2.9, 9.2, 1.4);
+    const airlockLight = new THREE.PointLight(0xffe8c2, 2.0, 9.2, 1.4);
     airlockLight.position.set(-8.5, 2.8, 3.0);
     this.airlockLight = airlockLight;
     root.add(airlockLight);
@@ -1999,23 +2013,23 @@ export class SafeHouseDiorama {
     this.backDoorGroup.name = 'back_garden_sliding_door';
     this.backDoorGroup.position.copy(this.backDoorAnchorPos);
 
-    const frameSteelMat = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.36, metalness: 0.72 });
-    const handleAluMat = new THREE.MeshStandardMaterial({ color: 0xd8e6f2, roughness: 0.22, metalness: 0.85 });
+    const frameSteelMat = new THREE.MeshStandardMaterial({ color: 0x4e5b6a, roughness: 0.56, metalness: 0.28 });
+    const handleAluMat = new THREE.MeshStandardMaterial({ color: 0xd8e6f2, roughness: 0.36, metalness: 0.45 });
     const slidingGlassMat = new THREE.MeshStandardMaterial({
-      color: 0xbef5ff,
-      emissive: 0x3ec8d8,
-      emissiveIntensity: 0.55,
+      color: 0xddf6f2,
+      emissive: 0x8fd6c8,
+      emissiveIntensity: 0.16,
       transparent: true,
       opacity: 0.42,
-      roughness: 0.08,
-      metalness: 0.14,
+      roughness: 0.14,
+      metalness: 0.06,
       depthWrite: false,
     });
     const lintelLedMat = new THREE.MeshStandardMaterial({
-      color: 0xebffff,
-      emissive: 0x62f0df,
-      emissiveIntensity: 2.6,
-      roughness: 0.16,
+      color: 0xedf9f5,
+      emissive: 0x84d9be,
+      emissiveIntensity: 0.45,
+      roughness: 0.36,
     });
 
     // Outer architectural perimeter frame (jambs, top header, threshold sill)
@@ -2073,7 +2087,7 @@ export class SafeHouseDiorama {
     this.backDoorGroup.traverse((o) => {
       if (o instanceof THREE.Mesh && o !== backDoorHitbox) {
         const m = o.material as THREE.MeshStandardMaterial | undefined;
-        o.castShadow = o.material !== handleAluMat && !m?.transparent && (m?.emissiveIntensity ?? 0) < 1.5;
+        o.castShadow = o.material !== handleAluMat && !m?.transparent && (m?.emissiveIntensity ?? 0) < 0.3;
         o.receiveShadow = true;
       }
     });
@@ -2099,18 +2113,18 @@ export class SafeHouseDiorama {
     const concreteTex = getConcreteWallTexture();
     const bunkerConcreteMat = new THREE.MeshStandardMaterial({
       map: concreteTex,
-      color: 0x89929c,
+      color: 0xd8d2c6,
       roughness: 0.84,
-      metalness: 0.09,
+      metalness: 0.03,
     });
     const bunkerPartitionMat = new THREE.MeshStandardMaterial({
       map: concreteTex,
-      color: 0xaab4bf,
-      roughness: 0.78,
-      metalness: 0.08,
+      color: 0xe6e0d5,
+      roughness: 0.8,
+      metalness: 0.03,
     });
-    const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.42, metalness: 0.52 });
-    const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x1b222c, roughness: 0.86, metalness: 0.14 });
+    const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x5c6978, roughness: 0.58, metalness: 0.2 });
+    const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x505a66, roughness: 0.82, metalness: 0.06 });
     const floors = this.createBasementFloorMaterials();
 
     // ==================== 1. Heavy Ribbed Reinforced-Concrete Bunker Slab (20.0 × 0.72 × 10.6) ====================
@@ -2121,13 +2135,13 @@ export class SafeHouseDiorama {
 
     const foundationLip = new THREE.Mesh(
       optimizeRoundedBox(20.16, 0.14, 10.76, 1, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0x354252, roughness: 0.4, metalness: 0.6 })
+      new THREE.MeshStandardMaterial({ color: 0x6c7785, roughness: 0.6, metalness: 0.18 })
     );
     foundationLip.position.set(0, -0.71, 0);
     b1StaticArchGroup.add(foundationLip);
 
     // Structural concrete buttress ribs along south slab edge for unmistakable B1 mega-bunker identity
-    const ribMat = new THREE.MeshStandardMaterial({ color: 0x2a3442, roughness: 0.65, metalness: 0.35 });
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x667280, roughness: 0.68, metalness: 0.14 });
     for (let rx = -8.4; rx <= 8.4; rx += 2.8) {
       const rib = new THREE.Mesh(optimizeRoundedBox(0.42, 0.7, 0.24, 1, 0.03), ribMat);
       rib.position.set(rx, -0.36, 5.26);
@@ -2136,11 +2150,11 @@ export class SafeHouseDiorama {
 
     // ==================== 1B. Mountain Bedrock Cavern Framing (batched Lambert, castShadow = false!) ====================
     const bedrockDarkMat = new THREE.MeshLambertMaterial({
-      color: 0x262d38,
+      color: 0x7c7468,
       flatShading: true,
     });
     const bedrockMidMat = new THREE.MeshLambertMaterial({
-      color: 0x323b48,
+      color: 0x948b7e,
       flatShading: true,
     });
     const bedrockGeo = new THREE.DodecahedronGeometry(1.0, 0);
@@ -2335,12 +2349,12 @@ export class SafeHouseDiorama {
     pipeW1.position.set(-9.34, 3.24, 0);
     b1StaticArchGroup.add(pipeN1, pipeN2, pipeE1, pipeW1);
 
-    // Glowing bunker bulkhead wall lights along north & west concrete walls
+    // Soft warm bunker bulkhead wall lights along north & west concrete walls
     const bulkheadMat = new THREE.MeshStandardMaterial({
       color: 0xfff6dd,
-      emissive: 0xffd07a,
-      emissiveIntensity: 3.1,
-      roughness: 0.16,
+      emissive: 0xffd58a,
+      emissiveIntensity: 0.62,
+      roughness: 0.36,
     });
     for (const bx of [-6.4, 0.4, 6.6]) {
       const cage = new THREE.Mesh(optimizeRoundedBox(0.46, 0.16, 0.18, 1, 0.03), capTrimMat);
@@ -2350,51 +2364,51 @@ export class SafeHouseDiorama {
       b1StaticArchGroup.add(cage, lens);
     }
 
-    // Room-specific signature LED accent tubes in B1
-    // dry_vault warm amber warehouse strip
-    this.addAccentTube(b1StaticArchGroup, -6.4, 2.94, -4.66, 4.8, 0.08, 0xffe099, 2.5);
-    // cold_storage icy-cyan strip
-    this.addAccentTube(b1StaticArchGroup, 0.4, 2.94, -4.66, 5.2, 0.08, 0x72e3ff, 2.9);
-    // utility_room electric teal strip
-    this.addAccentTube(b1StaticArchGroup, 6.6, 2.94, -4.66, 4.8, 0.08, 0x4ef0ff, 2.8);
-    // vault_lounge cozy violet-amber sanctuary crown accent along east wall
-    this.addAccentTube(b1StaticArchGroup, 9.3, 3.16, 2.8, 0.08, 3.6, 0xc78cff, 2.8);
+    // Room-specific soft matte pastel accent tubes in B1
+    // dry_vault warm butter warehouse strip
+    this.addAccentTube(b1StaticArchGroup, -6.4, 2.94, -4.66, 4.8, 0.08, 0xffe3a8, 0.45);
+    // cold_storage pastel ice-blue strip
+    this.addAccentTube(b1StaticArchGroup, 0.4, 2.94, -4.66, 5.2, 0.08, 0x9eddf2, 0.45);
+    // utility_room soft mint strip
+    this.addAccentTube(b1StaticArchGroup, 6.6, 2.94, -4.66, 4.8, 0.08, 0x7fd6ba, 0.45);
+    // vault_lounge warm honey-apricot sanctuary crown accent along east wall
+    this.addAccentTube(b1StaticArchGroup, 9.3, 3.16, 2.8, 0.08, 3.6, 0xffcf99, 0.45);
 
-    // Dry vault warm hanging warehouse lamp (#ffe099)
+    // Dry vault warm hanging warehouse lamp (#fff0d4)
     const dryShade = new THREE.Mesh(
       new THREE.ConeGeometry(0.38, 0.24, 14, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x525d6b, roughness: 0.4, metalness: 0.55, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ color: 0x6c7a88, roughness: 0.56, metalness: 0.25, side: THREE.DoubleSide })
     );
     dryShade.position.set(-6.4, 3.25, -2.5);
     const dryBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bulkheadMat);
     dryBulb.position.set(-6.4, 3.14, -2.5);
     b1StaticArchGroup.add(dryShade, dryBulb);
 
-    const dryLight = new THREE.PointLight(0xffe099, 4.0, 10.6, 1.38);
+    const dryLight = new THREE.PointLight(0xfff0d4, 2.4, 10.6, 1.38);
     dryLight.position.set(-6.4, 2.92, -2.4);
     root.add(dryLight);
 
-    // Single shared icy-cyan PointLight illuminating both B1 commercial double-door freezers (keeps B1 total <= 4 PointLights!)
-    const coldStorageLight = new THREE.PointLight(0x72e3ff, 3.3, 9.8, 1.4);
+    // Single shared soft ice-blue PointLight illuminating both B1 commercial double-door freezers (keeps B1 total <= 4 PointLights!)
+    const coldStorageLight = new THREE.PointLight(0xdbf5ff, 2.0, 9.8, 1.4);
     coldStorageLight.position.set(0.35, 1.85, -2.55);
     this.coldStorageLight = coldStorageLight;
     root.add(coldStorageLight);
 
-    // Vault Lounge cozy violet-amber sanctuary light + warm fairy light strand!
+    // Vault Lounge cozy warm sanctuary light + warm fairy light strand!
     const bulbGeo = new THREE.SphereGeometry(0.075, 8, 8);
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xffeffa,
-      emissive: 0xffb36b,
-      emissiveIntensity: 3.3,
-      roughness: 0.15,
+      color: 0xfff6e2,
+      emissive: 0xffc878,
+      emissiveIntensity: 0.65,
+      roughness: 0.34,
     });
-    const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
+    const wireMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.75 });
     this.addFairyStrand(b1StaticArchGroup, -2.4, 8.8, 1.05, 3.18, 10, bulbGeo, bulbMat, wireMat);
 
     // Batch all static B1 bunker architecture meshes to slash draw calls!
     mergeStaticSubtree(b1StaticArchGroup);
 
-    const vaultLight = new THREE.PointLight(0xd9a8ff, 3.4, 12.2, 1.38);
+    const vaultLight = new THREE.PointLight(0xfff2dc, 2.4, 12.2, 1.38);
     vaultLight.position.set(3.4, 3.05, 2.8);
     this.vaultLight = vaultLight;
     root.add(vaultLight);
@@ -2428,12 +2442,12 @@ export class SafeHouseDiorama {
       let light: THREE.PointLight | undefined;
 
       if (def.kind === 'freezer') {
-        const metal = new THREE.MeshStandardMaterial({ color: 0xb9cad9, roughness: 0.26, metalness: 0.56 });
+        const metal = new THREE.MeshStandardMaterial({ color: 0xd5e0e8, roughness: 0.44, metalness: 0.28 });
         const darkBack = new THREE.MeshStandardMaterial({
-          color: 0x3a7aa3,
-          emissive: 0x3ec2f5,
-          emissiveIntensity: 0.78,
-          roughness: 0.26,
+          color: 0x8cc2db,
+          emissive: 0x7ac4e6,
+          emissiveIntensity: 0.25,
+          roughness: 0.44,
         });
         const backPlate = new THREE.Mesh(new RoundedBoxGeometry(1.92, 2.42, 0.22, 2, 0.04), metal);
         backPlate.position.set(0, 1.21, -0.36);
@@ -2452,9 +2466,9 @@ export class SafeHouseDiorama {
         const ledBar = new THREE.Mesh(
           new RoundedBoxGeometry(1.64, 0.11, 0.12, 2, 0.03),
           new THREE.MeshStandardMaterial({
-            color: 0xe8fcff,
-            emissive: 0x72e3ff,
-            emissiveIntensity: 3.1,
+            color: 0xf2fbff,
+            emissive: 0xa6e4f7,
+            emissiveIntensity: 0.55,
           })
         );
         ledBar.position.set(0, 2.18, 0.36);
@@ -2486,12 +2500,12 @@ export class SafeHouseDiorama {
         // Illuminated by shared B1 coldStorageLight + glowing icy-cyan LED bar!
         group.add(backPlate, sideL, sideR, topCap, botBase, cavity, ledBar);
       } else if (def.kind === 'med') {
-        const pearl = new THREE.MeshStandardMaterial({ color: 0xf2f8f5, roughness: 0.26, metalness: 0.12 });
+        const pearl = new THREE.MeshStandardMaterial({ color: 0xf6faf7, roughness: 0.44, metalness: 0.06 });
         const innerMint = new THREE.MeshStandardMaterial({
-          color: 0xdff7ec,
-          emissive: 0x3fd688,
-          emissiveIntensity: 0.35,
-          roughness: 0.32,
+          color: 0xe4f7ee,
+          emissive: 0x78d9a8,
+          emissiveIntensity: 0.16,
+          roughness: 0.48,
         });
         const backPlate = new THREE.Mesh(new RoundedBoxGeometry(1.66, 2.16, 0.18, 2, 0.04), pearl);
         backPlate.position.set(0, 1.08, -0.3);
@@ -2507,10 +2521,10 @@ export class SafeHouseDiorama {
         cavity.position.set(0, 1.12, -0.19);
 
         const redMat = new THREE.MeshStandardMaterial({
-          color: 0xe82e2e,
-          emissive: 0xb81a1a,
-          emissiveIntensity: 0.45,
-          roughness: 0.25,
+          color: 0xe84848,
+          emissive: 0xb82e2e,
+          emissiveIntensity: 0.18,
+          roughness: 0.42,
         });
         const crossV = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.24, 0.04, 1, 0.01), redMat);
         crossV.position.set(0, 2.1, 0.41);
@@ -2522,9 +2536,9 @@ export class SafeHouseDiorama {
         const ledBar = new THREE.Mesh(
           new RoundedBoxGeometry(1.42, 0.085, 0.1, 2, 0.025),
           new THREE.MeshStandardMaterial({
-            color: 0xd8ffeb,
-            emissive: 0x63f59b,
-            emissiveIntensity: 3.0,
+            color: 0xe6faf0,
+            emissive: 0x78d9a8,
+            emissiveIntensity: 0.5,
           })
         );
         ledBar.position.set(0, 1.94, 0.31);
@@ -2564,8 +2578,8 @@ export class SafeHouseDiorama {
           new RoundedBoxGeometry(1.46, 0.075, 0.09, 2, 0.02),
           new THREE.MeshStandardMaterial({
             color: 0xfff5e8,
-            emissive: 0xffd0a8,
-            emissiveIntensity: 2.8,
+            emissive: 0xffd6b0,
+            emissiveIntensity: 0.5,
           })
         );
         spaLed.position.set(0, 1.94, 0.28);
@@ -2619,7 +2633,7 @@ export class SafeHouseDiorama {
       group.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           const m = o.material as THREE.MeshStandardMaterial | undefined;
-          const skipShadow = Boolean(o.userData.noCastShadow || m?.transparent || (m?.emissiveIntensity ?? 0) > 1.0);
+          const skipShadow = Boolean(o.userData.noCastShadow || m?.transparent || (m?.emissiveIntensity ?? 0) > 0.35);
           o.castShadow = !skipShadow;
           o.receiveShadow = true;
         }
@@ -2754,8 +2768,8 @@ export class SafeHouseDiorama {
     this.interactiveMeshesDirty = true;
     root.add(this.workshopGroup);
 
-    // Consolidated warm-balanced PointLight serving 1F Medbay, Workshop & Central Elevator Hub
-    const medbayLight = new THREE.PointLight(0xffe6bd, 3.5, 11.4, 1.38);
+    // Consolidated soft mint-daylight PointLight serving 1F Medbay, Workshop & Central Elevator Hub
+    const medbayLight = new THREE.PointLight(0xe8fff5, 2.2, 11.4, 1.38);
     medbayLight.position.set(-5.2, 2.85, -3.25);
     this.medbayLight = medbayLight;
     root.add(medbayLight);
@@ -2766,8 +2780,8 @@ export class SafeHouseDiorama {
     root.add(this.spaGroup);
     this.registerInteractive('ground', this.spaGroup, { type: 'bath', id: 'bath', object: this.spaGroup });
 
-    // Consolidated cozy warm spa peach PointLight serving Bathtub, Vanity & Bath Shelf
-    const spaLight = new THREE.PointLight(0xffd8b8, 3.3, 9.6, 1.38);
+    // Consolidated cozy warm spa cream PointLight serving Bathtub, Vanity & Bath Shelf
+    const spaLight = new THREE.PointLight(0xffebd6, 2.2, 9.6, 1.38);
     spaLight.position.set(6.85, 2.6, 2.85);
     this.spaLight = spaLight;
     root.add(spaLight);
@@ -2797,8 +2811,8 @@ export class SafeHouseDiorama {
       this.registerInteractive('ground', rack, { type: 'greenhouse', id: 'greenhouse', object: rack });
     }
 
-    // Single lush magenta-violet grow PointLight centered across both 2F hydroponic racks
-    const greenhouseLight = new THREE.PointLight(0xe370ff, 3.4, 10.0, 1.38);
+    // Single clean natural daylight PointLight centered across both 2F hydroponic racks (ZERO magenta tint!)
+    const greenhouseLight = new THREE.PointLight(0xf0fff2, 2.2, 10.0, 1.38);
     greenhouseLight.position.set(5.4, this.loftElevation + 1.65, -3.55);
     this.greenhouseLight = greenhouseLight;
     root.add(greenhouseLight);
@@ -2808,14 +2822,14 @@ export class SafeHouseDiorama {
     solarGroup.position.set(8.5, this.loftElevation, -4.65);
     solarGroup.rotation.y = -0.18;
 
-    const aluMat = new THREE.MeshStandardMaterial({ color: 0xc2d0dc, roughness: 0.28, metalness: 0.78 });
-    const darkStandMat = new THREE.MeshStandardMaterial({ color: 0x303b48, roughness: 0.45, metalness: 0.65 });
+    const aluMat = new THREE.MeshStandardMaterial({ color: 0xd6e0e8, roughness: 0.45, metalness: 0.35 });
+    const darkStandMat = new THREE.MeshStandardMaterial({ color: 0x4e5b6a, roughness: 0.58, metalness: 0.28 });
     const solarCellMat = new THREE.MeshStandardMaterial({
       map: makeSolarCellTexture(),
-      roughness: 0.14,
-      metalness: 0.45,
-      emissive: 0x0e2a5c,
-      emissiveIntensity: 0.4,
+      roughness: 0.32,
+      metalness: 0.22,
+      emissive: 0x1e4378,
+      emissiveIntensity: 0.12,
     });
 
     // Twin angled mounting legs
@@ -2836,7 +2850,7 @@ export class SafeHouseDiorama {
     panelGlass.position.y = 0.032;
     const chargeLed = new THREE.Mesh(
       new THREE.SphereGeometry(0.038, 8, 8),
-      new THREE.MeshStandardMaterial({ color: 0xc2ffdf, emissive: 0x3ef59e, emissiveIntensity: 2.8 })
+      new THREE.MeshStandardMaterial({ color: 0xdffaf0, emissive: 0x63cfa0, emissiveIntensity: 0.45 })
     );
     chargeLed.position.set(0.68, 0.055, 0.42);
     panelTilt.add(panelFrame, panelGlass, chargeLed);
@@ -2860,7 +2874,7 @@ export class SafeHouseDiorama {
     utility.position.set(6.6, 0, -3.85);
     utility.traverse((o) => {
       if (o instanceof THREE.PointLight) {
-        o.intensity = 2.7;
+        o.intensity = 1.1;
         o.distance = 9.0;
         this.b1UtilityLights.push(o);
       }
@@ -2955,9 +2969,9 @@ export class SafeHouseDiorama {
     });
 
     // 2 Gentle Outdoor Estate PointLights (active ONLY in yard mode -> total 3 PointLights outside, 6 inside!)
-    this.frontYardLight = new THREE.PointLight(0xffcf88, 2.55, 13.5, 1.35);
+    this.frontYardLight = new THREE.PointLight(0xfff2d6, 0.9, 13.5, 1.35);
     this.frontYardLight.position.set(-12.6, 3.45, 2.3);
-    this.backYardLight = new THREE.PointLight(0xffe0b2, 2.35, 13.0, 1.35);
+    this.backYardLight = new THREE.PointLight(0xfff2d6, 0.9, 13.0, 1.35);
     this.backYardLight.position.set(12.6, 3.25, 0.8);
     root.add(this.frontYardLight, this.backYardLight);
 
@@ -2973,8 +2987,8 @@ export class SafeHouseDiorama {
 
     const streetMat = new THREE.MeshStandardMaterial({
       map: cobbleTex,
-      roughness: 0.26,
-      metalness: 0.16,
+      roughness: 0.68,
+      metalness: 0.04,
     });
     const slab = new THREE.Mesh(new RoundedBoxGeometry(2.85, 0.64, 11.8, 3, 0.08), streetMat);
     slab.position.set(-19.62, -0.36, 0.1);
@@ -2982,11 +2996,11 @@ export class SafeHouseDiorama {
     root.add(slab);
 
     const puddleMat = new THREE.MeshStandardMaterial({
-      color: 0x325a82,
-      roughness: 0.05,
-      metalness: 0.34,
+      color: 0x628eb0,
+      roughness: 0.08,
+      metalness: 0.22,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.74,
     });
     const puddles: [number, number, number, number][] = [
       [-19.45, 3.55, 0.66, 1.38],
@@ -3009,7 +3023,7 @@ export class SafeHouseDiorama {
     this.overturnedCart = oCart;
     root.add(oCart);
 
-    this.streetLight = new THREE.PointLight(0x63b5ff, 2.5, 12.5, 1.35);
+    this.streetLight = new THREE.PointLight(0xfff0cc, 1.2, 12.5, 1.35);
     this.streetLight.position.set(-19.5, 4.2, 0.8);
     root.add(this.streetLight);
 
@@ -3138,7 +3152,7 @@ export class SafeHouseDiorama {
         if (this.coldStorageLight) {
           const freezerHasStock =
             gameStore.getContainerCount('freezer_1') > 0 || gameStore.getContainerCount('freezer_2') > 0;
-          this.coldStorageLight.intensity = freezerHasStock ? 3.4 : 2.1;
+          this.coldStorageLight.intensity = freezerHasStock ? 2.0 : 1.4;
         }
       } else if (c3d.def.kind === 'water') {
         visualList.slice(0, 8).forEach((v, idx) => {
@@ -5126,10 +5140,10 @@ export class SafeHouseDiorama {
       // Basement B1 only (ground/yard/hilltop/dog/electric defense completely skipped!)
       if (this.vaultLight) {
         const b1FireplaceLit = this.decorRenderer.hasLitFireplaceOnFloor('basement');
-        this.vaultLight.intensity = b1FireplaceLit ? 3.35 + Math.sin(t * 11.2) * 0.14 : 3.1;
+        this.vaultLight.intensity = b1FireplaceLit ? 2.65 + Math.sin(t * 11.2) * 0.1 : 2.4;
       }
       for (let i = 0; i < this.b1UtilityLights.length; i++) {
-        this.b1UtilityLights[i].intensity = blackoutSelfPowered ? 2.85 + Math.sin(t * 3.8) * 0.35 : 2.6;
+        this.b1UtilityLights[i].intensity = blackoutSelfPowered ? 1.3 + Math.sin(t * 3.8) * 0.12 : 1.0;
       }
       this.basementElevatorPad.position.y = 0.09 + Math.sin(t * 1.6) * 0.014;
     }

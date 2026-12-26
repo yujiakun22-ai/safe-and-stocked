@@ -58,50 +58,50 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   const hilltopFencePulses: { mesh: THREE.Mesh; t: number }[] = [];
 
   const cliffVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const cliffVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.65 });
+  const cliffVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.25 });
 
-  // Extend dark diorama base pedestal cleanly beneath the west cliff massif (x ∈ [-20.0, -13.6], z ∈ [-8.2, +15.8])
+  // Extend matte clay diorama base pedestal cleanly beneath the west cliff massif (x ∈ [-20.0, -13.6], z ∈ [-8.2, +15.8])
   const westBase = new THREE.Mesh(
-    colorizeGeo(optimizeRoundedBox(6.5, 0.72, 24.4, 1, 0.09), 0x1b232e),
+    colorizeGeo(optimizeRoundedBox(6.5, 0.72, 24.4, 1, 0.09), 0x667380),
     cliffVCMatte
   );
   westBase.position.set(-16.85, -0.38, 3.8);
   westBase.receiveShadow = true;
   const westTrim = new THREE.Mesh(
-    colorizeGeo(new THREE.BoxGeometry(6.66, 0.1, 24.56), isApoc ? 0x263b52 : 0x3a4659),
+    colorizeGeo(new THREE.BoxGeometry(6.66, 0.1, 24.56), isApoc ? 0x7c8a98 : 0x8c98a6),
     cliffVCMatte
   );
   westTrim.position.set(-16.85, -0.07, 3.8);
   westTrim.receiveShadow = true;
   staticCliffGroup.add(westBase, westTrim);
 
-  const mossHex = isApoc ? 0x264b3b : 0x386e4c;
-  const snowMat = mat(0xeaf7ff, 0.34, 0.04, { emissive: 0x8cc9f0, emissiveIntensity: 0.25 });
+  const mossHex = isApoc ? 0x57994b : 0x68b056;
+  const snowMat = mat(0xf4f9fc, 0.58, 0.02, { emissive: 0xc2ddf0, emissiveIntensity: 0.1 });
 
-  // 1. Multi-tiered Sculpted Granite Cliff Massif spanning full Z ∈ [-8.2, +15.8] (castShadow pruned!)
+  // 1. Multi-tiered Sculpted Sandstone-Clay Cliff Massif spanning full Z ∈ [-8.2, +15.8] (castShadow pruned!)
   const rockBlocks: [number, number, number, number, number, number, number, number, boolean][] = [
     // Summit plateau supporting the miniature Hilltop Safe House (top at y = 4.65)
-    [-16.75, 2.32, -1.75, 5.7, 4.65, 6.6, 0, 0x3c4756, false],
-    [-17.25, 2.34, -5.65, 4.7, 4.68, 3.9, 0.04, 0x2d3642, true],
-    [-14.75, 2.25, -5.4, 2.5, 4.5, 4.2, -0.03, 0x4b5666, true],
+    [-16.75, 2.32, -1.75, 5.7, 4.65, 6.6, 0, 0xb0a698, false],
+    [-17.25, 2.34, -5.65, 4.7, 4.68, 3.9, 0.04, 0x9e9588, true],
+    [-14.75, 2.25, -5.4, 2.5, 4.5, 4.2, -0.03, 0xc4baab, true],
     // East-facing cliff buttresses transitioning cleanly toward Supermarket NW edge (x = -10.6)
-    [-14.0, 1.85, -2.55, 1.9, 3.7, 4.0, 0.05, 0x2d3642, true],
-    [-13.5, 1.35, -5.55, 1.85, 2.7, 3.6, -0.07, 0x3c4756, true],
-    [-12.25, 0.68, -4.45, 2.35, 1.36, 4.9, 0.04, 0x4b5666, true],
-    [-11.85, 0.36, -0.95, 2.25, 0.72, 3.2, 0.05, 0x2d3642, false],
-    [-14.1, 1.4, 1.35, 1.85, 2.8, 2.2, -0.06, 0x3c4756, true],
+    [-14.0, 1.85, -2.55, 1.9, 3.7, 4.0, 0.05, 0x9e9588, true],
+    [-13.5, 1.35, -5.55, 1.85, 2.7, 3.6, -0.07, 0xb0a698, true],
+    [-12.25, 0.68, -4.45, 2.35, 1.36, 4.9, 0.04, 0xc4baab, true],
+    [-11.85, 0.36, -0.95, 2.25, 0.72, 3.2, 0.05, 0x9e9588, false],
+    [-14.1, 1.4, 1.35, 1.85, 2.8, 2.2, -0.06, 0xb0a698, true],
     // Mid-west cliff crags cradling the ascending switchback road (aligned to HOME_GATE_POS z = 3.9)
-    [-17.9, 1.15, 3.1, 3.4, 2.3, 3.6, 0.03, 0x2d3642, false],
-    [-16.3, 1.42, 5.0, 3.8, 2.84, 2.8, -0.05, 0x3c4756, true],
-    [-18.35, 0.88, 5.9, 2.5, 1.76, 2.6, 0.07, 0x4b5666, true],
-    [-14.95, 0.58, 5.85, 2.15, 1.16, 2.1, -0.05, 0x2d3642, false],
-    // South-West Granite Ridge extension along z ∈ [7.0, 15.6] framing Snack Mart's west flank!
-    [-17.2, 2.05, 9.6, 5.0, 4.1, 5.8, -0.03, 0x3c4756, true],
-    [-17.5, 1.62, 13.7, 4.5, 3.24, 3.9, 0.04, 0x2d3642, true],
-    [-14.55, 1.32, 9.8, 2.3, 2.64, 5.0, 0.06, 0x4b5666, true],
-    [-14.6, 0.98, 13.8, 2.4, 1.96, 3.5, -0.05, 0x3c4756, true],
-    [-12.2, 0.56, 9.4, 2.45, 1.12, 4.2, -0.04, 0x2d3642, true],
-    [-12.1, 0.42, 13.4, 2.4, 0.84, 4.0, 0.05, 0x4b5666, false],
+    [-17.9, 1.15, 3.1, 3.4, 2.3, 3.6, 0.03, 0x9e9588, false],
+    [-16.3, 1.42, 5.0, 3.8, 2.84, 2.8, -0.05, 0xb0a698, true],
+    [-18.35, 0.88, 5.9, 2.5, 1.76, 2.6, 0.07, 0xc4baab, true],
+    [-14.95, 0.58, 5.85, 2.15, 1.16, 2.1, -0.05, 0x9e9588, false],
+    // South-West Sandstone Ridge extension along z ∈ [7.0, 15.6] framing Snack Mart's west flank!
+    [-17.2, 2.05, 9.6, 5.0, 4.1, 5.8, -0.03, 0xb0a698, true],
+    [-17.5, 1.62, 13.7, 4.5, 3.24, 3.9, 0.04, 0x9e9588, true],
+    [-14.55, 1.32, 9.8, 2.3, 2.64, 5.0, 0.06, 0xc4baab, true],
+    [-14.6, 0.98, 13.8, 2.4, 1.96, 3.5, -0.05, 0xb0a698, true],
+    [-12.2, 0.56, 9.4, 2.45, 1.12, 4.2, -0.04, 0x9e9588, true],
+    [-12.1, 0.42, 13.4, 2.4, 0.84, 4.0, 0.05, 0xc4baab, false],
   ];
 
   for (const [bx, by, bz, bw, bh, bd, ry, bHex, addSnowCap] of rockBlocks) {
@@ -129,12 +129,13 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   }
 
   // 2. Paved Ascending Switchback Mountain Road Ramp aligned cleanly to HOME_GATE_POS (z = 3.9)!
-  const roadAsphaltHex = isApoc ? 0x1c2530 : 0x2d3642;
-  const dashHex = isApoc ? 0xb59138 : 0xf2c144;
+  const roadAsphaltHex = isApoc ? 0x535e6b : 0x65707d;
+  const dashHex = isApoc ? 0xe0bf58 : 0xf2c84b;
   const markerGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xfff0cc,
-    emissive: 0xffb338,
-    emissiveIntensity: 2.6,
+    color: 0xfff5db,
+    emissive: 0xf6c445,
+    emissiveIntensity: 0.5,
+    roughness: 0.35,
   });
 
   const addRoadSegment = (from: THREE.Vector3, to: THREE.Vector3, width: number, markers: number) => {
@@ -166,13 +167,13 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     }
 
     for (const side of [-1, 1]) {
-      const rail = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.06, 0.07, length + 0.1), 0xc2d0dc), cliffVCMetal);
+      const rail = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.06, 0.07, length + 0.1), 0xdbe2e8), cliffVCMetal);
       rail.position.set(side * (width / 2 - 0.08), 0.26, 0);
       rail.receiveShadow = true;
       segGroup.add(rail);
       for (let m = 0; m < markers; m++) {
         const mt = markers === 1 ? 0 : m / (markers - 1) - 0.5;
-        const post = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 6), 0xc2d0dc), cliffVCMetal);
+        const post = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 6), 0xdbe2e8), cliffVCMetal);
         post.position.set(side * (width / 2 - 0.08), 0.18, mt * (length - 0.4));
         post.receiveShadow = true;
         segGroup.add(post);
@@ -230,13 +231,13 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     tree.position.set(px, py, pz);
     tree.scale.setScalar(scale);
 
-    const trunk = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.12, 0.46, 7), 0x5c3e29), cliffVCMatte);
+    const trunk = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.12, 0.46, 7), 0x8c6244), cliffVCMatte);
     trunk.position.y = 0.23;
-    const tier1 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.46, 0.66, 7), 0x1f4f38), cliffVCMatte);
+    const tier1 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.46, 0.66, 7), 0x4d9455), cliffVCMatte);
     tier1.position.y = 0.68;
-    const tier2 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.36, 0.58, 7), 0x286646), cliffVCMatte);
+    const tier2 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.36, 0.58, 7), 0x5ea864), cliffVCMatte);
     tier2.position.y = 1.06;
-    const tier3 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.24, 0.48, 7), 0x327a52), cliffVCMatte);
+    const tier3 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.24, 0.48, 7), 0x72bd74), cliffVCMatte);
     tier3.position.y = 1.4;
     tree.add(trunk, tier1, tier2, tier3);
     tree.traverse((o) => {
@@ -293,30 +294,31 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   houseSnowSub.position.set(-0.22, 0.12, -0.22);
   summitSnowSub.add(houseSnowSub);
 
-  const roofTrim = mat(0x2d3744, 0.48, 0.45);
+  const roofTrim = mat(0x6c7a88, 0.56, 0.18);
 
-  const mainBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(2.85, 1.05, 1.95, 1, 0.06), 0x9ca5b0), cliffVCMatte);
+  const mainBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(2.85, 1.05, 1.95, 1, 0.06), 0xf2ece0), cliffVCMatte);
   mainBody.position.y = 0.52;
   mainBody.castShadow = true;
   mainBody.receiveShadow = true;
-  const roofCap = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.96, 0.14, 2.06), 0x2d3744), cliffVCMetal);
+  const roofCap = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.96, 0.14, 2.06), 0x6c7a88), cliffVCMetal);
   roofCap.position.y = 1.08;
   roofCap.receiveShadow = true;
-  const woodBase = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.92, 0.18, 2.02), 0x8c5f38), cliffVCMatte);
+  const woodBase = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.92, 0.18, 2.02), 0xc99156), cliffVCMatte);
   woodBase.position.y = 0.12;
   woodBase.receiveShadow = true;
-  const miniDoor = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.46, 0.74, 0.08), 0x3a4757), cliffVCMetal);
+  const miniDoor = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.46, 0.74, 0.08), 0x707d8a), cliffVCMetal);
   miniDoor.position.set(0.95, 0.44, 0.98);
   miniDoor.receiveShadow = true;
   houseStatic.add(mainBody, roofCap, woodBase, miniDoor);
 
   const warmWindowMat = new THREE.MeshStandardMaterial({
-    color: 0xfff3d4,
-    emissive: 0xffba52,
-    emissiveIntensity: 2.65,
-    roughness: 0.16,
+    color: 0xfff6df,
+    emissive: 0xffd07a,
+    emissiveIntensity: 0.45,
+    roughness: 0.28,
   });
   warmWindowMat.userData.noDedupe = true;
+  warmWindowMat.userData.baseEmissive = 0.45;
   hilltopWarmMats.push(warmWindowMat);
 
   const southWin = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.5, 0.06), warmWindowMat);
@@ -326,11 +328,13 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   houseEmissive.add(southWin, eastWin);
 
   const fairyMat = new THREE.MeshStandardMaterial({
-    color: 0xfff7dc,
-    emissive: 0xffcf66,
-    emissiveIntensity: 3.1,
+    color: 0xfff8e2,
+    emissive: 0xffd573,
+    emissiveIntensity: 0.6,
+    roughness: 0.28,
   });
   fairyMat.userData.noDedupe = true;
+  fairyMat.userData.baseEmissive = 0.6;
   hilltopWarmMats.push(fairyMat);
   const bulbGeo = new THREE.SphereGeometry(0.048, 6, 5);
   for (let i = 0; i < 6; i++) {
@@ -344,26 +348,27 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     houseEmissive.add(b);
   }
 
-  // 2F Glowing Magenta-Violet Hydroponic Greenhouse
-  const greenFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.58, 0.68, 1.18, 1, 0.04), 0xebf3fa), cliffVCMatte);
+  // 2F Crystal Pastel-Mint Daylight Greenhouse
+  const greenFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.58, 0.68, 1.18, 1, 0.04), 0x9bd6be), cliffVCMatte);
   greenFrame.position.set(-0.46, 1.48, -0.22);
   greenFrame.receiveShadow = true;
   const greenGlassMat = new THREE.MeshStandardMaterial({
-    color: 0xf7d4ff,
-    emissive: 0xe066ff,
-    emissiveIntensity: 2.35,
+    color: 0xe8faf4,
+    emissive: 0xb8ebd9,
+    emissiveIntensity: 0.16,
     transparent: true,
-    opacity: 0.78,
-    roughness: 0.14,
+    opacity: 0.64,
+    roughness: 0.18,
   });
   greenGlassMat.userData.noDedupe = true;
+  greenGlassMat.userData.baseEmissive = 0.16;
   hilltopWarmMats.push(greenGlassMat);
   const greenGlass = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.56, 1.08), greenGlassMat);
   greenGlass.position.set(-0.46, 1.48, -0.22);
-  const greenRidge = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.62, 0.1, 0.18), 0xdde8f2), cliffVCMatte);
+  const greenRidge = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.62, 0.1, 0.18), 0x9bd6be), cliffVCMatte);
   greenRidge.position.set(-0.46, 1.84, -0.22);
   greenRidge.receiveShadow = true;
-  const cropMat = mat(0x5ce86e, 0.45, 0, { emissive: 0x2ab847, emissiveIntensity: 0.8 });
+  const cropMat = mat(0x57b868, 0.72, 0.02, { emissive: 0x3b8f4c, emissiveIntensity: 0.08 });
   const cropBed = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.16, 0.72), cropMat);
   cropBed.position.set(-0.46, 1.32, -0.22);
   houseStatic.add(greenFrame, greenRidge, cropBed);
@@ -371,17 +376,17 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
 
   // Rooftop Tilted Solar Panel Array
   const pvCellMat = new THREE.MeshStandardMaterial({
-    color: 0x1a4d8f,
-    emissive: 0x2a8cff,
-    emissiveIntensity: 0.65,
-    roughness: 0.16,
-    metalness: 0.55,
+    color: 0x455c75,
+    emissive: 0x3c5875,
+    emissiveIntensity: 0.12,
+    roughness: 0.36,
+    metalness: 0.32,
   });
   for (let p = 0; p < 2; p++) {
     const panel = new THREE.Group();
     panel.position.set(0.72, 1.24, -0.45 + p * 0.68);
     panel.rotation.x = 0.28;
-    const frame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.78, 0.05, 0.52), 0xcfdce8), cliffVCMetal);
+    const frame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.78, 0.05, 0.52), 0xdde5ec), cliffVCMetal);
     frame.receiveShadow = true;
     const cell = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.058, 0.44), pvCellMat);
     panel.add(frame, cell);
@@ -394,14 +399,16 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   houseSnow2.position.set(-0.46, 1.88, -0.22);
   houseSnowSub.add(houseSnow1, houseSnow2);
 
-  // 360° Glowing Cyan Electric Perimeter Fence Ring
+  // 360° Matte Brushed-Mint / Pewter Perimeter Security Fence Ring
   const fenceGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xd9fcff,
-    emissive: 0x4ef2ff,
-    emissiveIntensity: 2.9,
-    roughness: 0.14,
+    color: 0xb8d8ce,
+    emissive: 0x67c9a6,
+    emissiveIntensity: 0.18,
+    roughness: 0.42,
+    metalness: 0.22,
   });
   fenceGlowMat.userData.noDedupe = true;
+  fenceGlowMat.userData.baseEmissive = 0.18;
   hilltopFenceMats.push(fenceGlowMat);
 
   const fx = 2.25;
@@ -421,7 +428,7 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     [0.55, fz],
   ];
   for (const [px, pz] of fencePosts) {
-    const post = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 6), 0x323d4a), cliffVCMetal);
+    const post = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 6), 0x8c96a0), cliffVCMetal);
     post.position.set(px, 0.45, pz);
     post.receiveShadow = true;
     const ins = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), fenceGlowMat);
@@ -443,11 +450,13 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   }
 
   const pulseMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0x70f8ff,
-    emissiveIntensity: 4.4,
+    color: 0xf2fcf8,
+    emissive: 0x9ef0d2,
+    emissiveIntensity: 0.45,
+    roughness: 0.3,
   });
   pulseMat.userData.noDedupe = true;
+  pulseMat.userData.baseEmissive = 0.45;
   hilltopFenceMats.push(pulseMat);
   for (let i = 0; i < 2; i++) {
     const orb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), pulseMat);
@@ -457,7 +466,7 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     hilltopFencePulses.push({ mesh: orb, t: i * 0.5 });
   }
 
-  // Mini Hilltop Guard Watchtower + Sweeping Searchlight Cone
+  // Mini Hilltop Guard Watchtower + Soft Sweeping Searchlight Cone
   const towerStatic = new THREE.Group();
   towerStatic.position.set(1.92, 0.1, 1.62);
   summitStatic.add(towerStatic);
@@ -468,16 +477,16 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
 
   for (const lx of [-0.22, 0.22]) {
     for (const lz of [-0.22, 0.22]) {
-      const leg = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.025, 0.035, 1.38, 6), 0x323d4a), cliffVCMetal);
+      const leg = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.025, 0.035, 1.38, 6), 0x9e744c), cliffVCMatte);
       leg.position.set(lx, 0.69, lz);
       leg.receiveShadow = true;
       towerStatic.add(leg);
     }
   }
-  const booth = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.52, 0.68, 1, 0.04), 0x3a4654), cliffVCMatte);
+  const booth = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.52, 0.68, 1, 0.04), 0xc4905a), cliffVCMatte);
   booth.position.y = 1.56;
   booth.receiveShadow = true;
-  const boothRoof = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.8, 0.1, 0.8), 0x2d3744), cliffVCMetal);
+  const boothRoof = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.8, 0.1, 0.8), 0x6c7a88), cliffVCMetal);
   boothRoof.position.y = 1.86;
   boothRoof.receiveShadow = true;
   const boothGlow = new THREE.Mesh(new THREE.BoxGeometry(0.71, 0.18, 0.71), warmWindowMat);
@@ -504,9 +513,10 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   const lampLens = new THREE.Mesh(
     new THREE.SphereGeometry(0.1, 8, 6),
     new THREE.MeshStandardMaterial({
-      color: 0xfff8dc,
-      emissive: 0xffcc66,
-      emissiveIntensity: 4.0,
+      color: 0xfff8e2,
+      emissive: 0xffd373,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
     })
   );
   lampLens.position.set(0, 0, 0.11);
@@ -518,10 +528,10 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   coneGeo.translate(0, -coneLen / 2, 0);
   coneGeo.rotateX(-Math.PI / 2);
   const hilltopSearchlightConeMat = new THREE.MeshBasicMaterial({
-    color: 0xffd57a,
+    color: 0xffe7a8,
     alphaMap: beamAlphaTex,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.08,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.FrontSide,

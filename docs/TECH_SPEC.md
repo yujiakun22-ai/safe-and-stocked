@@ -2,7 +2,7 @@
 
 ## 1. 技术选型与分层架构
 
-- **核心运行时**：`TypeScript 5` + `Vite 6` + `Three.js`（WebGL PBR 材质 + `PCFSoftShadowMap` 柔光阴影 + `EffectComposer` & `UnrealBloomPass` 体积辉光后处理）。
+- **核心运行时**：`TypeScript 5` + `Vite 6` + `Three.js`（WebGL 任天堂哑光软陶 PBR/Lambert 材质 + `PCFSoftShadowMap` 柔和日光阴影 + 原生抗锯齿零霓虹泛光渲染）。
 - **混合渲染分层策略（裸眼 3D + 玻璃拟态特写双优）**：
   1. **底层 3D 实时微缩盒景画布（Three.js WebGL）**：
      - 负责 2.5D 等轴测悬浮安全屋与社区大超市微缩场景、串灯与吊灯真实暖金辉光、双门透明冰柜冰蓝光晕透出内部 3D 货品、圆润手办角色/橘猫/火锅桌/雨夜丧尸、鼠标微动**裸眼 3D 视差景深**，以及**3D 抛物线一键飞入上架动画**。
@@ -53,8 +53,8 @@ safe-and-stocked/
     │   ├── itemModels.ts         # 38 种手办级 3D 微缩物资建模工厂（共享材质池 + 静态合批）
     │   ├── decorationModels.ts   # 24 种手办级 3D 家具/地毯/霓虹灯牌/庭院秋千茶座石灯笼风铃建模工厂（0 户外点光源 + 动静分离合批）
     │   ├── DecorationRenderer.ts # 室内与户外庭院（yardGroup）双域装饰锚点、装扮选点、互动家具动画与停电自发光管理
-    │   ├── WeatherController.ts  # 统一 3D 气象引擎（暴雪/停电双闪雷电/断水沙尘/霓虹酸雨/红月尸潮，零额外点光源）
-    │   ├── HilltopEnvironment.ts # 方案 A 山顶岩崖、360° 发光高压电网、探照灯防护门、盘山路与同步天灾山下微缩小镇
+    │   ├── WeatherController.ts  # 统一 3D 气象引擎（柔和日光/暴雪/停电暮色雷电/断水沙尘/哑光酸雨/暮色红月，零额外点光源）
+    │   ├── HilltopEnvironment.ts # 山顶暖砂岩崖、360° 奶油防爆墙与柔和薄荷防护栏、探照灯防护门、盘山路与同步天灾山下微缩小镇
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
     │   ├── safeHouseExterior.ts  # 安全屋完整封闭外立面、可掀顶屋顶、屋顶太阳能阵列与 2F 玻璃温室穹顶模块
@@ -64,7 +64,7 @@ safe-and-stocked/
     │   ├── districtVista.ts      # 商业街西侧花岗岩高崖、盘山路与山顶安全屋远景模块
     │   ├── districtShopDecor.ts  # 7 座商铺屋顶地标、掀顶立面与室内差异化中景建模模块
     │   ├── NeighborhoodDiorama.ts# 山下十字多路商业街（7 座掀顶多房间商铺 + 夜市广场 + 南排防遮挡淡出 + <=8 点光源限流）
-    │   └── DioramaEngine.ts      # Three.js WebGL + 半分辨率 UnrealBloomPass、三档画质预设、阴影节流与 F3 性能采样
+    │   └── DioramaEngine.ts      # Three.js WebGL 原生抗锯齿日光渲染、三档画质预设、阴影节流与 F3 性能采样
     └── ui/
         └── UIController.ts       # 顶部仪表盘、三档画质切换与 F3 性能监视器、气象站、3D 陈列橱窗与装扮工坊
 ```

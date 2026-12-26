@@ -35,7 +35,7 @@ export function getWoodFloorTexture(): THREE.CanvasTexture {
     (ctx, w, h) => {
       const planks = 8;
       const ph = h / planks;
-      const palette = ['#9b6d45', '#8f623c', '#a4754b', '#875b37', '#966841'];
+      const palette = ['#c8965d', '#bd8a52', '#d2a067', '#b5824a', '#c39057'];
 
       for (let i = 0; i < planks; i++) {
         const y = i * ph;
@@ -44,19 +44,19 @@ export function getWoodFloorTexture(): THREE.CanvasTexture {
 
         // Soft wood grain streaks
         for (let g = 0; g < 18; g++) {
-          ctx.fillStyle = g % 2 === 0 ? 'rgba(255,220,175,0.06)' : 'rgba(42,22,10,0.09)';
+          ctx.fillStyle = g % 2 === 0 ? 'rgba(255,238,206,0.08)' : 'rgba(98,58,24,0.08)';
           ctx.fillRect(0, y + ((g * 7 + i * 5) % (ph - 4)), w, 2 + (g % 2));
         }
 
         // Plank horizontal bevel groove
-        ctx.fillStyle = 'rgba(35, 20, 10, 0.42)';
+        ctx.fillStyle = 'rgba(84, 52, 24, 0.28)';
         ctx.fillRect(0, y + ph - 2, w, 2);
-        ctx.fillStyle = 'rgba(255, 224, 180, 0.14)';
+        ctx.fillStyle = 'rgba(255, 240, 212, 0.18)';
         ctx.fillRect(0, y, w, 1.5);
 
         // Staggered vertical plank joint
         const jointX = ((i * 197 + 90) % (w - 80)) + 40;
-        ctx.fillStyle = 'rgba(35, 20, 10, 0.42)';
+        ctx.fillStyle = 'rgba(84, 52, 24, 0.28)';
         ctx.fillRect(jointX, y, 2, ph);
       }
     },
@@ -68,26 +68,26 @@ export function getWoodFloorTexture(): THREE.CanvasTexture {
 export function getConcreteWallTexture(): THREE.CanvasTexture {
   return makeTex('concrete_wall', 256, 256, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#787e85');
-    grad.addColorStop(0.55, '#6d7278');
-    grad.addColorStop(1, '#585c61');
+    grad.addColorStop(0, '#efe8da');
+    grad.addColorStop(0.55, '#e5ddcd');
+    grad.addColorStop(1, '#d8cfbe');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle soft plaster/clay speckle
+    // Subtle soft warm matte clay plaster speckles
     for (let i = 0; i < 420; i++) {
       const x = (i * 73) % w;
       const y = (i * 137) % h;
       const r = 4 + (i % 14);
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,248,236,0.035)' : 'rgba(20,24,30,0.05)';
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,252,244,0.08)' : 'rgba(136,122,104,0.055)';
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Subtle architectural concrete formwork panel seams
-    ctx.strokeStyle = 'rgba(30,35,42,0.22)';
-    ctx.lineWidth = 2;
+    // Fine warm architectural plaster panel seams
+    ctx.strokeStyle = 'rgba(128,116,98,0.16)';
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(4, 4, w - 8, h / 2 - 6);
     ctx.strokeRect(4, h / 2 + 2, w - 8, h / 2 - 6);
   });
@@ -99,28 +99,28 @@ export function getCobbleStreetTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#242e3b';
+      ctx.fillStyle = '#7a828c';
       ctx.fillRect(0, 0, w, h);
 
       const rows = 6;
       const cols = 4;
       const rw = w / cols;
       const rh = h / rows;
+      const stoneTones = ['#b6afa3', '#aaa397', '#c0b9ad', '#a29b90', '#b1aaa0'];
 
       for (let r = 0; r < rows; r++) {
         const offset = r % 2 === 0 ? 0 : rw * 0.5;
         for (let c = -1; c <= cols; c++) {
           const x = c * rw + offset;
           const y = r * rh;
-          const shade = 44 + ((r * 13 + c * 29) & 15);
-          ctx.fillStyle = `rgb(${shade}, ${shade + 10}, ${shade + 22})`;
+          ctx.fillStyle = stoneTones[Math.abs(r * 13 + c * 29) % stoneTones.length];
           ctx.beginPath();
           ctx.roundRect(x + 3, y + 3, rw - 6, rh - 6, 5);
           ctx.fill();
 
-          // Wet glossy highlight rim
-          ctx.strokeStyle = 'rgba(155, 205, 255, 0.14)';
-          ctx.lineWidth = 1.5;
+          // Soft warm matte stone bevel rim
+          ctx.strokeStyle = 'rgba(255, 248, 236, 0.2)';
+          ctx.lineWidth = 1.25;
           ctx.stroke();
         }
       }

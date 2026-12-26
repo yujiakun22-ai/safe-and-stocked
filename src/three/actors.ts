@@ -11,7 +11,7 @@ import {
   getWovenRugTexture,
 } from './materials';
 
-function mat(color: number, roughness = 0.48, metalness = 0.04, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
+function mat(color: number, roughness = 0.6, metalness = 0.02, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 }
 
@@ -253,7 +253,7 @@ export function createToyShibaDog(): THREE.Group {
   const darkMat = mat(0x1e1d20, 0.14, 0.08);
   const highlightMat = mat(0xffffff, 0.1, 0.05, { emissive: 0xffffff, emissiveIntensity: 0.25 });
   const bandanaMat = mat(0xd93838, 0.48);
-  const bellMat = mat(0xffd252, 0.22, 0.55, { emissive: 0xffc238, emissiveIntensity: 1.25 });
+  const bellMat = mat(0xffd252, 0.32, 0.38, { emissive: 0xffc238, emissiveIntensity: 0.35 });
 
   // Plump golden-amber Shiba torso + plush warm cream chest & belly
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.215, 12, 10), furMat);
@@ -437,7 +437,7 @@ export function createToyZombie(): THREE.Group {
     socket.userData.noCastShadow = true;
     const glint = new THREE.Mesh(
       new THREE.SphereGeometry(0.022, 8, 8),
-      mat(0xdfffa8, 0.2, 0, { emissive: 0x86c94d, emissiveIntensity: 0.9 })
+      mat(0xdfffa8, 0.32, 0, { emissive: 0x86c94d, emissiveIntensity: 0.45 })
     );
     glint.position.set(sx, 0.96, 0.34);
     glint.userData.noCastShadow = true;
@@ -509,9 +509,9 @@ export function createHotpotTableSet(_withLight = false): { group: THREE.Group; 
     new THREE.CylinderGeometry(0.31, 0.31, 0.04, 18),
     new THREE.MeshStandardMaterial({
       map: getHotpotBrothTexture(),
-      roughness: 0.22,
-      emissive: 0xff5a1f,
-      emissiveIntensity: 0.55,
+      roughness: 0.3,
+      emissive: 0xff6b2e,
+      emissiveIntensity: 0.32,
     })
   );
   broth.position.y = 0.72;
@@ -575,10 +575,10 @@ export function createHydroponicRack(_withLight = false): THREE.Group {
   const waterGlow = new THREE.Mesh(
     new RoundedBoxGeometry(1.94, 0.06, 0.72, 1, 0.02),
     new THREE.MeshStandardMaterial({
-      color: 0x72ebff,
-      emissive: 0x35c8eb,
-      emissiveIntensity: 0.9,
-      roughness: 0.14,
+      color: 0x8be8f2,
+      emissive: 0x56c8d8,
+      emissiveIntensity: 0.28,
+      roughness: 0.24,
     })
   );
   waterGlow.position.y = 0.32;
@@ -606,12 +606,12 @@ export function createHydroponicRack(_withLight = false): THREE.Group {
   pipe.userData.noCastShadow = true;
   g.add(pipe);
 
-  // Full-spectrum magenta-violet LED grow bars (triggers lush UnrealBloomPass!)
+  // Soft warm-white natural daylight grow bars (ZERO magenta neon!)
   const ledMat = new THREE.MeshStandardMaterial({
-    color: 0xffd1ff,
-    emissive: 0xe05cff,
-    emissiveIntensity: 3.0,
-    roughness: 0.14,
+    color: 0xfff8e6,
+    emissive: 0xfff8e6,
+    emissiveIntensity: 0.45,
+    roughness: 0.32,
   });
 
   const leafOuter = mat(0x36c24d, 0.44);
@@ -678,11 +678,12 @@ export function createHydroponicRack(_withLight = false): THREE.Group {
       }
     }
 
-    // Overhead magenta-violet LED grow light bar
+    // Overhead warm-white daylight grow light bar
     const housing = new THREE.Mesh(new RoundedBoxGeometry(1.9, 0.06, 0.18, 1, 0.02), whiteSteel);
     housing.position.set(0, ledYs[tierIdx], 0);
     const ledStrip = new THREE.Mesh(new RoundedBoxGeometry(1.82, 0.045, 0.1, 1, 0.015), ledMat);
     ledStrip.position.set(0, ledYs[tierIdx] - 0.032, 0);
+    ledStrip.userData.noCastShadow = true;
     g.add(housing, ledStrip);
   });
 
@@ -720,10 +721,10 @@ export function createUtilityMachinery(withLight = true): THREE.Group {
   const innerWater = new THREE.Mesh(
     new RoundedBoxGeometry(0.92, 0.78, 0.82, 2, 0.07),
     new THREE.MeshStandardMaterial({
-      color: 0x35b8ff,
-      emissive: 0x1a78ba,
-      emissiveIntensity: 0.42,
-      roughness: 0.16,
+      color: 0x62ccf0,
+      emissive: 0x3b9cc2,
+      emissiveIntensity: 0.2,
+      roughness: 0.28,
     })
   );
   innerWater.position.y = 0.56;
@@ -810,7 +811,7 @@ export function createUtilityMachinery(withLight = true): THREE.Group {
   controlBox.userData.noCastShadow = true;
   const statusLed = new THREE.Mesh(
     new THREE.SphereGeometry(0.035, 8, 8),
-    new THREE.MeshStandardMaterial({ color: 0xbaffd8, emissive: 0x4cff8f, emissiveIntensity: 2.6 })
+    new THREE.MeshStandardMaterial({ color: 0xdffaf0, emissive: 0x68cca4, emissiveIntensity: 0.55 })
   );
   statusLed.position.set(0.28, 0.63, 0.37);
   statusLed.userData.noCastShadow = true;
@@ -836,12 +837,12 @@ export function createUtilityMachinery(withLight = true): THREE.Group {
   bezel.userData.noCastShadow = true;
   batteryTower.add(batteryBody, bezel);
 
-  // 5 bright cyan LED charge level bars (triggers UnrealBloomPass!)
+  // 5 soft matte mint LED charge level bars
   const cyanLedMat = new THREE.MeshStandardMaterial({
-    color: 0xd6fdff,
-    emissive: 0x4ef0ff,
-    emissiveIntensity: 3.0,
-    roughness: 0.14,
+    color: 0xdffaf0,
+    emissive: 0x68cca4,
+    emissiveIntensity: 0.45,
+    roughness: 0.34,
   });
   for (let b = 0; b < 5; b++) {
     const bar = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.075, 0.035, 1, 0.01), cyanLedMat);
@@ -851,7 +852,7 @@ export function createUtilityMachinery(withLight = true): THREE.Group {
   }
 
   if (withLight) {
-    const cyanGlow = new THREE.PointLight(0x4ef0ff, 1.45, 4.8, 1.5);
+    const cyanGlow = new THREE.PointLight(0xdaf7ef, 0.5, 4.8, 1.5);
     cyanGlow.position.set(0, 1.48, 0.55);
     batteryTower.add(cyanGlow);
   }
@@ -940,7 +941,7 @@ export function createWorkshopStation(_withLight = false): THREE.Group {
   shade.rotation.z = -0.3;
   const lampBulb = new THREE.Mesh(
     new THREE.SphereGeometry(0.072, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xfff8dc, emissive: 0xffb84a, emissiveIntensity: 3.2 })
+    new THREE.MeshStandardMaterial({ color: 0xfff8e2, emissive: 0xffd07a, emissiveIntensity: 0.65 })
   );
   lampBulb.position.set(-0.6, 1.4, 0.03);
   lampBulb.userData.noCastShadow = true;
@@ -958,15 +959,15 @@ export function createWorkshopStation(_withLight = false): THREE.Group {
   speakerGrille.position.set(-0.19, 0.19, 0.165);
   speakerGrille.userData.noCastShadow = true;
 
-  // Glowing emerald shortwave frequency dial screen!
+  // Crisp matte backlit shortwave frequency dial screen
   const dialScreen = new THREE.Mesh(
     new RoundedBoxGeometry(0.36, 0.15, 0.03, 1, 0.01),
     new THREE.MeshStandardMaterial({
       map: getRadioDialTexture(),
-      color: 0xc2ffdb,
-      emissive: 0x4cff8f,
-      emissiveIntensity: 2.6,
-      roughness: 0.16,
+      color: 0xd8f5e6,
+      emissive: 0x68cca4,
+      emissiveIntensity: 0.55,
+      roughness: 0.34,
     })
   );
   dialScreen.position.set(0.12, 0.25, 0.168);
@@ -988,7 +989,7 @@ export function createWorkshopStation(_withLight = false): THREE.Group {
   antenna.userData.noCastShadow = true;
   const tip = new THREE.Mesh(
     new THREE.SphereGeometry(0.028, 8, 8),
-    new THREE.MeshStandardMaterial({ color: 0xff7070, emissive: 0xff4242, emissiveIntensity: 2.0 })
+    new THREE.MeshStandardMaterial({ color: 0xff948a, emissive: 0xe8645a, emissiveIntensity: 0.55 })
   );
   tip.position.set(0.34, 1.03, -0.06);
   tip.userData.noCastShadow = true;
@@ -1036,15 +1037,15 @@ export function createSpaBathtubSet(_withLight = false): THREE.Group {
   wallRight.position.x = 0.8;
   tubGroup.add(tubBottom, wallFront, wallBack, wallLeft, wallRight);
 
-  // Glowing warm turquoise-blue soaking water surface!
+  // Soft clear pastel aqua soaking water surface
   const water = new THREE.Mesh(
     new RoundedBoxGeometry(1.48, 0.12, 0.78, 1, 0.04),
     new THREE.MeshStandardMaterial({
-      color: 0x62ecf0,
-      emissive: 0x2ec8d6,
-      emissiveIntensity: 0.95,
-      roughness: 0.08,
-      metalness: 0.12,
+      color: 0x86e6eb,
+      emissive: 0x4cc4d4,
+      emissiveIntensity: 0.25,
+      roughness: 0.18,
+      metalness: 0.06,
       transparent: true,
       opacity: 0.88,
     })
@@ -1091,7 +1092,7 @@ export function createSpaBathtubSet(_withLight = false): THREE.Group {
   candle.userData.noCastShadow = true;
   const flame = new THREE.Mesh(
     new THREE.SphereGeometry(0.032, 8, 8),
-    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffa838, emissiveIntensity: 3.0 })
+    new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffb852, emissiveIntensity: 0.65 })
   );
   flame.scale.set(0.8, 1.4, 0.8);
   flame.position.set(-0.18, 0.8, 0.24);
@@ -1130,9 +1131,9 @@ export function createSpaBathtubSet(_withLight = false): THREE.Group {
     new THREE.TorusGeometry(0.34, 0.032, 10, 24),
     new THREE.MeshStandardMaterial({
       color: 0xfff6e5,
-      emissive: 0xffd29e,
-      emissiveIntensity: 3.0,
-      roughness: 0.16,
+      emissive: 0xffe0b8,
+      emissiveIntensity: 0.55,
+      roughness: 0.34,
     })
   );
   haloRing.position.set(0, 1.52, -0.19);
@@ -1186,14 +1187,14 @@ export function createSecurityMonitor(_withLight = false): THREE.Group {
   deck.rotation.x = 0.26;
   const keypadGlow = new THREE.Mesh(
     new RoundedBoxGeometry(0.28, 0.03, 0.16, 1, 0.01),
-    new THREE.MeshStandardMaterial({ color: 0x9effe0, emissive: 0x3ef0be, emissiveIntensity: 1.8 })
+    new THREE.MeshStandardMaterial({ color: 0xdcf7f0, emissive: 0x68cca4, emissiveIntensity: 0.48 })
   );
   keypadGlow.position.set(-0.14, 1.13, 0.12);
   keypadGlow.rotation.x = 0.26;
   keypadGlow.userData.noCastShadow = true;
   const lockBtn = new THREE.Mesh(
     new THREE.CylinderGeometry(0.045, 0.045, 0.04, 10),
-    new THREE.MeshStandardMaterial({ color: 0xff8f70, emissive: 0xff4d36, emissiveIntensity: 2.0 })
+    new THREE.MeshStandardMaterial({ color: 0xffa696, emissive: 0xe8645a, emissiveIntensity: 0.55 })
   );
   lockBtn.position.set(0.2, 1.13, 0.11);
   lockBtn.rotation.x = 0.26;
@@ -1205,27 +1206,27 @@ export function createSecurityMonitor(_withLight = false): THREE.Group {
   const visorTop = new THREE.Mesh(new RoundedBoxGeometry(0.92, 0.06, 0.2, 1, 0.02), armorDark);
   visorTop.position.set(0, 1.77, 0.16);
 
-  // Glowing emerald-cyan 4-camera CCTV monitor screen (triggers UnrealBloomPass!)
+  // Crisp matte backlit 4-camera CCTV monitor screen
   const screen = new THREE.Mesh(
     new RoundedBoxGeometry(0.74, 0.46, 0.04, 1, 0.01),
     new THREE.MeshStandardMaterial({
       map: getSecurityMonitorTexture(),
-      color: 0xc2fff2,
-      emissive: 0x3ef5c4,
-      emissiveIntensity: 2.4,
-      roughness: 0.14,
+      color: 0xdcf7f0,
+      emissive: 0x5cc9a8,
+      emissiveIntensity: 0.6,
+      roughness: 0.32,
     })
   );
   screen.position.set(0, 1.46, 0.155);
   screen.userData.noCastShadow = true;
 
-  // Top amber-emerald status beacon dome
+  // Top soft-mint status beacon dome
   const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.06, 10), armorDark);
   beaconBase.position.set(0.28, 1.81, -0.02);
   beaconBase.userData.noCastShadow = true;
   const beaconDome = new THREE.Mesh(
     new THREE.SphereGeometry(0.068, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xbaffea, emissive: 0x4effc8, emissiveIntensity: 2.8 })
+    new THREE.MeshStandardMaterial({ color: 0xdffaf0, emissive: 0x68cca4, emissiveIntensity: 0.62 })
   );
   beaconDome.position.set(0.28, 1.87, -0.02);
   beaconDome.userData.noCastShadow = true;
@@ -1309,10 +1310,10 @@ export function attachSurvivorGear(survivor: THREE.Group): SurvivorGearRig {
   const batonGroup = new THREE.Group();
   const batonBodyMat = mat(0x273240, 0.36, 0.74);
   const batonGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xe6fdff,
-    emissive: 0x4ef2ff,
-    emissiveIntensity: 3.0,
-    roughness: 0.12,
+    color: 0xe8faf4,
+    emissive: 0x76d6c2,
+    emissiveIntensity: 0.65,
+    roughness: 0.32,
   });
   const batonGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.26, 10), mat(0x1b222b, 0.72));
   batonGrip.position.y = 0.08;
@@ -1399,10 +1400,10 @@ export function attachSurvivorGear(survivor: THREE.Group): SurvivorGearRig {
   const teslaSuitGroup = new THREE.Group();
   const teslaDark = mat(0x212d42, 0.3, 0.76);
   const teslaGlow = new THREE.MeshStandardMaterial({
-    color: 0xe6fdff,
-    emissive: 0x4ef5ff,
-    emissiveIntensity: 2.7,
-    roughness: 0.14,
+    color: 0xe8faf4,
+    emissive: 0x76d6c2,
+    emissiveIntensity: 0.65,
+    roughness: 0.32,
   });
   const teslaChest = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.44, 0.56, 3, 0.08), teslaDark);
   teslaChest.position.y = 0.54;
@@ -1419,13 +1420,13 @@ export function attachSurvivorGear(survivor: THREE.Group): SurvivorGearRig {
   const teslaVisor = new THREE.Mesh(
     new THREE.CylinderGeometry(0.358, 0.358, 0.2, 16, 1, true, -0.82, 1.64),
     new THREE.MeshStandardMaterial({
-      color: 0x9cf7ff,
-      emissive: 0x4ef5ff,
-      emissiveIntensity: 0.85,
+      color: 0xccf4f2,
+      emissive: 0x76d6c2,
+      emissiveIntensity: 0.35,
       transparent: true,
       opacity: 0.44,
-      roughness: 0.08,
-      metalness: 0.2,
+      roughness: 0.18,
+      metalness: 0.1,
       side: THREE.DoubleSide,
     })
   );
@@ -1680,8 +1681,8 @@ export function createZombieCombatOverlay(): ZombieCombatOverlay {
   const starMat = new THREE.MeshStandardMaterial({
     color: 0xfff4b0,
     emissive: 0xffd24d,
-    emissiveIntensity: 2.6,
-    roughness: 0.18,
+    emissiveIntensity: 0.65,
+    roughness: 0.32,
   });
   for (let i = 0; i < 3; i++) {
     const ang = (i / 3) * Math.PI * 2;

@@ -116,12 +116,12 @@ export class DecorationRenderer {
       const { ringGeo, fillGeo, hitGeo } = getCategoryGeos(slot);
 
       const ringMat = new THREE.MeshStandardMaterial({
-        color: 0x9ef4ff,
-        emissive: 0x5ce2ff,
-        emissiveIntensity: 2.1,
+        color: 0x67cba5,
+        emissive: 0x42a580,
+        emissiveIntensity: 0.45,
         transparent: true,
-        opacity: 0.9,
-        roughness: 0.2,
+        opacity: 0.88,
+        roughness: 0.45,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -130,9 +130,9 @@ export class DecorationRenderer {
       ringMesh.receiveShadow = false;
 
       const fillMat = new THREE.MeshBasicMaterial({
-        color: 0x6ee8ff,
+        color: 0x8fe0c2,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -349,26 +349,26 @@ export class DecorationRenderer {
         const hasDecor = rec.builtDecorId !== null;
 
         if (isSelected) {
-          rec.ringMat.color.setHex(0xfff1a6);
-          rec.ringMat.emissive.setHex(0xffd24d);
-          rec.ringMat.emissiveIntensity = 3.2;
-          rec.ringMat.opacity = 0.98;
-          rec.fillMat.color.setHex(0xffd65c);
-          rec.fillMat.opacity = 0.26;
+          rec.ringMat.color.setHex(0xf6ca54);
+          rec.ringMat.emissive.setHex(0xe5ad2e);
+          rec.ringMat.emissiveIntensity = 0.72;
+          rec.ringMat.opacity = 0.96;
+          rec.fillMat.color.setHex(0xf6ca54);
+          rec.fillMat.opacity = 0.24;
         } else if (hasDecor) {
-          rec.ringMat.color.setHex(0xffe1a8);
-          rec.ringMat.emissive.setHex(0xffb444);
-          rec.ringMat.emissiveIntensity = 2.0;
-          rec.ringMat.opacity = 0.85;
-          rec.fillMat.color.setHex(0xffc363);
-          rec.fillMat.opacity = 0.12;
-        } else {
-          rec.ringMat.color.setHex(0xb8f6ff);
-          rec.ringMat.emissive.setHex(0x52e0ff);
-          rec.ringMat.emissiveIntensity = 2.1;
-          rec.ringMat.opacity = 0.85;
-          rec.fillMat.color.setHex(0x66e8ff);
+          rec.ringMat.color.setHex(0xf2b979);
+          rec.ringMat.emissive.setHex(0xd9924c);
+          rec.ringMat.emissiveIntensity = 0.48;
+          rec.ringMat.opacity = 0.84;
+          rec.fillMat.color.setHex(0xf6c98e);
           rec.fillMat.opacity = 0.14;
+        } else {
+          rec.ringMat.color.setHex(0x67cba5);
+          rec.ringMat.emissive.setHex(0x42a580);
+          rec.ringMat.emissiveIntensity = 0.45;
+          rec.ringMat.opacity = 0.86;
+          rec.fillMat.color.setHex(0x8fe0c2);
+          rec.fillMat.opacity = 0.16;
         }
 
         const slotTarget: DecorHitTarget = {

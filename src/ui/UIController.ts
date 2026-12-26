@@ -1416,7 +1416,7 @@ export class UIController {
         id: 'home_gate',
         icon: '⛰️',
         label: '回堡垒',
-        glowHex: '#ffca63',
+        glowHex: '#e6b340',
         title: '⛰️ 上山盘山道口 — 推车回到道口按 E 或点击沿盘山道返回山顶安全屋',
         popStep: 1,
       },
@@ -1432,7 +1432,7 @@ export class UIController {
         id: 'plaza',
         icon: '🏮',
         label: '夜市广场',
-        glowHex: '#ff8a5c',
+        glowHex: '#e88462',
         title: '🏮 老街夜市小广场 — 东南角露天夜市热锅小吃摊与应急百货摊位',
         popStep: SHOP_BUILDINGS.length + 2,
       },
@@ -1449,7 +1449,6 @@ export class UIController {
       const dot = document.createElement('span');
       dot.className = 'room-glow-dot';
       dot.style.background = loc.glowHex;
-      dot.style.boxShadow = `0 0 8px ${loc.glowHex}`;
 
       const label = document.createElement('span');
       label.textContent = `${loc.icon} ${loc.label}`;
@@ -1489,7 +1488,6 @@ export class UIController {
         const dot = document.createElement('span');
         dot.className = 'room-glow-dot';
         dot.style.background = glowHex;
-        dot.style.boxShadow = `0 0 8px ${glowHex}`;
 
         const label = document.createElement('span');
         if (roomId === 'front_yard') {
@@ -1517,7 +1515,7 @@ export class UIController {
       const enterDoorBtn = document.createElement('button');
       enterDoorBtn.type = 'button';
       enterDoorBtn.className = 'room-nav-pill yard-enter-pill';
-      enterDoorBtn.style.setProperty('--room-glow', '#ffba52');
+      enterDoorBtn.style.setProperty('--room-glow', '#e6a640');
       enterDoorBtn.title = '🚪 推开装甲正门并掀开屋顶，直接进入 1F+2F 安全屋室内生活层';
       enterDoorBtn.innerHTML = '<span>🏠 堡垒正门</span>';
       enterDoorBtn.addEventListener('click', (e) => {
@@ -1564,7 +1562,6 @@ export class UIController {
       const dot = document.createElement('span');
       dot.className = 'room-glow-dot';
       dot.style.background = room.glowHex;
-      dot.style.boxShadow = `0 0 8px ${room.glowHex}`;
 
       const label = document.createElement('span');
       label.textContent = room.shortName;
@@ -2552,7 +2549,7 @@ export class UIController {
           <span class="gear-status-chip">🛡️ 护盾 ${shieldText}</span>
           <span class="gear-status-chip">⏰ 发条闹钟 ×${alarmCount}</span>
         </div>
-        <span style="font-size:11px;color:#b8c2cf;">商业街内可随时现金或易物购置并立刻换装</span>
+        <span style="font-size:11px;color:#5f6b7a;">商业街内可随时现金或易物购置并立刻换装</span>
       `;
     }
 
@@ -2698,10 +2695,10 @@ export class UIController {
     const needsRepair = equippedArmorDef.maxShield > 0 && state.armorShield < equippedArmorDef.maxShield;
     let repairHtml = '';
     if (equippedArmorDef.maxShield <= 0) {
-      repairHtml = `<span style="color:#b8c2cf;">🛡️ 当前穿着便服 · 商业街按 <kbd>Space</kbd> 也可触发完美弹反</span>`;
+      repairHtml = `<span style="color:#5f6b7a;">🛡️ 当前穿着便服 · 商业街按 <kbd>Space</kbd> 也可触发完美弹反</span>`;
     } else if (!needsRepair) {
       repairHtml = `
-        <span style="color:#a8ffd2;">🛡️ 【${equippedArmorDef.shortName}】护盾满格（${state.armorShield}/${equippedArmorDef.maxShield}）</span>
+        <span style="color:#1d7d57;">🛡️ 【${equippedArmorDef.shortName}】护盾满格（${state.armorShield}/${equippedArmorDef.maxShield}）</span>
         <button id="btn-unequip-armor" type="button" class="px-btn px-btn-sm px-btn-subtle" title="脱下当前防暴护甲，换回轻松便服">🧥 脱下防装</button>
       `;
     } else {
@@ -3773,7 +3770,7 @@ export class UIController {
 
     if (state.phase === 'pre' || !targetId) {
       const firstDef = DISASTER_MAP.blizzard;
-      this.elWeatherCurrentCard.style.setProperty('--disaster-accent', '#8be6ff');
+      this.elWeatherCurrentCard.style.setProperty('--disaster-accent', '#5ca8d6');
       this.elWeatherCurrentCard.innerHTML = `
         <div class="weather-card-top">
           <div class="weather-card-title-col">
@@ -3928,7 +3925,7 @@ export class UIController {
         info.settlement.headline,
         info.settlement.summary,
         extraText,
-        info.settlement.passed ? '#ffd45e' : settledDef.accentHex
+        info.settlement.passed ? '#f6ca54' : settledDef.accentHex
       );
 
       if (info.settlement.passed) {
@@ -4120,7 +4117,7 @@ export class UIController {
       <div class="codex-estate-pills">
         <div
           class="codex-estate-pill${farmSum.ripeCount > 0 || state.farmCanopyClosed ? ' is-active' : ''}"
-          style="--estate-accent: #8ef27b"
+          style="--estate-accent: #56b882"
           title="前院露天菜地：已种 ${farmSum.plantedCount}/${FARM_PLOT_DEFS.length} 块，成熟 ${farmSum.ripeCount} 块，${canopyText}"
         >
           <span class="codex-estate-pill-label">🌻 前院菜地</span>
@@ -4129,7 +4126,7 @@ export class UIController {
         </div>
         <div
           class="codex-estate-pill${state.dogFedToday ? ' is-active' : ''}"
-          style="--estate-accent: #ffca63"
+          style="--estate-accent: #e6b340"
           title="护院柴犬「${GUARD_DOG_INFO.name}」：${dogStatusText}（${dogMetaText}）"
         >
           <span class="codex-estate-pill-label">🐕 护院阿柴</span>
@@ -4138,7 +4135,7 @@ export class UIController {
         </div>
         <div
           class="codex-estate-pill${state.pondCaughtSpecies.length > 0 ? ' is-active' : ''}"
-          style="--estate-accent: #6ce8ff"
+          style="--estate-accent: #5baad6"
           title="后院山泉池塘：已集齐 ${state.pondCaughtSpecies.length}/${POND_CATCHES.length} 种渔获图鉴，累计钓获 ${state.pondTotalCatches} 尾"
         >
           <span class="codex-estate-pill-label">🎣 山泉池塘</span>
@@ -4147,7 +4144,7 @@ export class UIController {
         </div>
         <div
           class="codex-estate-pill${gardenSum.bloomingCount > 0 ? ' is-active' : ''}"
-          style="--estate-accent: #ff9fd2"
+          style="--estate-accent: #e07aa0"
           title="后院园林盆栽：盛放 ${gardenSum.bloomingCount}/${GARDEN_SLOT_DEFS.length} 处，提供常驻 +${gardenSum.cozyBonus} 温馨度"
         >
           <span class="codex-estate-pill-label">🌸 园林盆栽</span>
@@ -4156,7 +4153,7 @@ export class UIController {
         </div>
         <div
           class="codex-estate-pill${outdoorPlaced > 0 ? ' is-active' : ''}"
-          style="--estate-accent: #6ef0b4"
+          style="--estate-accent: #53b896"
           title="山顶前后院户外装潢：已摆放 ${outdoorPlaced}/${outdoorSlots.length} 处庭院家具与摆件"
         >
           <span class="codex-estate-pill-label">🛋️ 庭院装潢</span>
@@ -4269,7 +4266,7 @@ export class UIController {
     title: string,
     desc: string,
     extra?: string,
-    accentHex = '#ffca63'
+    accentHex = '#f6ca54'
   ): void {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
