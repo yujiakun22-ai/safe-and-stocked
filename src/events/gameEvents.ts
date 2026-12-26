@@ -69,6 +69,9 @@ type EventMap = {
   'quality-changed': GraphicsQuality;
   'toggle-perf-hud': boolean | undefined;
   'perf-stats': PerfStats;
+  'open-farm-modal': string | undefined;
+  'farm-changed': { plotId?: string; action: 'plant' | 'water' | 'harvest' | 'canopy' };
+  'dog-interacted': { action: 'pet' | 'feed' };
 };
 
 type Handler<T> = (payload: T) => void;

@@ -29,6 +29,13 @@ import {
   type SafeHouseZone,
 } from '../data/rooms';
 import {
+  FARM_CROPS,
+  FARM_CROP_MAP,
+  FARM_PLOT_DEFS,
+  GUARD_DOG_INFO,
+  type FarmCropId,
+} from '../data/yard';
+import {
   gameEvents,
   type CombatHudState,
   type DayAdvancePayload,
@@ -98,6 +105,13 @@ const INTERACT_LABELS: Record<DecorInteractionKind, string> = {
   telescope: '🔭 露台观景',
 };
 
+const FARM_YIELD_SHORT_NAMES: Partial<Record<ItemId, string>> = {
+  hydro_veggies: '生菜',
+  fresh_strawberry: '草莓',
+  rice_sack: '大米',
+  hotpot_base: '牛油底料',
+};
+
 const QUALITY_CYCLE: GraphicsQuality[] = ['balanced', 'low', 'ultra'];
 
 const QUALITY_LABELS: Record<GraphicsQuality, string> = {
@@ -118,6 +132,9 @@ export class UIController {
   private inspectorTabsBuilt = false;
   private modalLocked = false;
   private gearClosedAt = 0;
+  private farmClosedAt = 0;
+  private selectedCropId: FarmCropId = 'lettuce';
+  private focusedFarmPlotId: string | null = null;
   private activeToasts: ActiveToast[] = [];
   private combatHudState: CombatHudState = {
     attackCdRatio: 0,
@@ -234,6 +251,10 @@ export class UIController {
   private elGearWeaponsGrid = document.getElementById('gear-weapons-grid')!;
   private elGearArmorsGrid = document.getElementById('gear-armors-grid')!;
   private elGearModalFooter = document.getElementById('gear-modal-footer')!;
+  private elFarmModal = document.getElementById('farm-modal')!;
+  private elFarmStatusLine = document.getElementById('farm-status-line')!;
+  private elFarmModalBody = document.getElementById('farm-modal-body')!;
+  private elBtnCloseFarm = document.getElementById('btn-close-farm') as HTMLButtonElement;
   private elResetConfirmModal = document.getElementById('reset-confirm-modal')!;
 
   private elContextHint = document.getElementById('context-hint-text')!;
@@ -301,6 +322,9 @@ export class UIController {
       if (!this.elGearModal.classList.contains('hidden')) {
         this.renderGearModal();
       }
+      if (!this.elFarmModal.classList.contains('hidden')) {
+        this.renderFarmModal();
+      }
     });
 
     gameEvents.on('textures-ready', () => {
@@ -328,6 +352,11 @@ export class UIController {
     gameEvents.on('open-gear-shop', () => {
       if (performance.now() - this.gearClosedAt < 80) return;
       this.openGearModal();
+    });
+
+    gameEvents.on('open-farm-modal', (focusPlotId) => {
+      if (performance.now() - this.farmClosedAt < 80) return;
+      this.openFarmModal(focusPlotId);
     });
 
     gameEvents.on('combat-hud-state', (hudState) => {
@@ -445,6 +474,7 @@ export class UIController {
       !this.elWeatherModal.classList.contains('hidden') ||
       !this.elRoomEventModal.classList.contains('hidden') ||
       !this.elGearModal.classList.contains('hidden') ||
+      !this.elFarmModal.classList.contains('hidden') ||
       !this.elResetConfirmModal.classList.contains('hidden') ||
       !this.elDayBanner.classList.contains('hidden')
     );
@@ -488,6 +518,13 @@ export class UIController {
     this.elGearModal.addEventListener('click', (e) => {
       if (e.target === this.elGearModal) {
         this.closeGearModal();
+      }
+    });
+
+    this.elBtnCloseFarm.addEventListener('click', () => this.closeFarmModal());
+    this.elFarmModal.addEventListener('click', (e) => {
+      if (e.target === this.elFarmModal) {
+        this.closeFarmModal();
       }
     });
 
@@ -751,6 +788,8 @@ export class UIController {
       } else if (e.key === 'Escape') {
         if (!this.elRoomEventModal.classList.contains('hidden')) {
           this.closeRoomEventModal();
+        } else if (!this.elFarmModal.classList.contains('hidden')) {
+          this.closeFarmModal();
         } else if (!this.elGearModal.classList.contains('hidden')) {
           this.closeGearModal();
         } else if (!this.elWeatherModal.classList.contains('hidden')) {
@@ -1013,6 +1052,7 @@ export class UIController {
         : '发条闹钟已用完：按 Q 扔应急小石子（2.2s 短距引怪，可在五金装备铺 ¥120 补给 3 连包）';
 
     this.updateSceneBadge(state);
+    this.updateYardFarmNavPill();
     this.elBtnTravel.textContent = inHome
       ? isApoc
         ? '⚠️ 下山零元购'
@@ -1025,6 +1065,9 @@ export class UIController {
     }
     if (!inHome && !this.elRoomEventModal.classList.contains('hidden')) {
       this.closeRoomEventModal();
+    }
+    if (!inHome && !this.elFarmModal.classList.contains('hidden')) {
+      this.closeFarmModal();
     }
   }
 
@@ -1346,6 +1389,9 @@ export class UIController {
         dot.style.boxShadow = `0 0 8px ${glowHex}`;
 
         const label = document.createElement('span');
+        if (roomId === 'front_yard') {
+          label.className = 'yard-farm-pill-label';
+        }
         label.textContent = labelText;
 
         btn.append(dot, label);
@@ -1354,6 +1400,9 @@ export class UIController {
           sfx.playPop(popIdx);
           this.setActiveRoomPill(roomId);
           gameEvents.emit('focus-room', roomId);
+          if (roomId === 'front_yard') {
+            this.openFarmModal();
+          }
         });
         return btn;
       };
@@ -1390,6 +1439,7 @@ export class UIController {
       );
 
       this.updateRoomPillHighlights();
+      this.updateYardFarmNavPill();
       return;
     }
 
@@ -1491,6 +1541,7 @@ export class UIController {
     }
 
     this.updateZoneFloorHighlights();
+    this.updateYardFarmNavPill();
     this.updateSceneBadge(gameStore.getState());
   }
 
@@ -1562,6 +1613,8 @@ export class UIController {
       this.elCodexModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
       this.elGearModal.classList.add('hidden');
+      this.elFarmModal.classList.add('hidden');
+      this.focusedFarmPlotId = null;
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.syncModalLockState();
@@ -2019,6 +2072,8 @@ export class UIController {
       this.elCodexModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
       this.elGearModal.classList.add('hidden');
+      this.elFarmModal.classList.add('hidden');
+      this.focusedFarmPlotId = null;
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elPhoneModal.classList.remove('hidden');
@@ -2206,6 +2261,8 @@ export class UIController {
       this.elPhoneModal.classList.add('hidden');
       this.elWeatherModal.classList.add('hidden');
       this.elGearModal.classList.add('hidden');
+      this.elFarmModal.classList.add('hidden');
+      this.focusedFarmPlotId = null;
       this.elResetConfirmModal.classList.add('hidden');
       this.closeRoomEventModal();
       this.elCodexModal.classList.remove('hidden');
@@ -2220,6 +2277,8 @@ export class UIController {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elGearModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
     sfx.playOpenFridge();
@@ -2246,6 +2305,8 @@ export class UIController {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.closeRoomEventModal();
     sfx.playOpenFridge();
@@ -2523,11 +2584,479 @@ export class UIController {
     });
   }
 
+  private updateYardFarmNavPill(): void {
+    if (this.navSceneMode !== 'SafeHouseScene') return;
+    const summary = gameStore.getFarmSummary();
+    const hasRipe = summary.ripeCount > 0;
+    const isYardMode = this.activeFloor === 'ground' && this.activeZone === 'yard';
+
+    const yardFarmPill = this.elNavRoomsGroup?.querySelector<HTMLButtonElement>(
+      '.room-nav-pill[data-room="front_yard"]'
+    );
+    if (yardFarmPill) {
+      const labelEl = yardFarmPill.querySelector<HTMLSpanElement>('.yard-farm-pill-label');
+      if (labelEl) {
+        labelEl.textContent = hasRipe ? `🌻 前院菜地·${summary.ripeCount}熟` : '🌻 前院菜地';
+      }
+      yardFarmPill.classList.toggle('has-ripe', hasRipe);
+      yardFarmPill.title = hasRipe
+        ? `🌻 山顶前院菜地 — 有 ${summary.ripeCount} 块作物已成熟可采摘（待浇水 ${summary.dryCount} 块），点击聚焦并打开前院农田管理`
+        : `🌻 山顶前院菜地 — 已种 ${summary.plantedCount}/6 块（待浇水 ${summary.dryCount} 块），点击聚焦并打开前院农田管理`;
+    }
+
+    const frontZonePill = this.elRoomNavBar.querySelector<HTMLButtonElement>(
+      '.zone-pill[data-zone="front_yard"]'
+    );
+    if (frontZonePill) {
+      const labelEl = frontZonePill.querySelector<HTMLSpanElement>('span');
+      const showIndoorBadge = hasRipe && !isYardMode;
+      if (labelEl) {
+        labelEl.textContent = showIndoorBadge ? `🌻 前院·${summary.ripeCount}熟` : '🌻 前院';
+      }
+      frontZonePill.classList.toggle('has-ripe', showIndoorBadge);
+    }
+  }
+
+  private openFarmModal(focusPlotId?: string): void {
+    if (!this.elDayBanner.classList.contains('hidden')) return;
+    if (this.decorMode) {
+      gameEvents.emit('toggle-decor-mode', false);
+    }
+    this.elPhoneModal.classList.add('hidden');
+    this.elCodexModal.classList.add('hidden');
+    this.elWeatherModal.classList.add('hidden');
+    this.elGearModal.classList.add('hidden');
+    this.elResetConfirmModal.classList.add('hidden');
+    this.closeRoomEventModal();
+
+    this.focusedFarmPlotId = focusPlotId ?? null;
+    sfx.playOpenFridge();
+    this.elFarmModal.classList.remove('hidden');
+    this.renderFarmModal();
+    this.syncModalLockState();
+  }
+
+  private closeFarmModal(): void {
+    if (this.elFarmModal.classList.contains('hidden')) return;
+    this.farmClosedAt = performance.now();
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
+    this.syncModalLockState();
+  }
+
+  private renderFarmModal(): void {
+    const state = gameStore.getState();
+    const isApoc = state.phase === 'apocalypse';
+    const weather = gameStore.getWeatherVisualMode();
+    const summary = gameStore.getFarmSummary();
+    const selectedCrop = FARM_CROP_MAP[this.selectedCropId] ?? FARM_CROPS[0];
+
+    this.elFarmStatusLine.textContent = `已种 ${summary.plantedCount}/6 块 · ✨ 可采摘 ${summary.ripeCount} 块 · 💧 待浇水 ${summary.dryCount} 块 · ${
+      isApoc ? '末日自留种子免费播种' : `现金 ¥${state.cash.toLocaleString('zh-CN')}`
+    }`;
+
+    // 1. Weather Crop Hint & Quick Action Bar
+    let weatherHintText: string;
+    let weatherTone: 'rain' | 'protected' | 'danger' | 'bonus' | 'clear';
+    if (weather === 'rain_calm') {
+      weatherHintText = '🌧️ 细雨天然灌溉中（已种菜畦自动湿润）';
+      weatherTone = 'rain';
+    } else if (weather === 'blizzard' || weather === 'acid_rain') {
+      if (state.farmCanopyClosed) {
+        weatherHintText = '🛡️ 保温防雨棚已开启（极端天气照常生长）';
+        weatherTone = 'protected';
+      } else {
+        weatherHintText = '⚠️ 极端天气：建议开启保温棚防停长';
+        weatherTone = 'danger';
+      }
+    } else if (weather === 'drought') {
+      weatherHintText = '☀️ 干旱晴日：浇水收获享 +1 额外丰收！';
+      weatherTone = 'bonus';
+    } else {
+      weatherHintText = '🌤️ 山顶阳光充足，浇水后次日茁壮成长';
+      weatherTone = 'clear';
+    }
+
+    const severeWeatherOpen = !state.farmCanopyClosed && (weather === 'blizzard' || weather === 'acid_rain');
+
+    // 2. Seed Selector Cards HTML
+    const seedsHtml = FARM_CROPS.map((crop) => {
+      const isSelected = crop.id === selectedCrop.id;
+      const yieldShort = FARM_YIELD_SHORT_NAMES[crop.yieldItemId] ?? ITEM_MAP[crop.yieldItemId]?.name ?? crop.shortName;
+      const priceLabel = isApoc ? '免费' : `¥${crop.seedPrice}`;
+      const canAfford = isApoc || state.cash >= crop.seedPrice;
+      return `
+        <button
+          type="button"
+          class="farm-seed-card${isSelected ? ' is-selected' : ''}${canAfford ? '' : ' is-unaffordable'}"
+          data-seed-id="${crop.id}"
+          style="--crop-accent: ${crop.accentHex}"
+          title="${crop.icon} ${crop.name} — ${crop.description}"
+        >
+          <div class="farm-seed-top">
+            <span class="farm-seed-icon">${crop.icon}</span>
+            <span class="farm-seed-price${isApoc ? ' is-free' : ''}">${priceLabel}</span>
+          </div>
+          <div class="farm-seed-name">${crop.name}</div>
+          <div class="farm-seed-meta">
+            <span>⏱️ ${crop.growDays}天</span>
+            <span>产出×${crop.yieldQty} ${yieldShort}</span>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    // 3. 2×3 Raised Farm Bed Grid HTML
+    const plotsHtml = FARM_PLOT_DEFS.map((plotDef) => {
+      const plot = state.farmPlots.find((p) => p.id === plotDef.id) ?? {
+        id: plotDef.id,
+        cropId: null,
+        stage: 0 as const,
+        wateredToday: false,
+        progressDays: 0,
+      };
+      const crop = plot.cropId ? FARM_CROP_MAP[plot.cropId] : null;
+      const isEmpty = !crop || plot.stage === 0;
+      const isRipe = Boolean(crop && plot.stage >= 3);
+      const isFocused = this.focusedFarmPlotId === plotDef.id;
+      const accentHex = crop ? crop.accentHex : selectedCrop.accentHex;
+
+      let stageBadgeText = '空地';
+      let stageBadgeClass = 'stage-empty';
+      if (crop) {
+        if (plot.stage >= 3) {
+          stageBadgeText = '✨ 已成熟!';
+          stageBadgeClass = 'stage-ripe';
+        } else if (plot.stage === 2) {
+          stageBadgeText = '🌿 成长中';
+          stageBadgeClass = 'stage-growing';
+        } else {
+          stageBadgeText = '🌱 幼苗';
+          stageBadgeClass = 'stage-sprout';
+        }
+      }
+
+      let bodyHtml = '';
+      let actionHtml = '';
+
+      if (isEmpty) {
+        const seedCost = isApoc ? 0 : selectedCrop.seedPrice;
+        const canAfford = seedCost === 0 || state.cash >= seedCost;
+        bodyHtml = `
+          <div class="farm-plot-main is-empty">
+            <span class="farm-plot-crop-icon">🪴</span>
+            <div class="farm-plot-crop-info">
+              <div class="farm-plot-crop-name">肥沃黑土 · 可播种</div>
+              <div class="farm-plot-chips">
+                <span class="farm-plot-chip">待播：${selectedCrop.icon} ${selectedCrop.shortName}</span>
+                <span class="farm-plot-chip">${seedCost > 0 ? `¥${seedCost}` : '免费自留'}</span>
+              </div>
+            </div>
+          </div>
+          <div class="farm-plot-progress-track">
+            <div class="farm-plot-progress-bar" style="width: 0%"></div>
+          </div>
+        `;
+        actionHtml = `
+          <button
+            type="button"
+            class="px-btn px-btn-sm farm-plot-btn farm-btn-plant${canAfford ? '' : ' unaffordable'}"
+            data-plot-act="plant"
+            data-plot-id="${plotDef.id}"
+            title="在${plotDef.label}播下【${selectedCrop.name}】（${seedCost > 0 ? `消耗 ¥${seedCost}` : '末日免费'}）"
+          >
+            🌱 播下【${selectedCrop.shortName}】
+          </button>
+        `;
+      } else if (crop) {
+        const curDays = isRipe ? crop.growDays : Math.min(plot.progressDays, crop.growDays);
+        const pct = isRipe ? 100 : Math.max(18, Math.round((curDays / Math.max(1, crop.growDays)) * 100));
+        const moistureChip = isRipe
+          ? weather === 'drought'
+            ? `<span class="farm-plot-chip is-bonus">☀️ 干旱+1丰收</span>`
+            : `<span class="farm-plot-chip is-ripe-chip">✨ 可采摘</span>`
+          : plot.wateredToday
+            ? `<span class="farm-plot-chip is-watered">💧 已浇水</span>`
+            : `<span class="farm-plot-chip is-dry">⏳ 待浇水</span>`;
+
+        bodyHtml = `
+          <div class="farm-plot-main">
+            <span class="farm-plot-crop-icon">${crop.icon}</span>
+            <div class="farm-plot-crop-info">
+              <div class="farm-plot-crop-name">${crop.name}</div>
+              <div class="farm-plot-chips">
+                ${moistureChip}
+                <span class="farm-plot-chip">${curDays}/${crop.growDays} 天</span>
+              </div>
+            </div>
+          </div>
+          <div class="farm-plot-progress-track">
+            <div class="farm-plot-progress-bar${isRipe ? ' is-ripe' : ''}" style="width: ${pct}%"></div>
+          </div>
+        `;
+
+        if (isRipe) {
+          actionHtml = `
+            <button
+              type="button"
+              class="px-btn px-btn-gold px-btn-sm farm-plot-btn farm-btn-harvest"
+              data-plot-act="harvest"
+              data-plot-id="${plotDef.id}"
+              title="采摘${plotDef.label}的【${crop.name}】（收获 ×${crop.yieldQty + (weather === 'drought' ? 1 : 0)}）"
+            >
+              🧺 立即采摘
+            </button>
+          `;
+        } else if (!plot.wateredToday) {
+          actionHtml = `
+            <button
+              type="button"
+              class="px-btn px-btn-sm farm-plot-btn farm-btn-water"
+              data-plot-act="water"
+              data-plot-id="${plotDef.id}"
+              title="给${plotDef.label}浇足山泉水"
+            >
+              💧 浇水
+            </button>
+          `;
+        } else {
+          actionHtml = `
+            <button
+              type="button"
+              class="px-btn px-btn-sm farm-plot-btn farm-btn-watered"
+              disabled
+            >
+              💧 今日已浇水 · 待次日成长
+            </button>
+          `;
+        }
+      }
+
+      return `
+        <div
+          class="farm-plot-card${isRipe ? ' is-ripe' : ''}${isFocused ? ' is-focused' : ''}${isEmpty ? ' is-empty' : ''}"
+          style="--crop-accent: ${accentHex}"
+          data-plot-id="${plotDef.id}"
+        >
+          <div class="farm-plot-head">
+            <span class="farm-plot-label">${plotDef.label}${isFocused ? ' · 当前' : ''}</span>
+            <span class="farm-stage-badge ${stageBadgeClass}">${stageBadgeText}</span>
+          </div>
+          ${bodyHtml}
+          ${actionHtml}
+        </div>
+      `;
+    }).join('');
+
+    // 4. Bottom Cozy Guard Dog Card HTML
+    const dogPetStatusHtml = state.dogPettedToday
+      ? '<span class="farm-dog-chip is-active">❤️ 今日已摸头夸奖</span>'
+      : '<span class="farm-dog-chip">🐾 今日未摸头（可获 +4% 心情）</span>';
+    const dogGuardStatusHtml = state.dogFedToday
+      ? '<span class="farm-dog-chip is-buff">🛡️ 看家护门减伤 50% Buff 生效中</span>'
+      : '<span class="farm-dog-chip">🥣 未加餐 · 喂食激活今夜护门减伤 50%</span>';
+
+    this.elFarmModalBody.innerHTML = `
+      <div class="farm-toolbar">
+        <div class="farm-weather-badge is-${weatherTone}">${weatherHintText}</div>
+        <div class="farm-toolbar-actions">
+          <button
+            id="btn-farm-water-all"
+            type="button"
+            class="px-btn px-btn-sm farm-btn-water"
+            ${summary.dryCount === 0 ? 'disabled' : ''}
+            title="一键为所有待浇水的已种菜畦浇透山泉水"
+          >
+            💧 一键全部浇水${summary.dryCount > 0 ? ` (${summary.dryCount})` : ''}
+          </button>
+          <button
+            id="btn-farm-harvest-all"
+            type="button"
+            class="px-btn px-btn-sm${summary.ripeCount > 0 ? ' px-btn-gold farm-btn-harvest' : ''}"
+            ${summary.ripeCount === 0 ? 'disabled' : ''}
+            title="一键采摘全部已成熟作物并自动入库"
+          >
+            🧺 一键全部采摘${summary.ripeCount > 0 ? ` (${summary.ripeCount})` : ''}
+          </button>
+          <button
+            id="btn-farm-canopy"
+            type="button"
+            class="px-btn px-btn-sm farm-btn-canopy${state.farmCanopyClosed ? ' is-closed' : ''}${severeWeatherOpen ? ' is-urgent' : ''}"
+            title="暴雪或酸雨天拉起透明保温防雨棚，保证露天菜地照常生长"
+          >
+            ${state.farmCanopyClosed ? '🛡️ 收起保温防雨棚' : '🛡️ 开启保温防雨棚'}
+          </button>
+        </div>
+      </div>
+
+      <section class="farm-section">
+        <div class="farm-section-head">
+          <span class="farm-section-title">🌱 选择播种种子</span>
+          <span class="farm-section-hint">${selectedCrop.icon} ${selectedCrop.description}</span>
+        </div>
+        <div class="farm-seed-grid">${seedsHtml}</div>
+      </section>
+
+      <section class="farm-section">
+        <div class="farm-section-head">
+          <span class="farm-section-title">🪴 露天原木菜畦（2×3 种植区）</span>
+          <span class="farm-section-hint">点击空地一键播种当前所选种子 · 浇水后睡一觉次日成长</span>
+        </div>
+        <div class="farm-plot-grid">${plotsHtml}</div>
+      </section>
+
+      <section class="farm-dog-card${state.dogFedToday ? ' is-guarded' : ''}">
+        <div class="farm-dog-left">
+          <div class="farm-dog-avatar" aria-hidden="true">🐕</div>
+          <div class="farm-dog-info">
+            <div class="farm-dog-title">守护柴犬 · ${GUARD_DOG_INFO.name}</div>
+            <div class="farm-dog-chips">
+              ${dogPetStatusHtml}
+              ${dogGuardStatusHtml}
+            </div>
+          </div>
+        </div>
+        <div class="farm-dog-actions">
+          <button
+            id="btn-dog-pet"
+            type="button"
+            class="px-btn px-btn-sm farm-btn-dog-pet"
+            ${state.dogPettedToday ? 'disabled' : ''}
+            title="摸头夸奖阿柴，每天首次提升幸福度 +4%"
+          >
+            ${state.dogPettedToday ? '✓ 今日已摸头' : '🖐️ 摸头夸奖 (+4%心情)'}
+          </button>
+          <button
+            id="btn-dog-feed"
+            type="button"
+            class="px-btn px-btn-sm ${state.dogFedToday ? 'shop-btn-owned' : 'px-btn-warm'}"
+            ${state.dogFedToday ? 'disabled' : ''}
+            title="优先投喂库存罐头/猫粮/肉食（+¥75），无库存则免费喂热乎狗粮（+¥40），激活今夜装甲门损耗减半"
+          >
+            ${state.dogFedToday ? '✓ 护门减伤生效中' : '🦴 喂食加餐 (今夜护门减伤)'}
+          </button>
+        </div>
+      </section>
+    `;
+
+    // Bind quick action buttons
+    this.elFarmModalBody.querySelector('#btn-farm-water-all')?.addEventListener('click', () => {
+      const res = gameStore.waterAllFarmPlots();
+      if (res.ok) {
+        sfx.playWaterSplash();
+        gameEvents.emit('farm-changed', { action: 'water' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.msg);
+    });
+
+    this.elFarmModalBody.querySelector('#btn-farm-harvest-all')?.addEventListener('click', () => {
+      const res = gameStore.harvestAllFarmPlots();
+      if (res.ok) {
+        sfx.playFullChime();
+        gameEvents.emit('farm-changed', { action: 'harvest' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.msg);
+    });
+
+    this.elFarmModalBody.querySelector('#btn-farm-canopy')?.addEventListener('click', () => {
+      const res = gameStore.toggleFarmCanopy();
+      if (res.ok) {
+        sfx.playDecorPlace();
+        gameEvents.emit('farm-changed', { action: 'canopy' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.msg);
+    });
+
+    // Bind seed selector cards
+    this.elFarmModalBody.querySelectorAll<HTMLButtonElement>('.farm-seed-card[data-seed-id]').forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        const cropId = btn.dataset.seedId as FarmCropId | undefined;
+        if (!cropId || !(cropId in FARM_CROP_MAP)) return;
+        if (this.selectedCropId === cropId) return;
+        this.selectedCropId = cropId;
+        sfx.playPop((idx + 1) % 8);
+        this.renderFarmModal();
+      });
+    });
+
+    // Bind plot 1-click contextual buttons
+    this.elFarmModalBody.querySelectorAll<HTMLButtonElement>('button[data-plot-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.plotAct;
+        const plotId = btn.dataset.plotId;
+        if (!act || !plotId) return;
+
+        if (act === 'plant') {
+          const res = gameStore.plantFarmPlot(plotId, this.selectedCropId);
+          if (res.ok) {
+            this.focusedFarmPlotId = plotId;
+            sfx.playPlantSeed();
+            gameEvents.emit('farm-changed', { plotId, action: 'plant' });
+          } else {
+            sfx.playBonk();
+          }
+          this.showToast(res.msg);
+        } else if (act === 'water') {
+          const res = gameStore.waterFarmPlot(plotId);
+          if (res.ok) {
+            this.focusedFarmPlotId = plotId;
+            sfx.playWaterSplash();
+            gameEvents.emit('farm-changed', { plotId, action: 'water' });
+          } else {
+            sfx.playBonk();
+          }
+          this.showToast(res.msg);
+        } else if (act === 'harvest') {
+          const res = gameStore.harvestFarmPlot(plotId);
+          if (res.ok) {
+            this.focusedFarmPlotId = plotId;
+            sfx.playFullChime();
+            gameEvents.emit('farm-changed', { plotId, action: 'harvest' });
+          } else {
+            sfx.playBonk();
+          }
+          this.showToast(res.msg);
+        }
+      });
+    });
+
+    // Bind guard dog quick buttons
+    this.elFarmModalBody.querySelector('#btn-dog-pet')?.addEventListener('click', () => {
+      const res = gameStore.petGuardDog();
+      if (res.ok) {
+        sfx.playDogBark();
+        gameEvents.emit('dog-interacted', { action: 'pet' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.msg);
+    });
+
+    this.elFarmModalBody.querySelector('#btn-dog-feed')?.addEventListener('click', () => {
+      const res = gameStore.feedGuardDog();
+      if (res.ok) {
+        sfx.playDogBark();
+        gameEvents.emit('dog-interacted', { action: 'feed' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.msg);
+    });
+  }
+
   private openResetConfirmModal(): void {
     this.elPhoneModal.classList.add('hidden');
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
     this.elGearModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
     this.closeRoomEventModal();
     this.elResetConfirmModal.classList.remove('hidden');
     this.syncModalLockState();
@@ -2544,6 +3073,9 @@ export class UIController {
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
     this.elGearModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
+    this.selectedCropId = 'lettuce';
     this.elDayBanner.classList.add('hidden');
     this.closeRoomEventModal();
     if (this.decorMode) {
@@ -2779,6 +3311,8 @@ export class UIController {
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
     this.elGearModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
 
     const state = gameStore.getState();
@@ -2998,6 +3532,8 @@ export class UIController {
     this.elCodexModal.classList.add('hidden');
     this.elWeatherModal.classList.add('hidden');
     this.elGearModal.classList.add('hidden');
+    this.elFarmModal.classList.add('hidden');
+    this.focusedFarmPlotId = null;
     this.elResetConfirmModal.classList.add('hidden');
     this.activeRoomEventSource = null;
     this.elRoomEventModal.classList.add('hidden');

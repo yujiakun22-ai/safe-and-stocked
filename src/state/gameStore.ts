@@ -26,6 +26,15 @@ import {
 import { ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_MAP, type ShopId } from '../data/locations';
 import type { SafeHouseFloor, SafeHouseZone } from '../data/rooms';
+import {
+  FARM_CROP_MAP,
+  FARM_PLOT_DEFS,
+  FARM_PLOT_MAP,
+  GUARD_DOG_INFO,
+  createInitialFarmPlots,
+  type FarmCropId,
+  type FarmPlotState,
+} from '../data/yard';
 import type { DayAdvancePayload } from '../events/gameEvents';
 
 export type GamePhase = 'pre' | 'apocalypse';
@@ -112,6 +121,10 @@ export interface GameState {
   flippedBreakersToday: Record<string, boolean>;
   exploredZonesToday: Record<string, boolean>;
   clinicUsedToday: boolean;
+  farmPlots: FarmPlotState[];
+  farmCanopyClosed: boolean;
+  dogPettedToday: boolean;
+  dogFedToday: boolean;
   ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
   ownedArmors: ArmorId[];
@@ -311,6 +324,10 @@ function createInitialState(): GameState {
     flippedBreakersToday: {},
     exploredZonesToday: {},
     clinicUsedToday: false,
+    farmPlots: createInitialFarmPlots(),
+    farmCanopyClosed: false,
+    dogPettedToday: false,
+    dogFedToday: false,
     ownedWeapons: ['baseball_bat'],
     equippedWeapon: 'baseball_bat',
     ownedArmors: ['none'],
@@ -475,6 +492,39 @@ class GameStore {
       }
       if (typeof parsed.clinicUsedToday !== 'boolean') {
         parsed.clinicUsedToday = false;
+      }
+
+      if (!Array.isArray(parsed.farmPlots) || parsed.farmPlots.length !== FARM_PLOT_DEFS.length) {
+        parsed.farmPlots = createInitialFarmPlots();
+      } else {
+        parsed.farmPlots = FARM_PLOT_DEFS.map((def, idx) => {
+          const raw = parsed.farmPlots[idx];
+          const cropId = raw?.cropId && raw.cropId in FARM_CROP_MAP ? (raw.cropId as FarmCropId) : null;
+          const rawStage = typeof raw?.stage === 'number' ? Math.trunc(raw.stage) : 0;
+          const stage = (cropId ? Math.max(1, Math.min(3, rawStage || 1)) : 0) as 0 | 1 | 2 | 3;
+          const progressDays =
+            cropId && typeof raw?.progressDays === 'number' && Number.isFinite(raw.progressDays)
+              ? Math.max(0, Math.trunc(raw.progressDays))
+              : stage >= 3
+                ? FARM_CROP_MAP[cropId!]?.growDays ?? 1
+                : Math.max(0, stage - 1);
+          return {
+            id: def.id,
+            cropId,
+            stage,
+            wateredToday: Boolean(raw?.wateredToday),
+            progressDays,
+          };
+        });
+      }
+      if (typeof parsed.farmCanopyClosed !== 'boolean') {
+        parsed.farmCanopyClosed = false;
+      }
+      if (typeof parsed.dogPettedToday !== 'boolean') {
+        parsed.dogPettedToday = false;
+      }
+      if (typeof parsed.dogFedToday !== 'boolean') {
+        parsed.dogFedToday = false;
       }
 
       if (!parsed.shopShelfStocksToday || typeof parsed.shopShelfStocksToday !== 'object') {
@@ -2143,6 +2193,268 @@ class GameStore {
     };
   }
 
+  // ==================== PHASE 2: FRONT YARD FARMING & GUARD DOG ====================
+
+  public getFarmSummary(): { ripeCount: number; dryCount: number; plantedCount: number; emptyCount: number } {
+    let ripeCount = 0;
+    let dryCount = 0;
+    let plantedCount = 0;
+    let emptyCount = 0;
+    for (const plot of this.state.farmPlots) {
+      if (!plot.cropId || plot.stage === 0) {
+        emptyCount++;
+      } else {
+        plantedCount++;
+        if (plot.stage >= 3) {
+          ripeCount++;
+        } else if (!plot.wateredToday) {
+          dryCount++;
+        }
+      }
+    }
+    return { ripeCount, dryCount, plantedCount, emptyCount };
+  }
+
+  public plantFarmPlot(plotId: string, cropId: FarmCropId): { ok: boolean; msg: string } {
+    const plot = this.state.farmPlots.find((p) => p.id === plotId);
+    const crop = FARM_CROP_MAP[cropId];
+    const plotDef = FARM_PLOT_MAP[plotId];
+    if (!plot || !crop || !plotDef) {
+      return { ok: false, msg: '未找到对应的前院菜畦或种子' };
+    }
+    if (plot.cropId && plot.stage > 0) {
+      return { ok: false, msg: `${plotDef.label}已经有作物在生长中，先等待成熟采摘吧！` };
+    }
+
+    const cost = this.state.phase === 'apocalypse' ? 0 : crop.seedPrice;
+    if (cost > 0 && this.state.cash < cost) {
+      return { ok: false, msg: `现金不足！购买【${crop.name}】种子需要 ¥${cost}` };
+    }
+
+    if (cost > 0) {
+      this.state.cash -= cost;
+    }
+
+    const weather = this.getWeatherVisualMode();
+    plot.cropId = cropId;
+    plot.stage = 1;
+    plot.progressDays = 0;
+    plot.wateredToday = weather === 'rain_calm';
+    this.state.mood = Math.min(100, this.state.mood + 1);
+    this.emit();
+
+    const rainNote = plot.wateredToday ? '（雨天已自动湿润！）' : '，记得浇水哦！';
+    const costNote = cost > 0 ? `（-¥${cost}）` : '（末日自留种子免费）';
+    return {
+      ok: true,
+      msg: `🌱 在${plotDef.label}播下【${crop.icon} ${crop.name}】${costNote}${rainNote}`,
+    };
+  }
+
+  public waterFarmPlot(plotId: string): { ok: boolean; msg: string } {
+    const plot = this.state.farmPlots.find((p) => p.id === plotId);
+    const plotDef = FARM_PLOT_MAP[plotId];
+    if (!plot || !plotDef) {
+      return { ok: false, msg: '未找到对应菜畦' };
+    }
+    if (!plot.cropId || plot.stage === 0) {
+      return { ok: false, msg: `${plotDef.label}还是空地，先播下种子再浇水吧！` };
+    }
+    if (plot.stage >= 3) {
+      return { ok: false, msg: `${plotDef.label}已经成熟啦，直接点击或按 [E] 采摘吧！` };
+    }
+    if (plot.wateredToday) {
+      return { ok: false, msg: `${plotDef.label}今天已经浇过水，土壤湿润饱满！` };
+    }
+
+    plot.wateredToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 1);
+    this.emit();
+    const crop = FARM_CROP_MAP[plot.cropId];
+    return {
+      ok: true,
+      msg: `💧 给${plotDef.label}的【${crop.icon} ${crop.name}】浇足山泉水，明天就能茁壮成长！`,
+    };
+  }
+
+  public waterAllFarmPlots(): { ok: boolean; count: number; msg: string } {
+    let count = 0;
+    for (const plot of this.state.farmPlots) {
+      if (plot.cropId && plot.stage > 0 && plot.stage < 3 && !plot.wateredToday) {
+        plot.wateredToday = true;
+        count++;
+      }
+    }
+    if (count === 0) {
+      return { ok: false, count: 0, msg: '目前没有待浇水的幼苗，所有已种菜畦都水润充足！' };
+    }
+    this.state.mood = Math.min(100, this.state.mood + Math.min(3, count));
+    this.emit();
+    return {
+      ok: true,
+      count,
+      msg: `💧 一键为 ${count} 块前院菜畦浇透山泉水，绿意盎然！`,
+    };
+  }
+
+  public harvestFarmPlot(plotId: string): { ok: boolean; itemId?: ItemId; qty: number; msg: string } {
+    const plot = this.state.farmPlots.find((p) => p.id === plotId);
+    const plotDef = FARM_PLOT_MAP[plotId];
+    if (!plot || !plotDef || !plot.cropId || plot.stage < 3) {
+      return { ok: false, qty: 0, msg: '这块菜畦还没成熟，浇水后睡一觉明天再来看看吧！' };
+    }
+
+    const crop = FARM_CROP_MAP[plot.cropId];
+    const droughtBonus = this.getWeatherVisualMode() === 'drought' ? 1 : 0;
+    const totalQty = crop.yieldQty + droughtBonus;
+    const dep = this.depositItem(crop.yieldItemId, totalQty, true, true);
+    const itemDef = ITEM_MAP[crop.yieldItemId];
+
+    plot.cropId = null;
+    plot.stage = 0;
+    plot.wateredToday = false;
+    plot.progressDays = 0;
+    this.state.mood = Math.min(100, this.state.mood + crop.moodBonus);
+    this.emit();
+
+    const dest =
+      dep.toPorch > 0
+        ? '货架已满，已暂存玄关快递箱'
+        : dep.toCart > 0
+          ? '已装入手推车'
+          : '已直存安全屋库房';
+    return {
+      ok: true,
+      itemId: crop.yieldItemId,
+      qty: totalQty,
+      msg: `🧺 采摘${plotDef.label}【${crop.icon} ${crop.name}】！收获 ${itemDef?.name ?? crop.yieldItemId} ×${totalQty}（${dest}，幸福度 +${crop.moodBonus}%）`,
+    };
+  }
+
+  public harvestAllFarmPlots(): { ok: boolean; count: number; msg: string } {
+    let harvestedPlots = 0;
+    const totals: Partial<Record<ItemId, number>> = {};
+    let moodTotal = 0;
+    const droughtBonus = this.getWeatherVisualMode() === 'drought' ? 1 : 0;
+
+    for (const plot of this.state.farmPlots) {
+      if (!plot.cropId || plot.stage < 3) continue;
+      const crop = FARM_CROP_MAP[plot.cropId];
+      const qty = crop.yieldQty + droughtBonus;
+      this.depositItem(crop.yieldItemId, qty, true, true);
+      totals[crop.yieldItemId] = (totals[crop.yieldItemId] ?? 0) + qty;
+      moodTotal += crop.moodBonus;
+      plot.cropId = null;
+      plot.stage = 0;
+      plot.wateredToday = false;
+      plot.progressDays = 0;
+      harvestedPlots++;
+    }
+
+    if (harvestedPlots === 0) {
+      return { ok: false, count: 0, msg: '当前还没有成熟的菜畦可以采摘，先浇水等明天成熟吧！' };
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + Math.min(12, moodTotal));
+    this.emit();
+    const parts = Object.entries(totals).map(([id, q]) => `${ITEM_MAP[id as ItemId]?.name ?? id} ×${q}`);
+    return {
+      ok: true,
+      count: harvestedPlots,
+      msg: `🧺 前院大丰收（共 ${harvestedPlots} 块）！入库 ${parts.join('、')}（幸福度 +${Math.min(12, moodTotal)}%）`,
+    };
+  }
+
+  public toggleFarmCanopy(): { ok: boolean; closed: boolean; msg: string } {
+    this.state.farmCanopyClosed = !this.state.farmCanopyClosed;
+    this.emit();
+    return {
+      ok: true,
+      closed: this.state.farmCanopyClosed,
+      msg: this.state.farmCanopyClosed
+        ? '🛡️ 已拉起前院【透明保温防雨棚】！暴雪与酸雨天菜地照样安稳生长！'
+        : '🌤️ 已收起前院保温防雨棚，让菜地沐浴山顶自然阳光与微风！',
+    };
+  }
+
+  public petGuardDog(): { ok: boolean; moodGain: number; msg: string } {
+    if (this.state.dogPettedToday) {
+      return {
+        ok: false,
+        moodGain: 0,
+        msg: `🐕 ${GUARD_DOG_INFO.name}开心地摇着卷尾巴蹭了蹭你的裤脚！（今天已经摸头夸奖过啦）`,
+      };
+    }
+    this.state.dogPettedToday = true;
+    const moodGain = 4;
+    this.state.mood = Math.min(100, this.state.mood + moodGain);
+    this.emit();
+    return {
+      ok: true,
+      moodGain,
+      msg: `🐕 揉了揉${GUARD_DOG_INFO.name}毛茸茸的耳朵！它元气满满地原地转圈摇尾巴（幸福度 +${moodGain}%）`,
+    };
+  }
+
+  public feedGuardDog(): { ok: boolean; msg: string; bonusCash: number } {
+    if (this.state.dogFedToday) {
+      return {
+        ok: false,
+        bonusCash: 0,
+        msg: `🦴 ${GUARD_DOG_INFO.name}今天已经吃饱喝足，正精神抖擞地巡逻看门呢（今夜装甲门损耗减半）！`,
+      };
+    }
+
+    // Consume 1 preferred meat treat if stocked, else serve a cozy free bowl of home dog kibble!
+    const treatCandidates: ItemId[] = ['beef_rolls', 'luncheon_meat', 'cat_can'];
+    let usedTreat: ItemId | null = null;
+    for (const id of treatCandidates) {
+      if (this.getTotalItemCount(id) > 0) {
+        this.consumeItemAnywhere(id, 1);
+        usedTreat = id;
+        break;
+      }
+    }
+
+    this.state.dogFedToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 5);
+    const bonusCash = usedTreat ? 75 : 40;
+    this.state.cash += bonusCash;
+    this.emit();
+
+    const treatText = usedTreat
+      ? `给${GUARD_DOG_INFO.name}加餐了 1 份【${ITEM_MAP[usedTreat].name}】`
+      : `给${GUARD_DOG_INFO.name}倒了满满一碗热乎狗粮`;
+    return {
+      ok: true,
+      bonusCash,
+      msg: `🦴 ${treatText}！${GUARD_DOG_INFO.name}兴奋叼回巡逻捡到的小零食罐（+¥${bonusCash}，幸福度 +5%，今夜看家护门减伤 50%）！`,
+    };
+  }
+
+  private advanceFarmPlotsOnNewDay(prevWeather: WeatherVisualMode, nextWeather: WeatherVisualMode): void {
+    const severeUnprotected =
+      (prevWeather === 'blizzard' || prevWeather === 'acid_rain') && !this.state.farmCanopyClosed;
+    for (const plot of this.state.farmPlots) {
+      if (!plot.cropId || plot.stage === 0) {
+        plot.wateredToday = false;
+        continue;
+      }
+      const crop = FARM_CROP_MAP[plot.cropId];
+      if (!crop) continue;
+      if (plot.stage < 3 && !severeUnprotected && (plot.wateredToday || prevWeather === 'rain_calm')) {
+        plot.progressDays += 1;
+        if (plot.progressDays >= crop.growDays) {
+          plot.stage = 3;
+        } else {
+          plot.stage = 2;
+        }
+      }
+      // Rain automatically waters all planted plots at dawn!
+      plot.wateredToday = nextWeather === 'rain_calm';
+    }
+  }
+
   /**
    * Consumes 1× armor_plate from containers or cart to restore airlock armored door integrity to 100%.
    */
@@ -2556,6 +2868,9 @@ class GameStore {
   }
 
   public advanceDay(): DayAdvancePayload {
+    const prevWeather = this.getWeatherVisualMode();
+    const dogGuardActive = this.state.dogFedToday;
+
     if (this.state.day < -1) {
       this.state.day += 1;
     } else if (this.state.day === -1) {
@@ -2578,7 +2893,10 @@ class GameStore {
     this.state.flippedBreakersToday = {};
     this.state.exploredZonesToday = {};
     this.state.clinicUsedToday = false;
+    this.state.dogPettedToday = false;
+    this.state.dogFedToday = false;
     this.decorInteractedToday.clear();
+    this.advanceFarmPlotsOnNewDay(prevWeather, this.getWeatherVisualMode());
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)
     const deliveredCount = this.state.pendingTomorrowBoxes.length;
@@ -2625,7 +2943,8 @@ class GameStore {
     // Day 1: Apocalypse arrival + immediate Day-2 Blizzard forecast!
     if (this.state.day === 1) {
       if (this.state.doorIntegrity > 72) {
-        this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 4);
+        const wear = dogGuardActive ? 2 : 4;
+        this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - wear);
       }
       const metrics = this.getMetrics();
       if (metrics.powerDays <= 0) {
@@ -2664,10 +2983,12 @@ class GameStore {
 
       if (activeId === 'blood_moon') {
         if (this.state.doorIntegrity > 50) {
-          this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+          const wear = dogGuardActive ? 4 : 8;
+          this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - wear);
         }
       } else if (this.state.doorIntegrity > 72) {
-        this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
+        const wear = dogGuardActive ? 1 : 2;
+        this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - wear);
       }
       const metrics = this.getMetrics();
       if (metrics.powerDays <= 0) {
@@ -2795,7 +3116,8 @@ class GameStore {
         this.state.mood = Math.min(100, this.state.mood + 6);
       } else if (id === 'blood_moon') {
         if (this.state.doorIntegrity > 50) {
-          this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - 8);
+          const wear = dogGuardActive ? 4 : 8;
+          this.state.doorIntegrity = Math.max(50, this.state.doorIntegrity - wear);
         }
       } else if (metrics.powerDays <= 0) {
         this.state.mood = Math.max(55, this.state.mood - 3);
@@ -2822,7 +3144,8 @@ class GameStore {
     weather.forecastDisaster = fallbackForecast;
     weather.lastSettlement = null;
     if (this.state.doorIntegrity > 72) {
-      this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - 2);
+      const wear = dogGuardActive ? 1 : 2;
+      this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - wear);
     }
     this.emit();
 

@@ -13,6 +13,7 @@ import {
   type SafeHouseFloor,
   type SafeHouseZone,
 } from '../data/rooms';
+import { FARM_CROP_MAP, FARM_PLOT_DEFS, FARM_PLOT_MAP, GUARD_DOG_INFO } from '../data/yard';
 import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type StockTransfer } from '../state/gameStore';
 import {
@@ -23,6 +24,7 @@ import {
   createSecurityMonitor,
   createSpaBathtubSet,
   createToyOrangeCat,
+  createToyShibaDog,
   createToyShoppingCart,
   createToySurvivor,
   createToyZombie,
@@ -63,7 +65,9 @@ export interface InteractiveTarget {
     | 'back_door'
     | 'hilltop_gate'
     | 'exterior_house'
-    | 'front_farm_preview'
+    | 'farm_plot'
+    | 'farm_tools'
+    | 'dog'
     | 'back_pond_preview'
     | 'back_garden_preview'
     | 'peephole'
@@ -256,6 +260,17 @@ export class SafeHouseDiorama {
   private gearRig!: SurvivorGearRig;
   private cartCtrl!: { group: THREE.Group; setFillTier: (tier: 0 | 1 | 2) => void };
   private catGroup!: THREE.Group;
+  private catMeshes: THREE.Mesh[] = [];
+  private catOutdoors = false;
+  private dogGroup!: THREE.Group;
+  private dogHead: THREE.Object3D | null = null;
+  private dogTail: THREE.Object3D | null = null;
+  private dogPaws: THREE.Object3D[] = [];
+  private dogJoyTimer = 0;
+  private dogPatrolClock = 0;
+  private dogGuardHopClock = 0;
+  private dogGuardHopPhase = 0;
+  private eventUnsubscribers: (() => void)[] = [];
   private hotpotGroup!: THREE.Group;
   private doorGroup!: THREE.Group;
   private backDoorGroup!: THREE.Group;
@@ -340,6 +355,14 @@ export class SafeHouseDiorama {
   private readonly securityAnchorPos = new THREE.Vector3(-9.25, 0, 1.2);
   private readonly hotpotAnchorPos = new THREE.Vector3(-1.8, 0.025, 2.85);
   private readonly catHomePos = new THREE.Vector3(-3.35, 0.04, 3.6);
+  private readonly catSunMatPos = new THREE.Vector3(GUARD_DOG_INFO.sunMatPos.x, 0.08, GUARD_DOG_INFO.sunMatPos.z);
+  private readonly dogKennelRestPos = new THREE.Vector3(-14.65, 0.01, 4.95);
+  private readonly dogWelcomePos = new THREE.Vector3(-12.95, 0.01, 2.75);
+  private readonly dogSunnyWaypoints: THREE.Vector3[] = [
+    new THREE.Vector3(-12.95, 0.01, 2.75),
+    new THREE.Vector3(-12.05, 0.01, 3.95),
+    new THREE.Vector3(-13.15, 0.01, 1.15),
+  ];
   private readonly workshopAnchorPos = new THREE.Vector3(-4.9, 0, -3.55);
   private readonly workbenchAnchorPos = new THREE.Vector3(-5.3, 0, -3.55);
   private readonly radioAnchorPos = new THREE.Vector3(-4.32, 0, -3.51);
@@ -404,6 +427,11 @@ export class SafeHouseDiorama {
     this.cartCtrl.group.position.copy(initialPose.cart);
     this.cartCtrl.group.rotation.y = initialPose.yaw - Math.PI / 2;
 
+    this.eventUnsubscribers.push(
+      gameEvents.on('farm-changed', (payload) => this.handleFarmChangedEvent(payload)),
+      gameEvents.on('dog-interacted', (payload) => this.handleDogInteractedEvent(payload))
+    );
+
     this.syncWithStore();
     this.emitCurrentRoomIfChanged(true);
   }
@@ -435,9 +463,13 @@ export class SafeHouseDiorama {
       return [...this.basementInteractiveMeshes, ...this.decorRenderer.interactiveMeshes];
     }
     if (this.activeZone === 'yard') {
-      return this.yardInteractiveMeshes;
+      return this.catOutdoors ? [...this.yardInteractiveMeshes, ...this.catMeshes] : this.yardInteractiveMeshes;
     }
-    return [...this.groundInteractiveMeshes, ...this.decorRenderer.interactiveMeshes];
+    return [
+      ...this.groundInteractiveMeshes,
+      ...(this.catOutdoors ? [] : this.catMeshes),
+      ...this.decorRenderer.interactiveMeshes,
+    ];
   }
 
   public getPlayerFocusState(): PlayerFocusState {
@@ -552,6 +584,7 @@ export class SafeHouseDiorama {
 
     const snapNow = silent || !zoneChanged;
     this.applyZoneVisibility(snapNow);
+    this.syncOrangeCatZone(gameStore.getWeatherVisualMode());
     this.applyZoneLighting(performance.now() * 0.0025);
 
     if (!silent && zoneChanged) {
@@ -610,6 +643,7 @@ export class SafeHouseDiorama {
     this.applyFloorVisibility();
     this.applyFloorAtmosphere();
     this.applyZoneVisibility(true);
+    this.syncOrangeCatZone(gameStore.getWeatherVisualMode());
     this.applyZoneLighting(performance.now() * 0.0025);
 
     gameStore.setSafeHouseFloor('ground');
@@ -646,6 +680,7 @@ export class SafeHouseDiorama {
     this.applyFloorVisibility();
     this.applyFloorAtmosphere();
     this.applyZoneVisibility(true);
+    this.syncOrangeCatZone(gameStore.getWeatherVisualMode());
     this.applyZoneLighting(performance.now() * 0.0025);
 
     if (fromElevator) {
@@ -740,6 +775,12 @@ export class SafeHouseDiorama {
     this.doorShakeTimer = 0;
     this.doorThumpClock = 0;
     this.fenceZapClock = 0;
+    this.dogJoyTimer = 0;
+    this.dogPatrolClock = 0;
+    this.dogGuardHopClock = 0;
+    this.dogGuardHopPhase = 0;
+    this.dogGroup.position.copy(this.dogWelcomePos);
+    this.dogGroup.rotation.y = -Math.PI * 0.5;
     this.lastContextHint = '';
     this.lastSyncedWeatherMode = null;
     this.lastSyncedIsApoc = null;
@@ -2502,8 +2543,22 @@ export class SafeHouseDiorama {
     this.catGroup = createToyOrangeCat();
     this.catGroup.position.copy(this.catHomePos);
     this.catGroup.rotation.y = 0.78;
+    const catHitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.74, 0.8, 0.78),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    catHitbox.position.set(0, 0.4, 0);
+    catHitbox.name = 'cat_click_hitbox';
+    this.catGroup.add(catHitbox);
     root.add(this.catGroup);
-    this.registerInteractive('ground', this.catGroup, { type: 'cat', id: 'cat', object: this.catGroup });
+    this.catMeshes = [];
+    const catTarget: InteractiveTarget = { type: 'cat', id: 'cat', object: this.catGroup };
+    this.catGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        this.catMeshes.push(child);
+        this.targetMap.set(child, catTarget);
+      }
+    });
 
     // ==================== 1F Medbay & Workshop: Workbench + Clickable Radio ====================
     this.workshopGroup = createWorkshopStation(false);
@@ -2692,10 +2747,17 @@ export class SafeHouseDiorama {
     // 2. Scenic Walkable Front Yard, South Garden Path & Back Yard (always visible on ground floor!)
     this.yardsCtrl = createSafeHouseYards();
     root.add(this.yardsCtrl.root);
-    this.registerInteractive('yard', this.yardsCtrl.farmHitbox, {
-      type: 'front_farm_preview',
-      id: 'front_farm_preview',
-      object: this.yardsCtrl.farmHitbox,
+    for (const [plotId, hitbox] of this.yardsCtrl.farmPlotHitboxes.entries()) {
+      this.registerInteractive('yard', hitbox, {
+        type: 'farm_plot',
+        id: plotId,
+        object: hitbox,
+      });
+    }
+    this.registerInteractive('yard', this.yardsCtrl.farmToolsHitbox, {
+      type: 'farm_tools',
+      id: 'farm_tools',
+      object: this.yardsCtrl.farmToolsHitbox,
     });
     this.registerInteractive('yard', this.yardsCtrl.pondHitbox, {
       type: 'back_pond_preview',
@@ -2706,6 +2768,30 @@ export class SafeHouseDiorama {
       type: 'back_garden_preview',
       id: 'back_garden_preview',
       object: this.yardsCtrl.gardenHitbox,
+    });
+
+    // 2B. Guard Dog 「阿柴」 (always visible in Front Yard on ground floor, including overview!)
+    this.dogGroup = createToyShibaDog();
+    this.dogGroup.name = 'guard_dog_achai';
+    this.dogGroup.position.copy(this.dogWelcomePos);
+    this.dogGroup.rotation.y = -Math.PI * 0.5;
+    this.dogHead = this.dogGroup.getObjectByName('head') ?? null;
+    this.dogTail = this.dogGroup.getObjectByName('tail') ?? null;
+    this.dogPaws = ['paw_fl', 'paw_fr', 'paw_bl', 'paw_br']
+      .map((name) => this.dogGroup.getObjectByName(name))
+      .filter((o): o is THREE.Object3D => Boolean(o));
+    const dogHitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.94, 1.02),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    dogHitbox.position.set(0, 0.46, 0);
+    dogHitbox.name = 'dog_click_hitbox';
+    this.dogGroup.add(dogHitbox);
+    root.add(this.dogGroup);
+    this.registerInteractive('yard', this.dogGroup, {
+      type: 'dog',
+      id: 'guard_dog',
+      object: this.dogGroup,
     });
 
     // 2 Gentle Outdoor Estate PointLights (active ONLY in yard mode -> total 3 PointLights outside, 6 inside!)
@@ -3027,14 +3113,169 @@ export class SafeHouseDiorama {
       this.applyZoneLighting(performance.now() * 0.0025);
     }
 
-    // 5. Sync 3D decorations for active floor
+    // 5. Sync Live Front Yard 3D Crops & Protective Canopy + Outdoor Orange Cat Cross-Zone Sync
+    this.yardsCtrl.syncFarmPlots(state.farmPlots, state.farmCanopyClosed);
+    this.syncOrangeCatZone(weatherMode);
+
+    // 6. Sync 3D decorations for active floor
     this.decorRenderer.syncWithStore(this.activeFloor);
   }
 
-  private triggerFarmPreview(): void {
-    sfx.playPop(2);
-    this.onFloatMsg(new THREE.Vector3(-14.0, 1.45, -2.75), '🌻 前院阳光菜地 · 即将解锁！', '#a8ff8c');
-    gameStore.notifyToast('🌻 前院 6 块原木高畦已整备就绪！（Phase 2 将解锁末日种菜、灌溉丰收与萌宠撒欢！）');
+  private interactWithFarmPlot(plotId: string): void {
+    const state = gameStore.getState();
+    const plot = state.farmPlots.find((p) => p.id === plotId);
+    const plotDef = FARM_PLOT_MAP[plotId];
+    if (!plot || !plotDef) {
+      sfx.playOpenFridge();
+      gameEvents.emit('open-farm-modal', undefined);
+      return;
+    }
+
+    const floatPos = new THREE.Vector3(plotDef.worldX, 1.28, plotDef.worldZ);
+
+    // Stage 3 (ripe): instant 1-click Harvest!
+    if (plot.cropId && plot.stage >= 3) {
+      const res = gameStore.harvestFarmPlot(plotId);
+      if (res.ok) {
+        sfx.playFullChime();
+        this.yardsCtrl.triggerPlotBounce(plotId);
+        const itemName = res.itemId ? ITEM_MAP[res.itemId]?.name ?? res.itemId : '新鲜作物';
+        this.onFloatMsg(floatPos, `🧺 +${res.qty} ${itemName}!`, '#9eff9c');
+        const nextState = gameStore.getState();
+        this.yardsCtrl.syncFarmPlots(nextState.farmPlots, nextState.farmCanopyClosed);
+      }
+      gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    // Planted & NOT watered today (stage 1 | 2): instant 1-click Water!
+    if (plot.cropId && (plot.stage === 1 || plot.stage === 2) && !plot.wateredToday) {
+      const res = gameStore.waterFarmPlot(plotId);
+      if (res.ok) {
+        sfx.playWaterSplash();
+        this.yardsCtrl.triggerPlotBounce(plotId);
+        this.onFloatMsg(floatPos, '💧 浇水成功！', '#7eeeff');
+        const nextState = gameStore.getState();
+        this.yardsCtrl.syncFarmPlots(nextState.farmPlots, nextState.farmCanopyClosed);
+      }
+      gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    // Empty (stage 0) or already watered & growing -> open Front Yard Farm Modal focused on this bed
+    sfx.playOpenFridge();
+    gameEvents.emit('open-farm-modal', plotId);
+  }
+
+  private handleFarmChangedEvent(payload: {
+    plotId?: string;
+    action: 'plant' | 'water' | 'harvest' | 'canopy';
+  }): void {
+    const state = gameStore.getState();
+    this.yardsCtrl.syncFarmPlots(state.farmPlots, state.farmCanopyClosed);
+    this.yardsCtrl.triggerPlotBounce(payload.plotId);
+
+    const plotDef = payload.plotId ? FARM_PLOT_MAP[payload.plotId] : undefined;
+    const floatPos = plotDef
+      ? new THREE.Vector3(plotDef.worldX, 1.32, plotDef.worldZ)
+      : new THREE.Vector3(-14.0, 1.55, -2.75);
+
+    // Note: UIController plays the click SFX before emitting 'farm-changed', so we avoid duplicate audio here.
+    switch (payload.action) {
+      case 'plant':
+        this.onFloatMsg(floatPos, '🌱 播种成功！', '#a8ff8c');
+        break;
+      case 'water':
+        this.onFloatMsg(floatPos, payload.plotId ? '💧 浇水成功！' : '💧 菜地全员浇透！', '#7eeeff');
+        break;
+      case 'harvest':
+        this.onFloatMsg(floatPos, payload.plotId ? '🧺 丰收采摘！' : '🧺 前院大丰收！', '#ffe680');
+        break;
+      case 'canopy':
+        this.onFloatMsg(
+          floatPos,
+          state.farmCanopyClosed ? '🛡️ 保温防雨棚已开启！' : '🌤️ 保温防雨棚已收起',
+          '#b8f0ff'
+        );
+        break;
+    }
+  }
+
+  private interactWithGuardDog(): void {
+    const state = gameStore.getState();
+    const floatPos = this.dogGroup.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+
+    if (!state.dogPettedToday) {
+      const res = gameStore.petGuardDog();
+      sfx.playDogBark();
+      this.dogJoyTimer = 0.9;
+      this.onFloatMsg(floatPos, `🐕 汪汪！幸福度 +${res.moodGain || 4}%`, '#ffd97d');
+      gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    if (!state.dogFedToday) {
+      const res = gameStore.feedGuardDog();
+      sfx.playDogBark();
+      sfx.playPop(4);
+      this.dogJoyTimer = 0.9;
+      this.onFloatMsg(floatPos, '🦴 阿柴吃饱！今夜护门减伤 50%', '#9effb2');
+      gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    sfx.playDogBark();
+    this.dogJoyTimer = 0.65;
+    this.onFloatMsg(floatPos, '🐕 汪呜～阿柴精神满满！', '#ffe699');
+    gameStore.notifyToast(`🐕 ${GUARD_DOG_INFO.name}开心地摇着大卷尾蹭了蹭你，今夜护门减伤 50% 已生效！`);
+  }
+
+  private handleDogInteractedEvent(payload: { action: 'pet' | 'feed' }): void {
+    const floatPos = this.dogGroup.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+    this.dogJoyTimer = 0.9;
+    // Note: UIController already triggers sfx.playDogBark() before emitting 'dog-interacted'.
+    if (payload.action === 'pet') {
+      this.onFloatMsg(floatPos, '🐕 汪汪！幸福度 +4%', '#ffd97d');
+    } else {
+      sfx.playPop(4);
+      this.onFloatMsg(floatPos, '🦴 阿柴吃饱！今夜护门减伤 50%', '#9effb2');
+    }
+  }
+
+  private shouldCatBeOutdoors(weatherMode: WeatherVisualMode): boolean {
+    return (
+      this.activeFloor === 'ground' &&
+      this.activeZone === 'yard' &&
+      (weatherMode === 'clear_pre' || weatherMode === 'drought')
+    );
+  }
+
+  private syncOrangeCatZone(weatherMode: WeatherVisualMode): void {
+    if (!this.catGroup) return;
+    const wantOutdoors = this.shouldCatBeOutdoors(weatherMode);
+    if (wantOutdoors === this.catOutdoors) return;
+    this.catOutdoors = wantOutdoors;
+
+    if (wantOutdoors) {
+      this.estateAlwaysGroup.add(this.catGroup);
+      this.catGroup.position.copy(this.catSunMatPos);
+      this.catGroup.rotation.y = 0.42;
+    } else {
+      this.indoorGroundGroup.add(this.catGroup);
+      this.catGroup.position.copy(this.catHomePos);
+      this.catGroup.rotation.y = 0.78;
+      this.catCycleClock = 0;
+    }
+  }
+
+  private shortestAngleDelta(from: number, to: number): number {
+    let diff = (to - from + Math.PI) % (Math.PI * 2);
+    if (diff < 0) diff += Math.PI * 2;
+    return diff - Math.PI;
+  }
+
+  private lerpAngle(from: number, to: number, alpha: number): number {
+    return from + this.shortestAngleDelta(from, to) * alpha;
   }
 
   private triggerPondPreview(): void {
@@ -3078,8 +3319,15 @@ export class SafeHouseDiorama {
           this.setZone('interior', 'front');
         }
         break;
-      case 'front_farm_preview':
-        this.triggerFarmPreview();
+      case 'farm_plot':
+        this.interactWithFarmPlot(target.id);
+        break;
+      case 'farm_tools':
+        sfx.playOpenFridge();
+        gameEvents.emit('open-farm-modal', undefined);
+        break;
+      case 'dog':
+        this.interactWithGuardDog();
         break;
       case 'back_pond_preview':
         this.triggerPondPreview();
@@ -3524,8 +3772,16 @@ export class SafeHouseDiorama {
         case 'back_door':
           this.handleObjectClick({ type: 'back_door', id: 'back_door', object: this.backDoorGroup });
           return true;
+        case 'front_farm':
         case 'front_farm_preview':
-          this.triggerFarmPreview();
+          sfx.playOpenFridge();
+          gameEvents.emit('open-farm-modal', undefined);
+          return true;
+        case 'guard_dog':
+          this.interactWithGuardDog();
+          return true;
+        case 'cat':
+          this.triggerPetCat();
           return true;
         case 'back_pond_preview':
           this.triggerPondPreview();
@@ -3592,13 +3848,48 @@ export class SafeHouseDiorama {
         clickable: true,
       });
 
+      const farmSummary = gameStore.getFarmSummary();
+      const farmLabelText =
+        farmSummary.ripeCount > 0
+          ? `🧺 前院菜地 · ${farmSummary.ripeCount}块可采摘!`
+          : farmSummary.dryCount > 0
+            ? `💧 前院菜地 · ${farmSummary.dryCount}块待浇水`
+            : `🌻 前院菜地 (${farmSummary.plantedCount}/6)`;
+      const farmLabelClass =
+        farmSummary.ripeCount > 0 ? 'chip-full' : farmSummary.dryCount > 0 ? 'chip-ice' : undefined;
       labels.push({
-        id: 'lbl_front_farm_preview',
-        position: new THREE.Vector3(-14.0, 1.35, -2.75),
-        text: '🌻 前院菜地',
-        className: 'chip-full',
+        id: 'lbl_front_farm',
+        position: new THREE.Vector3(-14.0, state.farmCanopyClosed ? 1.88 : 1.5, -2.75),
+        text: farmLabelText,
+        className: farmLabelClass,
         clickable: true,
       });
+
+      const dogPos = this.dogGroup.position;
+      const dogLabelText = !state.dogPettedToday
+        ? '🐕 阿柴 [摸头+心情]'
+        : !state.dogFedToday
+          ? '🦴 阿柴 [喂食护门]'
+          : '🛡️ 阿柴守护中';
+      const dogLabelClass = !state.dogPettedToday ? 'chip-door' : !state.dogFedToday ? 'chip-full' : undefined;
+      labels.push({
+        id: 'lbl_guard_dog',
+        position: new THREE.Vector3(dogPos.x, dogPos.y + 1.18, dogPos.z),
+        text: dogLabelText,
+        className: dogLabelClass,
+        clickable: true,
+      });
+
+      if (this.catOutdoors) {
+        const catPos = this.catGroup.position;
+        labels.push({
+          id: 'lbl_cat',
+          position: new THREE.Vector3(catPos.x, catPos.y + 1.05, catPos.z),
+          text: '🐱 晒太阳的小橘猫 [E]',
+          className: state.pettedToday ? undefined : 'chip-door',
+          clickable: true,
+        });
+      }
 
       labels.push({
         id: 'lbl_back_pond_preview',
@@ -3849,6 +4140,176 @@ export class SafeHouseDiorama {
     this.catGroup.scale.set(1 + Math.sin(t) * 0.025, 1 - Math.sin(t) * 0.025, 1 + Math.sin(t) * 0.025);
     const tail = this.catGroup.getObjectByName('cat_tail');
     if (tail) tail.rotation.z = Math.sin(t * (dist > 0.08 ? 3.2 : 1.8)) * 0.28;
+  }
+
+  private updateOutdoorOrangeCat(dt: number, t: number): void {
+    const p = this.playerGroup.position;
+    const catPos = this.catGroup.position;
+    catPos.x = THREE.MathUtils.lerp(catPos.x, this.catSunMatPos.x, Math.min(1, dt * 8));
+    catPos.y = THREE.MathUtils.lerp(catPos.y, this.catSunMatPos.y, Math.min(1, dt * 8));
+    catPos.z = THREE.MathUtils.lerp(catPos.z, this.catSunMatPos.z, Math.min(1, dt * 8));
+
+    const distToPlayer = Math.hypot(p.x - catPos.x, p.z - catPos.z);
+    const desiredYaw = distToPlayer < 2.6 ? Math.atan2(p.x - catPos.x, p.z - catPos.z) : 0.42;
+    this.catGroup.rotation.y = this.lerpAngle(this.catGroup.rotation.y, desiredYaw, Math.min(1, dt * 4.5));
+    this.catGroup.scale.set(1 + Math.sin(t * 1.1) * 0.028, 1 - Math.sin(t * 1.1) * 0.028, 1 + Math.sin(t * 1.1) * 0.028);
+    const tail = this.catGroup.getObjectByName('cat_tail');
+    if (tail) tail.rotation.z = Math.sin(t * (distToPlayer < 2.6 ? 2.8 : 1.6)) * 0.26;
+  }
+
+  private updateGuardDog(dt: number, t: number, weatherMode: WeatherVisualMode): void {
+    if (!this.dogGroup) return;
+    const state = gameStore.getState();
+    const dogPos = this.dogGroup.position;
+    const p = this.playerGroup.position;
+    const inYard = this.activeZone === 'yard';
+    const distToPlayer = inYard ? Math.hypot(p.x - dogPos.x, p.z - dogPos.z) : 99;
+    const playerNear = distToPlayer < 2.75;
+    const yawToPlayer = Math.atan2(p.x - dogPos.x, p.z - dogPos.z);
+
+    // 1. Joyful pet/feed hop & spin animation takes priority
+    if (this.dogJoyTimer > 0) {
+      this.dogJoyTimer = Math.max(0, this.dogJoyTimer - dt);
+      const u = 1 - this.dogJoyTimer / 0.9;
+      const hop = Math.abs(Math.sin(u * Math.PI * 2)) * 0.32;
+      dogPos.y = 0.01 + hop;
+      if (u < 0.65) {
+        this.dogGroup.rotation.y += dt * Math.PI * 3.1;
+      } else {
+        this.dogGroup.rotation.y = this.lerpAngle(this.dogGroup.rotation.y, yawToPlayer, Math.min(1, dt * 10));
+      }
+      this.dogGroup.scale.set(1 + hop * 0.16, 1 - hop * 0.08, 1 + hop * 0.16);
+      if (this.dogTail) this.dogTail.rotation.z = Math.sin(t * 18) * 0.55;
+      if (this.dogHead) {
+        this.dogHead.rotation.y = THREE.MathUtils.lerp(this.dogHead.rotation.y, 0, Math.min(1, dt * 10));
+        this.dogHead.rotation.z = Math.sin(u * Math.PI * 4) * 0.14;
+      }
+      for (const paw of this.dogPaws) {
+        paw.rotation.x = THREE.MathUtils.lerp(paw.rotation.x, 0, Math.min(1, dt * 12));
+      }
+      return;
+    }
+
+    // 2. Determine expressive AI mode: Blood Moon / Apoc Gate Guard vs Blizzard/Acid Kennel Rest vs Sunny Yard Patrol
+    const isBloodMoon = weatherMode === 'blood_moon';
+    const isSevereStorm = weatherMode === 'blizzard' || weatherMode === 'acid_rain';
+    const isApocGuard = isBloodMoon || (!isSevereStorm && state.phase === 'apocalypse');
+
+    this.dogPatrolClock += dt;
+    let targetX = this.dogKennelRestPos.x;
+    let targetZ = this.dogKennelRestPos.z;
+    let idleYaw = Math.PI * 0.35;
+    let moveSpeed = 1.65;
+    let tailSpeed = 3.2;
+    let tailAmp = 0.28;
+
+    if (isApocGuard) {
+      // Alert West Mountain Gate patrol facing west toward zombies outside the electric fence
+      const cyclePeriod = isBloodMoon ? 5.0 : 7.0;
+      const phase = (this.dogPatrolClock % cyclePeriod) / cyclePeriod;
+      targetX = -16.6;
+      targetZ = phase < 0.5 ? 1.85 : 3.75;
+      idleYaw = -Math.PI * 0.5;
+      moveSpeed = isBloodMoon ? 2.15 : 1.75;
+      tailSpeed = isBloodMoon ? 6.5 : 4.2;
+      tailAmp = 0.24;
+
+      // Periodic energetic guard hop at the gate
+      this.dogGuardHopClock += dt;
+      const hopInterval = isBloodMoon ? 2.5 : 4.2;
+      if (this.dogGuardHopClock >= hopInterval) {
+        this.dogGuardHopClock = 0;
+        this.dogGuardHopPhase = 1.0;
+      }
+    } else if (isSevereStorm) {
+      // Cozy rest right outside the warm timber kennel during Blizzard / Acid Rain
+      targetX = this.dogKennelRestPos.x;
+      targetZ = this.dogKennelRestPos.z;
+      idleYaw = playerNear ? yawToPlayer : Math.PI * 0.35;
+      moveSpeed = 1.5;
+      tailSpeed = playerNear ? 6.5 : 2.0;
+      tailAmp = playerNear ? 0.36 : 0.16;
+      this.dogGuardHopPhase = 0;
+    } else {
+      // Sunny / Calm / Pre-Apoc: trots happily between kennel, sun-mat & front driveway
+      const wpIdx = Math.floor(this.dogPatrolClock / 6.5) % this.dogSunnyWaypoints.length;
+      const wp = this.dogSunnyWaypoints[wpIdx];
+      if (playerNear) {
+        // Pause trotting to greet the player happily!
+        targetX = dogPos.x;
+        targetZ = dogPos.z;
+        idleYaw = yawToPlayer;
+        tailSpeed = 9.5;
+        tailAmp = 0.45;
+      } else {
+        targetX = wp.x;
+        targetZ = wp.z;
+        idleYaw = wpIdx === 2 ? Math.PI * 0.15 : Math.PI * 0.4;
+        moveSpeed = 1.75;
+        tailSpeed = 4.6;
+        tailAmp = 0.32;
+      }
+      this.dogGuardHopPhase = 0;
+    }
+
+    const dx = targetX - dogPos.x;
+    const dz = targetZ - dogPos.z;
+    const dist = Math.hypot(dx, dz);
+
+    let extraHopY = 0;
+    if (this.dogGuardHopPhase > 0) {
+      this.dogGuardHopPhase = Math.max(0, this.dogGuardHopPhase - dt * 3.4);
+      extraHopY = Math.sin(this.dogGuardHopPhase * Math.PI) * 0.2;
+    }
+
+    if (dist > 0.08) {
+      const step = Math.min(dist, moveSpeed * dt);
+      dogPos.x += (dx / dist) * step;
+      dogPos.z += (dz / dist) * step;
+      dogPos.y = 0.01 + Math.abs(Math.sin(t * 7.8)) * 0.075 + extraHopY;
+      const moveYaw = Math.atan2(dx, dz);
+      this.dogGroup.rotation.y = this.lerpAngle(this.dogGroup.rotation.y, moveYaw, Math.min(1, dt * 8.5));
+      this.dogGroup.scale.set(1, 1, 1);
+      tailSpeed = Math.max(tailSpeed, 6.8);
+      const stride = Math.sin(t * 11.5) * 0.42;
+      if (this.dogPaws.length === 4) {
+        this.dogPaws[0].rotation.x = stride;
+        this.dogPaws[1].rotation.x = -stride;
+        this.dogPaws[2].rotation.x = -stride;
+        this.dogPaws[3].rotation.x = stride;
+      }
+    } else {
+      dogPos.x = THREE.MathUtils.lerp(dogPos.x, targetX, Math.min(1, dt * 8));
+      dogPos.z = THREE.MathUtils.lerp(dogPos.z, targetZ, Math.min(1, dt * 8));
+      dogPos.y = THREE.MathUtils.lerp(dogPos.y, 0.01 + extraHopY, Math.min(1, dt * 12));
+      this.dogGroup.rotation.y = this.lerpAngle(this.dogGroup.rotation.y, idleYaw, Math.min(1, dt * 5.5));
+      const breath = Math.sin(t * (isSevereStorm ? 1.3 : 2.0)) * 0.024;
+      this.dogGroup.scale.set(1 + breath, 1 - breath, 1 + breath);
+      for (const paw of this.dogPaws) {
+        paw.rotation.x = THREE.MathUtils.lerp(paw.rotation.x, 0, Math.min(1, dt * 10));
+      }
+    }
+
+    // Expressive curled tail wag & head turn/tilt toward nearby player
+    if (this.dogTail) {
+      this.dogTail.rotation.z = Math.sin(t * tailSpeed) * tailAmp;
+    }
+    if (this.dogHead) {
+      let targetHeadYaw = 0;
+      let targetHeadTilt = 0;
+      if (playerNear) {
+        targetHeadYaw = THREE.MathUtils.clamp(
+          this.shortestAngleDelta(this.dogGroup.rotation.y, yawToPlayer),
+          -0.6,
+          0.6
+        );
+        targetHeadTilt = Math.sin(t * 1.9) * 0.1;
+      } else if (isApocGuard && dist <= 0.08) {
+        targetHeadYaw = Math.sin(t * 1.4) * 0.22;
+      }
+      this.dogHead.rotation.y = THREE.MathUtils.lerp(this.dogHead.rotation.y, targetHeadYaw, Math.min(1, dt * 7));
+      this.dogHead.rotation.z = THREE.MathUtils.lerp(this.dogHead.rotation.z, targetHeadTilt, Math.min(1, dt * 6));
+    }
   }
 
   public update(
@@ -4145,9 +4606,18 @@ export class SafeHouseDiorama {
     }
 
     if (isGround) {
+      this.syncOrangeCatZone(weatherMode);
+      this.updateGuardDog(dt, t, weatherMode);
+
+      if (this.catOutdoors) {
+        this.updateOutdoorOrangeCat(dt, t);
+      }
+
       if (isIndoorGround) {
-        // Orange cat (breathing + cat tree playfulness!) — paused while culled in Yard mode
-        this.updateOrangeCat(dt, t);
+        // Orange cat (breathing + cat tree playfulness!) — indoors when not sunbathing outside
+        if (!this.catOutdoors) {
+          this.updateOrangeCat(dt, t);
+        }
 
         // Rising hotpot & spa bathtub steam puffs — paused when activeZone === 'yard'!
         this.hotpotSteamTimer += dt;
@@ -4405,15 +4875,76 @@ export class SafeHouseDiorama {
         };
       }
 
-      // 4. Front Yard Farm Plot Meadow preview
-      if (Math.hypot(p.x - -14.0, p.z - -2.75) < 2.8) {
+      // 4. Guard Dog 「阿柴」
+      const dogPos = this.dogGroup.position;
+      if (Math.hypot(p.x - dogPos.x, p.z - dogPos.z) < 1.65) {
+        const dogHint = !state.dogPettedToday
+          ? `[E / 点击${GUARD_DOG_INFO.name}] 揉揉毛茸茸的守护柴犬（幸福度 +4%！）`
+          : !state.dogFedToday
+            ? `[E / 点击${GUARD_DOG_INFO.name}] 给${GUARD_DOG_INFO.name}喂食加餐（今夜护门减伤 50% + 额外零花钱！）`
+            : `[E / 点击${GUARD_DOG_INFO.name}] 夸夸精神抖擞守护山顶庄园的${GUARD_DOG_INFO.name}！`;
         return {
-          hint: '[E / 点击前院菜地] 查看 6 块原木高畦阳光菜地（Phase 2 将解锁种菜丰收！）',
-          action: () => this.triggerFarmPreview(),
+          hint: dogHint,
+          action: () => this.interactWithGuardDog(),
         };
       }
 
-      // 5. Back Yard Mountain Spring Pond & Fishing Deck preview
+      // 5. Outdoor Sunbathing Orange Cat (dry/sunny weather in Front Yard!)
+      if (this.catOutdoors) {
+        const catPos = this.catGroup.position;
+        if (Math.hypot(p.x - catPos.x, p.z - catPos.z) < 1.55) {
+          return {
+            hint: '[E / 点击小橘猫] 撸一撸在前院暖阳垫上晒太阳的小橘猫（呼噜噜提升幸福度！）',
+            action: () => this.triggerPetCat(),
+          };
+        }
+      }
+
+      // 6. Nearest Individual Front Yard Raised Farm Bed (plot_0..plot_5)
+      let closestPlotDef = null as (typeof FARM_PLOT_DEFS)[number] | null;
+      let closestPlotDist = 1.48;
+      for (const def of FARM_PLOT_DEFS) {
+        const d = Math.hypot(p.x - def.worldX, p.z - def.worldZ);
+        if (d < closestPlotDist) {
+          closestPlotDist = d;
+          closestPlotDef = def;
+        }
+      }
+      if (closestPlotDef) {
+        const plot = state.farmPlots.find((fp) => fp.id === closestPlotDef!.id);
+        const crop = plot?.cropId ? FARM_CROP_MAP[plot.cropId] : undefined;
+        let plotHint = `[E / 点击${closestPlotDef.label}] 打开前院菜地选种播种（脆生菜 / 红草莓 / 金旱稻 / 红辣椒！）`;
+        if (plot && crop) {
+          if (plot.stage >= 3) {
+            plotHint = `[E / 点击${closestPlotDef.label}] 一键采摘成熟【${crop.icon} ${crop.name}】（直存安全屋库房！）`;
+          } else if (!plot.wateredToday) {
+            plotHint = `[E / 点击${closestPlotDef.label}] 给【${crop.icon} ${crop.name}】浇山泉水（次日茁壮成长！）`;
+          } else {
+            plotHint = `[E / 点击${closestPlotDef.label}] 【${crop.icon} ${crop.name}】今日已浇水，打开菜地与保温棚管理面板`;
+          }
+        }
+        const targetPlotId = closestPlotDef.id;
+        return {
+          hint: plotHint,
+          action: () => this.interactWithFarmPlot(targetPlotId),
+        };
+      }
+
+      // 7. Rainwater Barrel & Garden Tool Rack (or general Farm Meadow edge)
+      if (
+        Math.hypot(p.x - -10.88, p.z - -3.4) < 1.85 ||
+        (p.x >= -17.1 && p.x <= -10.6 && p.z >= -5.25 && p.z <= -0.35)
+      ) {
+        return {
+          hint: '[E / 点击工具架] 打开前院菜地与保温棚管理面板（一键浇水 / 一键采摘 / 开关防雨棚）',
+          action: () => {
+            sfx.playOpenFridge();
+            gameEvents.emit('open-farm-modal', undefined);
+          },
+        };
+      }
+
+      // 8. Back Yard Mountain Spring Pond & Fishing Deck preview
       if (Math.hypot(p.x - 12.6, p.z - -2.0) < 2.35) {
         return {
           hint: '[E / 点击后院池塘] 在山泉池塘原木栈桥边观景（Phase 3 将解锁垂钓！）',
@@ -4421,7 +4952,7 @@ export class SafeHouseDiorama {
         };
       }
 
-      // 6. Back Yard Bonsai & Flower Terrace preview
+      // 9. Back Yard Bonsai & Flower Terrace preview
       if (Math.hypot(p.x - 14.4, p.z - 3.35) < 2.45) {
         return {
           hint: '[E / 点击园林盆栽] 欣赏后院日式石灯与盆栽露台（Phase 3 将解锁培育！）',
@@ -4435,7 +4966,7 @@ export class SafeHouseDiorama {
         };
       }
       return {
-        hint: 'WASD 漫步山顶庄园（西门下山进镇 / 装甲正门或玻璃后门进屋 / 南侧石板路连通前后院） · [1] 进屋 · [2] 下 B1 · [V] 全景',
+        hint: 'WASD 漫步山顶庄园（前院种菜浇水 & 撸阿柴 / 西门下山进镇 / 装甲正门或玻璃后门进屋） · [1] 进屋 · [2] 下 B1 · [V] 全景',
       };
     }
 
@@ -4653,6 +5184,10 @@ export class SafeHouseDiorama {
   }
 
   public dispose(): void {
+    for (const unsub of this.eventUnsubscribers) {
+      unsub();
+    }
+    this.eventUnsubscribers.length = 0;
     this.weatherCtrl?.dispose();
     this.hilltopEnv?.dispose();
     this.exteriorCtrl?.dispose();

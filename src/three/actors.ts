@@ -240,6 +240,164 @@ export function createToyOrangeCat(): THREE.Group {
 }
 
 /**
+ * Adorable blind-box 3D Shiba Inu guard dog (阿柴) for the Front Yard!
+ * Exposes named `'head'`, `'tail'`, and `'paw_fl' | 'paw_fr' | 'paw_bl' | 'paw_br'` children
+ * for lively idle wagging, head-turning, and trotting animation.
+ */
+export function createToyShibaDog(): THREE.Group {
+  const g = new THREE.Group();
+
+  const furMat = mat(0xe09545, 0.54);
+  const creamMat = mat(0xfff2dc, 0.52);
+  const earInnerMat = mat(0xffd6ce, 0.54);
+  const darkMat = mat(0x1e1d20, 0.14, 0.08);
+  const highlightMat = mat(0xffffff, 0.1, 0.05, { emissive: 0xffffff, emissiveIntensity: 0.25 });
+  const bandanaMat = mat(0xd93838, 0.48);
+  const bellMat = mat(0xffd252, 0.22, 0.55, { emissive: 0xffc238, emissiveIntensity: 1.25 });
+
+  // Plump golden-amber Shiba torso + plush warm cream chest & belly
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.215, 12, 10), furMat);
+  body.scale.set(0.98, 0.86, 1.32);
+  body.position.set(0, 0.275, -0.01);
+
+  const chestBelly = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), creamMat);
+  chestBelly.scale.set(0.86, 0.88, 1.05);
+  chestBelly.position.set(0, 0.255, 0.105);
+  g.add(body, chestBelly);
+
+  // 4 sturdy cute cream-sock paws resting cleanly at y = 0
+  const pawSpecs: Array<[string, number, number]> = [
+    ['paw_fl', -0.115, 0.145],
+    ['paw_fr', 0.115, 0.145],
+    ['paw_bl', -0.115, -0.155],
+    ['paw_br', 0.115, -0.155],
+  ];
+  for (const [name, px, pz] of pawSpecs) {
+    const paw = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.072, 3, 8), creamMat);
+    paw.position.set(px, 0.092, pz);
+    paw.name = name;
+    paw.userData.noMerge = true;
+    g.add(paw);
+  }
+
+  // Festive crimson bandana collar + kerchief bib + glowing tiny gold tag bell
+  const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.148, 0.036, 6, 12), bandanaMat);
+  collarRing.rotation.x = Math.PI / 2 + 0.34;
+  collarRing.position.set(0, 0.412, 0.155);
+
+  const bandanaBib = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.135, 4), bandanaMat);
+  bandanaBib.scale.set(1.15, 1.0, 0.28);
+  bandanaBib.rotation.x = Math.PI + 0.14;
+  bandanaBib.position.set(0, 0.305, 0.292);
+
+  const goldBell = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), bellMat);
+  goldBell.position.set(0, 0.348, 0.334);
+  g.add(collarRing, bandanaBib, goldBell);
+
+  // Expressive pivoting Shiba head group (named 'head')
+  const headGroup = new THREE.Group();
+  headGroup.name = 'head';
+  headGroup.position.set(0, 0.455, 0.185);
+
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.188, 12, 10), furMat);
+  cranium.scale.set(1.1, 0.93, 0.96);
+  cranium.position.set(0, 0.075, 0.015);
+  headGroup.add(cranium);
+
+  // Fluffy warm cream Shiba cheeks ("urajiro") & cute round snout
+  for (const sx of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.105, 8, 6), creamMat);
+    cheek.scale.set(1.12, 0.78, 0.72);
+    cheek.position.set(sx * 0.088, 0.025, 0.118);
+    headGroup.add(cheek);
+  }
+  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), creamMat);
+  snout.scale.set(1.05, 0.78, 1.05);
+  snout.position.set(0, 0.032, 0.168);
+
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), darkMat);
+  nose.scale.set(1.18, 0.85, 0.85);
+  nose.position.set(0, 0.056, 0.246);
+  headGroup.add(snout, nose);
+
+  // Bright dark glossy eyes + tiny white highlight dots + classic Shiba cream eyebrow dots
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), darkMat);
+    eye.position.set(sx * 0.084, 0.092, 0.174);
+
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.01, 6, 4), highlightMat);
+    glint.position.set(sx * 0.084 + 0.009, 0.102, 0.197);
+
+    const brow = new THREE.Mesh(new THREE.SphereGeometry(0.021, 6, 6), creamMat);
+    brow.scale.set(1.15, 0.82, 0.5);
+    brow.position.set(sx * 0.068, 0.146, 0.168);
+    brow.rotation.z = sx < 0 ? 0.18 : -0.18;
+
+    headGroup.add(eye, glint, brow);
+  }
+
+  // Perky triangular Shiba ears (golden-amber outside, soft cream-pink inside)
+  const outerEarGeo = new THREE.ConeGeometry(0.068, 0.135, 4);
+  outerEarGeo.rotateY(Math.PI / 4);
+  const innerEarGeo = new THREE.ConeGeometry(0.044, 0.092, 4);
+  innerEarGeo.rotateY(Math.PI / 4);
+
+  const earAnchors: THREE.Group[] = [];
+  for (const sx of [-1, 1]) {
+    const earAnchor = new THREE.Group();
+    earAnchor.position.set(sx * 0.122, 0.212, -0.005);
+    earAnchor.rotation.set(0.14, sx < 0 ? 0.18 : -0.18, sx < 0 ? 0.28 : -0.28);
+
+    const outerEar = new THREE.Mesh(outerEarGeo, furMat);
+    outerEar.scale.set(1.15, 1.0, 0.62);
+
+    const innerEar = new THREE.Mesh(innerEarGeo, earInnerMat);
+    innerEar.rotation.x = -0.1;
+    innerEar.scale.set(1.05, 0.94, 0.32);
+    innerEar.position.set(0, -0.014, 0.019);
+
+    earAnchor.add(outerEar, innerEar);
+    headGroup.add(earAnchor);
+    earAnchors.push(earAnchor);
+  }
+
+  // Curled donut Shiba tail group (named 'tail', pivoted cleanly at rear rump)
+  const tailGroup = new THREE.Group();
+  tailGroup.name = 'tail';
+  tailGroup.position.set(0, 0.355, -0.245);
+
+  const tailArc = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.042, 6, 10, Math.PI * 1.48), furMat);
+  tailArc.position.set(0, 0.088, 0.014);
+  tailArc.rotation.set(0, Math.PI / 2, -Math.PI * 0.45);
+
+  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.046, 8, 6), creamMat);
+  tailTip.position.set(0, 0.08, 0.102);
+
+  tailGroup.add(tailArc, tailTip);
+  tailGroup.userData.noMerge = true;
+
+  // Apply shadow flags across the whole dog before static batching
+  g.add(headGroup, tailGroup);
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = false;
+      o.receiveShadow = true;
+    }
+  });
+
+  // Batch static sub-parts inside 'head' while preserving 'head' as an independently animatable pivot
+  mergeStaticSubtree(headGroup);
+  for (const anchor of earAnchors) {
+    if (anchor.children.length === 0) {
+      headGroup.remove(anchor);
+    }
+  }
+  headGroup.userData.noMerge = true;
+
+  return mergeStaticSubtree(g);
+}
+
+/**
  * Cute-creepy Pop-Mart stylized miniature 3D toy zombie!
  */
 export function createToyZombie(): THREE.Group {

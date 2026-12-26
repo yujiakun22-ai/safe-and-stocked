@@ -1,15 +1,20 @@
 import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
+import { FARM_PLOT_DEFS, type FarmCropId, type FarmPlotState } from '../data/yard';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
-import { disposeObject3D, markShared } from './dispose';
+import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
 import { getConcreteWallTexture, getWoodFloorTexture } from './materials';
 
 export interface SafeHouseYardsController {
   root: THREE.Group;
   snowGroup: THREE.Group;
   farmHitbox: THREE.Mesh;
+  farmToolsHitbox: THREE.Mesh;
+  farmPlotHitboxes: Map<string, THREE.Mesh>;
   pondHitbox: THREE.Mesh;
   gardenHitbox: THREE.Mesh;
+  syncFarmPlots: (plots: FarmPlotState[], canopyClosed: boolean) => void;
+  triggerPlotBounce: (plotId?: string) => void;
   setWeatherAndPower: (mode: WeatherVisualMode, hasPower: boolean) => void;
   update: (dt: number, t: number) => void;
   dispose: () => void;
@@ -223,6 +228,19 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   snowGroup.name = 'SafeHouseYardsSnow';
   root.add(snowGroup);
 
+  const bedSnowGroup = new THREE.Group();
+  bedSnowGroup.name = 'SafeHouseFarmBedSnow';
+  root.add(bedSnowGroup);
+
+  // Track shared dynamic geometries/materials created per yard instance so per-plot rebuilds never
+  // destroy shared resources while dispose() cleans everything up cleanly.
+  const ownedSharedResources: Array<THREE.BufferGeometry | THREE.Material> = [];
+  const ownShared = <T extends THREE.BufferGeometry | THREE.Material>(res: T): T => {
+    markShared(res);
+    ownedSharedResources.push(res);
+    return res;
+  };
+
   // ==================== SHARED MATERIALS ====================
   const plinthBaseMat = new THREE.MeshLambertMaterial({ color: 0x222b38 });
   const plinthLipMat = new THREE.MeshStandardMaterial({ color: 0x374457, roughness: 0.44, metalness: 0.55 });
@@ -422,61 +440,672 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     addBollardLamp(bx, 4.14);
   }
 
-  // --- A. Phase 1 Landscaped Farm Plot Meadow (x ∈ [-16.6, -11.4], z ∈ [-4.9, -0.5]) ---
+  // --- A. Phase 2 Live Interactive Front Yard Farm (x ∈ [-16.6, -11.4], z ∈ [-4.9, -0.5]) ---
   // Gravel/mulch base courtyard under the 6 raised beds
   addBox(5.85, 0.022, 4.7, -13.95, 0.011, -2.75, gravelMat, 0.01);
 
-  const bedXs = [-15.65, -14.0, -12.35];
-  const bedZs = [-3.85, -1.75];
   const bedW = 1.28;
   const bedD = 1.56;
   const bedH = 0.28;
+  const soilTopY = bedH - 0.04;
 
-  for (let r = 0; r < bedZs.length; r++) {
-    for (let c = 0; c < bedXs.length; c++) {
-      const bx = bedXs[c];
-      const bz = bedZs[r];
+  // Shared lightweight MeshLambertMaterials & primitives for 4 crop species × 3 stages (ZERO PointLights!)
+  const tilledSoilTex = getTilledSoilTexture();
+  const soilDryMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      map: tilledSoilTex,
+      color: 0xffffff,
+    })
+  );
+  soilDryMat.userData.noDedupe = true;
+  const soilWetMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      map: tilledSoilTex,
+      color: 0x6c5442,
+    })
+  );
+  soilWetMat.userData.noDedupe = true;
 
-      // Timber outer frame planks (4 sides + corner stakes)
-      addBox(bedW, bedH, 0.09, bx, bedH * 0.5, bz - bedD * 0.5 + 0.045, timberMat, 0.015);
-      addBox(bedW, bedH, 0.09, bx, bedH * 0.5, bz + bedD * 0.5 - 0.045, timberMat, 0.015);
-      addBox(0.09, bedH, bedD - 0.16, bx - bedW * 0.5 + 0.045, bedH * 0.5, bz, timberMat, 0.015);
-      addBox(0.09, bedH, bedD - 0.16, bx + bedW * 0.5 - 0.045, bedH * 0.5, bz, timberMat, 0.015);
+  const sproutStemMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x3b8c42 }));
+  const sproutLeafMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x73e060 }));
+  const lettuceOuterMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x3ba84b }));
+  const lettuceMidMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x6ce062 }));
+  const lettuceHeartMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xc2f792 }));
+  const berryLeafDarkMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x2a733e }));
+  const berryLeafMidMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x3f9650 }));
+  const strawberryRedMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xff385c }));
+  const blossomWhiteMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xfffcf2 }));
+  const blossomCoreMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xffd24c }));
+  const wheatGreenMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x5ab854 }));
+  const wheatStalkGoldMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xdca832 }));
+  const wheatEarGoldMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xf5c842 }));
+  const chiliLeafMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x2d8543 }));
+  const chiliLeafBrightMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x45a852 }));
+  const chiliGreenPodMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x70c94f }));
+  const chiliRedPodMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xff3b24 }));
 
-      for (const sx of [-bedW * 0.5 + 0.05, bedW * 0.5 - 0.05]) {
-        for (const sz of [-bedD * 0.5 + 0.05, bedD * 0.5 - 0.05]) {
-          addBox(0.11, bedH + 0.06, 0.11, bx + sx, (bedH + 0.06) * 0.5, bz + sz, darkTimberMat, 0.01);
-        }
-      }
+  const ripeSparkleMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xfff5bd,
+      emissive: 0xffc83d,
+      emissiveIntensity: 2.2,
+    })
+  );
+  ripeSparkleMat.userData.noDedupe = true;
 
-      // Rich dark tilled-earth soil bed inside
-      addBox(bedW - 0.16, bedH - 0.05, bedD - 0.16, bx, (bedH - 0.05) * 0.5 + 0.01, bz, soilMat, 0.02);
+  const ripeBorderMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xffe88c,
+      emissive: 0xffc438,
+      emissiveIntensity: 1.45,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+    })
+  );
+  ripeBorderMat.userData.noDedupe = true;
 
-      // Cute miniature corner starter sprouts & wooden garden crop tag!
-      for (let s = 0; s < 3; s++) {
-        const spX = bx - 0.3 + s * 0.3;
-        const spZ = bz - 0.34 + ((r + c + s) % 2) * 0.62;
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.12, 5), leafDeepMat);
-        stem.position.set(spX, bedH + 0.04, spZ);
-        const leaf1 = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 5), leafBrightMat);
-        leaf1.scale.set(1.3, 0.55, 0.85);
-        leaf1.position.set(spX + 0.04, bedH + 0.1, spZ);
-        const leaf2 = leaf1.clone();
-        leaf2.position.set(spX - 0.04, bedH + 0.09, spZ + 0.03);
-        staticGroup.add(stem, leaf1, leaf2);
-      }
+  const soilBedGeo = ownShared(optimizeRoundedBox(bedW - 0.16, bedH - 0.05, bedD - 0.16, 1, 0.02));
+  const sproutStemGeo = ownShared(new THREE.CylinderGeometry(0.014, 0.02, 0.11, 5));
+  const sproutLeafGeo = ownShared(new THREE.SphereGeometry(0.068, 6, 5));
+  const rosetteLeafGeo = ownShared(new THREE.SphereGeometry(0.095, 7, 5));
+  const rosetteCoreGeo = ownShared(new THREE.SphereGeometry(0.085, 7, 5));
+  const bushFoliageGeo = ownShared(new THREE.DodecahedronGeometry(0.14, 0));
+  const berryGeo = ownShared(new THREE.SphereGeometry(0.048, 6, 5));
+  const blossomGeo = ownShared(new THREE.SphereGeometry(0.032, 5, 4));
+  const wheatStalkGeo = ownShared(new THREE.CylinderGeometry(0.011, 0.016, 0.34, 5));
+  const wheatTallStalkGeo = ownShared(new THREE.CylinderGeometry(0.012, 0.018, 0.44, 5));
+  const wheatEarGeo = ownShared(new THREE.CapsuleGeometry(0.026, 0.11, 4, 5));
+  const chiliStemGeo = ownShared(new THREE.CylinderGeometry(0.018, 0.026, 0.2, 5));
+  const chiliPodGeo = ownShared(new THREE.ConeGeometry(0.028, 0.125, 5));
+  const ripeSparkleGeo = ownShared(new THREE.OctahedronGeometry(0.11, 0));
+  const plotHitGeo = ownShared(new THREE.BoxGeometry(1.34, 0.85, 1.62));
+  const invisibleHitMat = ownShared(
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
 
-      // Tiny wooden plot marker stake at south-east corner
-      const stake = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), darkTimberMat);
-      stake.position.set(bx + 0.38, bedH + 0.1, bz + 0.52);
-      const tag = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.025), creamFlowerMat);
-      tag.position.set(bx + 0.38, bedH + 0.21, bz + 0.52);
-      staticGroup.add(stake, tag);
+  // Build 1 shared merged glowing border geometry for ripe Stage 3 beds
+  const ripeBorderProto = new THREE.Group();
+  const rbThickness = 0.045;
+  const rbH = 0.042;
+  const rbW = bedW + 0.08;
+  const rbD = bedD + 0.08;
+  const rbN = new THREE.Mesh(new THREE.BoxGeometry(rbW, rbH, rbThickness), ripeBorderMat);
+  rbN.position.set(0, 0, -rbD * 0.5);
+  const rbS = new THREE.Mesh(new THREE.BoxGeometry(rbW, rbH, rbThickness), ripeBorderMat);
+  rbS.position.set(0, 0, rbD * 0.5);
+  const rbWBar = new THREE.Mesh(new THREE.BoxGeometry(rbThickness, rbH, rbD - rbThickness), ripeBorderMat);
+  rbWBar.position.set(-rbW * 0.5, 0, 0);
+  const rbEBar = new THREE.Mesh(new THREE.BoxGeometry(rbThickness, rbH, rbD - rbThickness), ripeBorderMat);
+  rbEBar.position.set(rbW * 0.5, 0, 0);
+  ripeBorderProto.add(rbN, rbS, rbWBar, rbEBar);
+  mergeStaticSubtree(ripeBorderProto);
+  const ripeBorderGeo = ownShared(
+    (ripeBorderProto.children[0] as THREE.Mesh).geometry.clone()
+  );
+  disposeObject3D(ripeBorderProto);
 
-      // Blizzard frost blanket over each soil bed
-      addSnow(bedW - 0.14, 0.065, bedD - 0.14, bx, bedH + 0.01, bz);
-    }
+  interface FarmPlotVisual {
+    id: string;
+    index: number;
+    soilMesh: THREE.Mesh;
+    cropPivot: THREE.Group;
+    cropGroup: THREE.Group;
+    ripeSparkle: THREE.Mesh;
+    ripeBorder: THREE.Mesh;
+    hitbox: THREE.Mesh;
+    lastFullSig: string;
+    lastCropSig: string;
+    stage: 0 | 1 | 2 | 3;
+    bouncePhase: number;
   }
+
+  const farmPlotVisuals = new Map<string, FarmPlotVisual>();
+  const farmPlotHitboxes = new Map<string, THREE.Mesh>();
+
+  const farmDynamicGroup = new THREE.Group();
+  farmDynamicGroup.name = 'SafeHouseFarmDynamic';
+  farmDynamicGroup.userData.noMerge = true;
+  root.add(farmDynamicGroup);
+
+  for (const def of FARM_PLOT_DEFS) {
+    const bx = def.worldX;
+    const bz = def.worldZ;
+
+    // Static timber outer frame planks (4 sides + 4 corner stakes)
+    addBox(bedW, bedH, 0.09, bx, bedH * 0.5, bz - bedD * 0.5 + 0.045, timberMat, 0.015);
+    addBox(bedW, bedH, 0.09, bx, bedH * 0.5, bz + bedD * 0.5 - 0.045, timberMat, 0.015);
+    addBox(0.09, bedH, bedD - 0.16, bx - bedW * 0.5 + 0.045, bedH * 0.5, bz, timberMat, 0.015);
+    addBox(0.09, bedH, bedD - 0.16, bx + bedW * 0.5 - 0.045, bedH * 0.5, bz, timberMat, 0.015);
+
+    for (const sx of [-bedW * 0.5 + 0.05, bedW * 0.5 - 0.05]) {
+      for (const sz of [-bedD * 0.5 + 0.05, bedD * 0.5 - 0.05]) {
+        addBox(0.11, bedH + 0.06, 0.11, bx + sx, (bedH + 0.06) * 0.5, bz + sz, darkTimberMat, 0.01);
+      }
+    }
+
+    // Tiny wooden plot marker stake at south-east corner
+    const stake = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.03), darkTimberMat);
+    stake.position.set(bx + 0.42, bedH + 0.1, bz + 0.54);
+    const tag = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.025), creamFlowerMat);
+    tag.position.set(bx + 0.42, bedH + 0.21, bz + 0.54);
+    staticGroup.add(stake, tag);
+
+    // Blizzard frost blanket over each soil bed (hidden when protective canopy is closed!)
+    const bedSnow = new THREE.Mesh(
+      optimizeRoundedBox(bedW - 0.14, 0.055, bedD - 0.14, 1, 0.025),
+      snowMat
+    );
+    bedSnow.position.set(bx, bedH + 0.005, bz);
+    bedSnow.castShadow = false;
+    bedSnow.receiveShadow = true;
+    bedSnowGroup.add(bedSnow);
+
+    // Dynamic moisture-reactive soil mesh (unmerged, swaps dry/wet material!)
+    const soilMesh = new THREE.Mesh(soilBedGeo, soilDryMat);
+    soilMesh.position.set(bx, (bedH - 0.05) * 0.5 + 0.01, bz);
+    soilMesh.castShadow = false;
+    soilMesh.receiveShadow = true;
+    soilMesh.userData.noMerge = true;
+
+    // Dynamic crop pivot (anchored at soil surface so Q-elastic bounce & sway stay grounded!)
+    const cropPivot = new THREE.Group();
+    cropPivot.position.set(bx, soilTopY, bz);
+    cropPivot.userData.noMerge = true;
+
+    const cropGroup = new THREE.Group();
+    cropGroup.name = `crop_group_${def.id}`;
+    cropPivot.add(cropGroup);
+
+    // Bobbing golden ripe sparkle diamond above ripe Stage 3 beds
+    const ripeSparkle = new THREE.Mesh(ripeSparkleGeo, ripeSparkleMat);
+    ripeSparkle.scale.set(0.84, 1.38, 0.84);
+    ripeSparkle.position.set(bx, bedH + 0.82, bz);
+    ripeSparkle.castShadow = false;
+    ripeSparkle.visible = false;
+    ripeSparkle.userData.noMerge = true;
+
+    // Subtle glowing border highlight when ripe
+    const ripeBorder = new THREE.Mesh(ripeBorderGeo, ripeBorderMat);
+    ripeBorder.position.set(bx, bedH + 0.02, bz);
+    ripeBorder.castShadow = false;
+    ripeBorder.visible = false;
+    ripeBorder.userData.noMerge = true;
+
+    // Individual clickable hitbox per raised bed (1.34 × 0.85 × 1.62)
+    const hitbox = new THREE.Mesh(plotHitGeo, invisibleHitMat);
+    hitbox.position.set(bx, 0.44, bz);
+    hitbox.name = `farm_plot_hitbox_${def.id}`;
+    hitbox.userData.noMerge = true;
+
+    farmDynamicGroup.add(soilMesh, cropPivot, ripeSparkle, ripeBorder, hitbox);
+    farmPlotHitboxes.set(def.id, hitbox);
+    farmPlotVisuals.set(def.id, {
+      id: def.id,
+      index: def.index,
+      soilMesh,
+      cropPivot,
+      cropGroup,
+      ripeSparkle,
+      ripeBorder,
+      hitbox,
+      lastFullSig: '__init__',
+      lastCropSig: '__init__',
+      stage: 0,
+      bouncePhase: 0,
+    });
+  }
+
+  // --- 3D Protective Poly-Tunnel Canopy (x ∈ [-16.65, -11.35], z ∈ [-4.85, -0.75], arch height ~1.55m) ---
+  const farmCanopyGroup = new THREE.Group();
+  farmCanopyGroup.name = 'SafeHouseFarmCanopy';
+  {
+    const canopyXMin = -16.65;
+    const canopyXMax = -11.35;
+    const canopyCX = (canopyXMin + canopyXMax) * 0.5; // -14.0
+    const canopyLen = canopyXMax - canopyXMin; // 5.30
+    const canopyZMin = -4.85;
+    const canopyZMax = -0.75;
+    const canopyCZ = (canopyZMin + canopyZMax) * 0.5; // -2.80
+    const halfSpanZ = (canopyZMax - canopyZMin) * 0.5; // 2.05
+    const legH = 0.48;
+    const archRise = 1.07; // peak = 1.55m
+
+    const canopySteelMat = new THREE.MeshLambertMaterial({ color: 0xc2d2de });
+    const canopyFilmMat = new THREE.MeshLambertMaterial({
+      color: 0xdff6ff,
+      emissive: 0x64c2e6,
+      emissiveIntensity: 0.16,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    // Arch cross-section profile points in (z, y)
+    const archSegs = 12;
+    const profileZY: [number, number][] = [[canopyZMin, 0.02]];
+    for (let i = 0; i <= archSegs; i++) {
+      const theta = Math.PI * (1 - i / archSegs);
+      profileZY.push([
+        canopyCZ + Math.cos(theta) * halfSpanZ,
+        legH + Math.sin(theta) * archRise,
+      ]);
+    }
+    profileZY.push([canopyZMax, 0.02]);
+
+    // 4 slim steel arch hoops spanning all 6 beds
+    const hoopXs = [
+      canopyXMin,
+      canopyXMin + canopyLen / 3,
+      canopyXMin + (canopyLen * 2) / 3,
+      canopyXMax,
+    ];
+    for (const hx of hoopXs) {
+      const curvePts = profileZY.map(([pz, py]) => new THREE.Vector3(hx, py, pz));
+      const curve = new THREE.CatmullRomCurve3(curvePts);
+      const hoop = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.03, 6, false), canopySteelMat);
+      hoop.castShadow = false;
+      hoop.receiveShadow = true;
+      farmCanopyGroup.add(hoop);
+    }
+
+    // 3 slim longitudinal steel purlins (ridge + 2 shoulders) + 2 ground base rails
+    const purlinSpecs: [number, number, number][] = [
+      [canopyCZ, legH + archRise, 0.026],
+      [canopyCZ - halfSpanZ * 0.707, legH + archRise * 0.707, 0.022],
+      [canopyCZ + halfSpanZ * 0.707, legH + archRise * 0.707, 0.022],
+    ];
+    for (const [pz, py, rad] of purlinSpecs) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, canopyLen + 0.04, 6), canopySteelMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(canopyCX, py, pz);
+      bar.castShadow = false;
+      bar.receiveShadow = false;
+      farmCanopyGroup.add(bar);
+    }
+    for (const railZ of [canopyZMin, canopyZMax]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(canopyLen + 0.06, 0.06, 0.07), canopySteelMat);
+      rail.position.set(canopyCX, 0.03, railZ);
+      rail.castShadow = false;
+      rail.receiveShadow = true;
+      farmCanopyGroup.add(rail);
+    }
+
+    // Smooth translucent greenhouse poly film shell draped neatly over the 4 steel hoops
+    const filmPositions: number[] = [];
+    const filmIndices: number[] = [];
+    const filmX0 = canopyXMin + 0.01;
+    const filmX1 = canopyXMax - 0.01;
+    const filmCount = profileZY.length;
+
+    for (let i = 0; i < filmCount; i++) {
+      const [pz, py] = profileZY[i];
+      // Push film slightly outward (+0.02m) along radial direction from arch center to avoid Z-fighting with hoops
+      const dz = pz - canopyCZ;
+      const dy = Math.max(0, py - legH);
+      const len = Math.hypot(dz, dy) || 1;
+      const outZ = pz + (dz / len) * 0.022;
+      const outY = i === 0 || i === filmCount - 1 ? py : py + (dy / len) * 0.022;
+
+      filmPositions.push(filmX0, outY, outZ);
+      filmPositions.push(filmX1, outY, outZ);
+    }
+
+    for (let i = 0; i < filmCount - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      filmIndices.push(a, b, c, b, d, c);
+    }
+
+    const filmGeo = new THREE.BufferGeometry();
+    filmGeo.setAttribute('position', new THREE.Float32BufferAttribute(filmPositions, 3));
+    filmGeo.setIndex(filmIndices);
+    filmGeo.computeVertexNormals();
+
+    const filmMesh = new THREE.Mesh(filmGeo, canopyFilmMat);
+    filmMesh.castShadow = false;
+    filmMesh.receiveShadow = false;
+    farmCanopyGroup.add(filmMesh);
+
+    mergeStaticSubtree(farmCanopyGroup, { convertToLambert: true });
+    farmCanopyGroup.userData.noMerge = true;
+    farmCanopyGroup.visible = false;
+    root.add(farmCanopyGroup);
+  }
+
+  // Build lightweight blind-box 3D crops for 4 species × 3 stages (castShadow = false, ZERO PointLights!)
+  const cropSpots: [number, number][] = [
+    [-0.27, -0.36],
+    [0.27, -0.36],
+    [-0.27, 0.36],
+    [0.27, 0.36],
+  ];
+
+  const addCropPart = (
+    parent: THREE.Group,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    sx = 1,
+    sy = 1,
+    sz = 1,
+    rx = 0,
+    ry = 0,
+    rz = 0
+  ): void => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    if (sx !== 1 || sy !== 1 || sz !== 1) m.scale.set(sx, sy, sz);
+    if (rx !== 0 || ry !== 0 || rz !== 0) m.rotation.set(rx, ry, rz);
+    m.castShadow = false;
+    m.receiveShadow = true;
+    parent.add(m);
+  };
+
+  const rebuildPlotCropGroup = (
+    cropGroup: THREE.Group,
+    cropId: FarmCropId | null,
+    stage: 0 | 1 | 2 | 3,
+    plotIndex: number
+  ): void => {
+    disposeSceneChildren(cropGroup);
+    if (!cropId || stage === 0) return;
+
+    if (stage === 1) {
+      // Stage 1 (幼苗): 4 cute bright-green twin-leaf sprouts emerging cleanly from soil ridges
+      cropSpots.forEach(([sx, sz], idx) => {
+        const yaw = (plotIndex * 1.1 + idx * 0.85) % (Math.PI * 2);
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        addCropPart(cropGroup, sproutStemGeo, sproutStemMat, sx, 0.055, sz);
+        addCropPart(
+          cropGroup,
+          sproutLeafGeo,
+          sproutLeafMat,
+          sx + cos * 0.055,
+          0.115,
+          sz + sin * 0.055,
+          1.35,
+          0.46,
+          0.82,
+          0,
+          -yaw,
+          -0.28
+        );
+        addCropPart(
+          cropGroup,
+          sproutLeafGeo,
+          sproutLeafMat,
+          sx - cos * 0.055,
+          0.11,
+          sz - sin * 0.055,
+          1.35,
+          0.46,
+          0.82,
+          0,
+          -yaw,
+          0.28
+        );
+      });
+    } else if (stage === 2) {
+      // Stage 2 (成长): species-distinct mid-height leafy clumps / tall green wheat shoots / pepper bushes
+      cropSpots.forEach(([sx, sz], idx) => {
+        if (cropId === 'lettuce') {
+          addCropPart(cropGroup, rosetteCoreGeo, lettuceHeartMat, sx, 0.1, sz, 0.9, 0.78, 0.9);
+          for (let p = 0; p < 4; p++) {
+            const ang = (p / 4) * Math.PI * 2 + idx * 0.5;
+            addCropPart(
+              cropGroup,
+              rosetteLeafGeo,
+              p % 2 === 0 ? lettuceMidMat : lettuceOuterMat,
+              sx + Math.cos(ang) * 0.095,
+              0.085,
+              sz + Math.sin(ang) * 0.095,
+              1.1,
+              0.62,
+              0.85,
+              0,
+              -ang,
+              0
+            );
+          }
+        } else if (cropId === 'strawberry') {
+          addCropPart(cropGroup, bushFoliageGeo, berryLeafDarkMat, sx, 0.11, sz, 1.15, 0.72, 1.15, 0, idx * 0.7, 0);
+          addCropPart(
+            cropGroup,
+            bushFoliageGeo,
+            berryLeafMidMat,
+            sx + 0.05,
+            0.16,
+            sz - 0.04,
+            0.85,
+            0.65,
+            0.85,
+            0,
+            idx * 1.2,
+            0
+          );
+          // Tiny white starter strawberry blossoms
+          addCropPart(cropGroup, blossomGeo, blossomWhiteMat, sx + 0.08, 0.21, sz + 0.09);
+          addCropPart(cropGroup, blossomGeo, blossomWhiteMat, sx - 0.09, 0.18, sz - 0.07);
+        } else if (cropId === 'golden_wheat') {
+          // Tall emerald-green wheat shoots fanning cleanly from each tuft
+          for (let k = 0; k < 5; k++) {
+            const ang = (k / 5) * Math.PI * 2 + idx * 0.45;
+            const lean = 0.14 + (k % 2) * 0.08;
+            addCropPart(
+              cropGroup,
+              wheatStalkGeo,
+              k % 2 === 0 ? wheatGreenMat : lettuceOuterMat,
+              sx + Math.cos(ang) * 0.055,
+              0.165,
+              sz + Math.sin(ang) * 0.055,
+              1,
+              0.92 + (k % 3) * 0.08,
+              1,
+              Math.sin(ang) * lean,
+              0,
+              -Math.cos(ang) * lean
+            );
+          }
+        } else {
+          // chili_pepper: bushy mid-height emerald pepper shrub + tiny baby green pods
+          addCropPart(cropGroup, chiliStemGeo, sproutStemMat, sx, 0.1, sz);
+          addCropPart(cropGroup, bushFoliageGeo, chiliLeafMat, sx, 0.21, sz, 1.05, 0.82, 1.05, 0, idx * 0.6, 0);
+          addCropPart(
+            cropGroup,
+            bushFoliageGeo,
+            chiliLeafBrightMat,
+            sx - 0.04,
+            0.27,
+            sz + 0.04,
+            0.78,
+            0.72,
+            0.78,
+            0,
+            idx * 1.1,
+            0
+          );
+          addCropPart(cropGroup, chiliPodGeo, chiliGreenPodMat, sx + 0.1, 0.18, sz + 0.06, 0.8, 0.72, 0.8, Math.PI, 0, -0.25);
+        }
+      });
+    } else {
+      // Stage 3 (成熟可采摘): rich, unmistakable blind-box 3D harvestable crops!
+      if (cropId === 'lettuce') {
+        // 4 plump layered crisp-green lettuce rosettes!
+        cropSpots.forEach(([sx, sz], idx) => {
+          addCropPart(cropGroup, rosetteCoreGeo, lettuceHeartMat, sx, 0.16, sz, 1.25, 1.05, 1.25);
+          for (let p = 0; p < 5; p++) {
+            const ang = (p / 5) * Math.PI * 2 + idx * 0.55;
+            addCropPart(
+              cropGroup,
+              rosetteLeafGeo,
+              p % 2 === 0 ? lettuceMidMat : lettuceOuterMat,
+              sx + Math.cos(ang) * 0.135,
+              0.125 + (p % 2) * 0.025,
+              sz + Math.sin(ang) * 0.135,
+              1.32,
+              0.78,
+              0.96,
+              0,
+              -ang,
+              0.22
+            );
+          }
+          for (let p = 0; p < 4; p++) {
+            const ang = (p / 4) * Math.PI * 2 + 0.4 + idx * 0.35;
+            addCropPart(
+              cropGroup,
+              rosetteLeafGeo,
+              lettuceMidMat,
+              sx + Math.cos(ang) * 0.085,
+              0.205,
+              sz + Math.sin(ang) * 0.085,
+              1.02,
+              0.68,
+              0.84,
+              0,
+              -ang,
+              0.35
+            );
+          }
+        });
+      } else if (cropId === 'strawberry') {
+        // Lush dark-green leafy mounds dotted with vivid ruby-red strawberry globes (0xff385c) + tiny white blossoms!
+        cropSpots.forEach(([sx, sz], idx) => {
+          addCropPart(cropGroup, bushFoliageGeo, berryLeafDarkMat, sx, 0.13, sz, 1.48, 0.86, 1.48, 0, idx * 0.7, 0);
+          addCropPart(
+            cropGroup,
+            bushFoliageGeo,
+            berryLeafMidMat,
+            sx + 0.04,
+            0.21,
+            sz - 0.03,
+            1.12,
+            0.76,
+            1.12,
+            0,
+            idx * 1.3,
+            0
+          );
+          // 5 plump ruby-red strawberries peeking vividly around each mound
+          for (let b = 0; b < 5; b++) {
+            const ang = (b / 5) * Math.PI * 2 + idx * 0.65;
+            const r = b === 4 ? 0.06 : 0.165;
+            const by = b === 4 ? 0.285 : 0.155 + (b % 2) * 0.045;
+            addCropPart(
+              cropGroup,
+              berryGeo,
+              strawberryRedMat,
+              sx + Math.cos(ang) * r,
+              by,
+              sz + Math.sin(ang) * r,
+              0.95,
+              1.2,
+              0.95
+            );
+          }
+          // Tiny white blossoms with golden centers
+          for (let f = 0; f < 2; f++) {
+            const ang = f * Math.PI + 0.85 + idx * 0.5;
+            const fx = sx + Math.cos(ang) * 0.13;
+            const fz = sz + Math.sin(ang) * 0.13;
+            addCropPart(cropGroup, blossomGeo, blossomWhiteMat, fx, 0.255, fz, 1.15, 0.7, 1.15);
+            addCropPart(cropGroup, blossomGeo, blossomCoreMat, fx, 0.275, fz, 0.52, 0.52, 0.52);
+          }
+        });
+      } else if (cropId === 'golden_wheat') {
+        // Dense cluster of tall warm golden-amber wheat stalks (0xf5c842) with plump grain ears!
+        const wheatTufts: [number, number][] = [
+          [-0.31, -0.42],
+          [0.31, -0.42],
+          [0.0, -0.14],
+          [-0.31, 0.14],
+          [0.31, 0.14],
+          [0.0, 0.44],
+        ];
+        wheatTufts.forEach(([sx, sz], idx) => {
+          for (let k = 0; k < 5; k++) {
+            const ang = (k / 5) * Math.PI * 2 + idx * 0.48;
+            const lean = 0.16 + (k % 2) * 0.09;
+            const hScale = 0.92 + (k % 3) * 0.1;
+            const lx = sx + Math.cos(ang) * 0.055;
+            const lz = sz + Math.sin(ang) * 0.055;
+            const rx = Math.sin(ang) * lean;
+            const rz = -Math.cos(ang) * lean;
+            addCropPart(cropGroup, wheatTallStalkGeo, wheatStalkGoldMat, lx, 0.21 * hScale, lz, 1, hScale, 1, rx, 0, rz);
+            // Plump golden grain ear nodding gently at the stalk tip
+            const tipX = lx + Math.cos(ang) * (0.42 * hScale * Math.sin(lean));
+            const tipZ = lz + Math.sin(ang) * (0.42 * hScale * Math.sin(lean));
+            const tipY = 0.43 * hScale;
+            addCropPart(
+              cropGroup,
+              wheatEarGeo,
+              wheatEarGoldMat,
+              tipX,
+              tipY,
+              tipZ,
+              1.1,
+              1.05,
+              1.1,
+              rx * 1.4,
+              0,
+              rz * 1.4
+            );
+          }
+        });
+      } else {
+        // chili_pepper: glossy emerald bushes hung with bright crimson chili pods (0xff3b24)!
+        cropSpots.forEach(([sx, sz], idx) => {
+          addCropPart(cropGroup, chiliStemGeo, sproutStemMat, sx, 0.12, sz, 1.15, 1.25, 1.15);
+          addCropPart(cropGroup, bushFoliageGeo, chiliLeafMat, sx, 0.24, sz, 1.38, 1.05, 1.38, 0, idx * 0.7, 0);
+          addCropPart(
+            cropGroup,
+            bushFoliageGeo,
+            chiliLeafBrightMat,
+            sx + 0.03,
+            0.34,
+            sz - 0.02,
+            1.05,
+            0.88,
+            1.05,
+            0,
+            idx * 1.1,
+            0
+          );
+          // 5 bright crimson chili pods hanging visibly around the bush exterior
+          for (let c = 0; c < 5; c++) {
+            const ang = (c / 5) * Math.PI * 2 + idx * 0.55;
+            const px = sx + Math.cos(ang) * 0.16;
+            const pz = sz + Math.sin(ang) * 0.16;
+            const py = 0.2 + (c % 2) * 0.085;
+            addCropPart(
+              cropGroup,
+              chiliPodGeo,
+              chiliRedPodMat,
+              px,
+              py,
+              pz,
+              1.08,
+              1.15,
+              1.08,
+              Math.PI + Math.sin(ang) * 0.28,
+              0,
+              -Math.cos(ang) * 0.28
+            );
+          }
+        });
+      }
+    }
+
+    // Batch all meshes of this bed's crops into 2-3 draw calls per bed!
+    mergeStaticSubtree(cropGroup);
+  };
 
   // Rainwater collection barrel + wooden garden tool rack on east edge of farm meadow
   const barrelMat = new THREE.MeshLambertMaterial({ color: 0x2f6a94 });
@@ -808,18 +1437,20 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   addSnow(5.2, 0.055, 0.9, 14.2, 0.028, 5.75);
   addSnow(1.8, 0.055, 2.2, 11.4, 0.028, -4.4);
 
-  // ==================== 6. MERGE STATIC GEOMETRY & CREATE PHASE 1 INTERACTIVE HITBOXES ====================
+  // ==================== 6. MERGE STATIC GEOMETRY & CREATE INTERACTIVE HITBOXES ====================
   mergeStaticSubtree(staticGroup, { convertToLambert: true });
   mergeStaticSubtree(snowGroup, { convertToLambert: true });
+  mergeStaticSubtree(bedSnowGroup, { convertToLambert: true });
   snowGroup.visible = false;
   snowGroup.userData.noMerge = true;
+  bedSnowGroup.visible = false;
+  bedSnowGroup.userData.noMerge = true;
 
-  const invisibleHitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-
-  const farmHitbox = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.95, 4.5), invisibleHitMat);
-  farmHitbox.position.set(-14.0, 0.48, -2.75);
-  farmHitbox.name = 'front_farm_preview_hitbox';
-  farmHitbox.userData.noMerge = true;
+  // Clickable hitbox covering rainwater collection barrel + wooden garden tool rack
+  const farmToolsHitbox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 2.95), invisibleHitMat);
+  farmToolsHitbox.position.set(-10.88, 0.58, -3.4);
+  farmToolsHitbox.name = 'farm_tools_hitbox';
+  farmToolsHitbox.userData.noMerge = true;
 
   const pondHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.9, 5.1), invisibleHitMat);
   pondHitbox.position.set(14.5, 0.45, -2.2);
@@ -831,16 +1462,65 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   gardenHitbox.name = 'back_garden_preview_hitbox';
   gardenHitbox.userData.noMerge = true;
 
-  root.add(farmHitbox, pondHitbox, gardenHitbox);
+  root.add(farmToolsHitbox, pondHitbox, gardenHitbox);
 
-  // ==================== 7. WEATHER, BLACKOUT & WATER SHIMMER ANIMATION ====================
+  // ==================== 7. LIVE FARM SYNC, WEATHER, BLACKOUT & ANIMATION ====================
   let currentMode: WeatherVisualMode = 'clear_pre';
   let currentHasPower = true;
+  let currentCanopyClosed = false;
+  let anyRipePlot = false;
+
+  const syncFarmPlots = (plots: FarmPlotState[], canopyClosed: boolean): void => {
+    currentCanopyClosed = canopyClosed;
+    farmCanopyGroup.visible = canopyClosed;
+    bedSnowGroup.visible = currentMode === 'blizzard' && !canopyClosed;
+
+    let hasRipe = false;
+    for (const plot of plots) {
+      const visual = farmPlotVisuals.get(plot.id);
+      if (!visual) continue;
+
+      if (plot.stage >= 3) hasRipe = true;
+
+      const fullSig = `${plot.cropId ?? 'none'}:${plot.stage}:${plot.wateredToday ? 1 : 0}`;
+      if (fullSig === visual.lastFullSig) continue;
+      visual.lastFullSig = fullSig;
+
+      // Update soil moisture tint immediately (dry = 0xffffff, dark glossy wet = 0x6c5442)
+      visual.soilMesh.material = plot.wateredToday ? soilWetMat : soilDryMat;
+
+      // Toggle ripe Stage 3 golden sparkle & glowing rim border
+      const isRipe = plot.stage >= 3 && plot.cropId !== null;
+      visual.ripeSparkle.visible = isRipe;
+      visual.ripeBorder.visible = isRipe;
+      visual.stage = plot.stage;
+
+      // Rebuild 3D crop meshes ONLY when species or stage changes
+      const cropSig = `${plot.cropId ?? 'none'}:${plot.stage}`;
+      if (cropSig !== visual.lastCropSig) {
+        visual.lastCropSig = cropSig;
+        rebuildPlotCropGroup(visual.cropGroup, plot.cropId, plot.stage, visual.index);
+      }
+    }
+    anyRipePlot = hasRipe;
+  };
+
+  const triggerPlotBounce = (plotId?: string): void => {
+    if (plotId) {
+      const visual = farmPlotVisuals.get(plotId);
+      if (visual) visual.bouncePhase = 1.0;
+      return;
+    }
+    for (const visual of farmPlotVisuals.values()) {
+      visual.bouncePhase = 1.0;
+    }
+  };
 
   const setWeatherAndPower = (mode: WeatherVisualMode, hasPower: boolean): void => {
     currentMode = mode;
     currentHasPower = hasPower;
     snowGroup.visible = mode === 'blizzard';
+    bedSnowGroup.visible = mode === 'blizzard' && !currentCanopyClosed;
 
     // Garden bollard lamps & stone lanterns stay cozy when powered, shine extra bright during blackout!
     if (!hasPower) {
@@ -877,7 +1557,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     }
   };
 
-  const update = (_dt: number, t: number): void => {
+  const update = (dt: number, t: number): void => {
     if (!root.visible) return;
     // Gentle spring pond surface shimmer & subtle ripple pulse
     const rippleScale = 1.0 + Math.sin(t * 1.45) * 0.14;
@@ -889,6 +1569,41 @@ export function createSafeHouseYards(): SafeHouseYardsController {
       const lampBase = currentMode === 'blackout' ? 4.2 : 2.9;
       gardenLampMat.emissiveIntensity = lampBase + Math.sin(t * 2.3) * 0.18;
     }
+
+    if (anyRipePlot) {
+      ripeBorderMat.emissiveIntensity = 1.35 + Math.sin(t * 2.8) * 0.42;
+      ripeSparkleMat.emissiveIntensity = 2.0 + Math.sin(t * 3.4) * 0.45;
+    }
+
+    // Animate ripe Stage 3 golden sparkles, Q-elastic plot bounces & gentle crop breeze sway
+    for (const visual of farmPlotVisuals.values()) {
+      if (visual.bouncePhase > 0) {
+        visual.bouncePhase = Math.max(0, visual.bouncePhase - dt * 4.2);
+        const wave = Math.sin(visual.bouncePhase * Math.PI * 2) * visual.bouncePhase;
+        const scaleY = 1 + wave * 0.26;
+        const scaleXZ = 1 - wave * 0.12;
+        visual.cropPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+        visual.soilMesh.scale.set(1, 1 + Math.sin(visual.bouncePhase * Math.PI) * 0.14, 1);
+      } else {
+        visual.cropPivot.scale.set(1, 1, 1);
+        visual.soilMesh.scale.set(1, 1, 1);
+      }
+
+      if (visual.stage === 3) {
+        visual.cropPivot.rotation.z = Math.sin(t * 1.85 + visual.index * 0.9) * 0.045;
+        visual.cropPivot.rotation.x = Math.cos(t * 1.45 + visual.index * 1.3) * 0.024;
+      } else if (visual.stage === 2) {
+        visual.cropPivot.rotation.z = Math.sin(t * 1.65 + visual.index * 0.9) * 0.02;
+        visual.cropPivot.rotation.x = 0;
+      } else {
+        visual.cropPivot.rotation.set(0, 0, 0);
+      }
+
+      if (visual.ripeSparkle.visible) {
+        visual.ripeSparkle.position.y = bedH + 0.82 + Math.sin(t * 2.8 + visual.index * 1.1) * 0.09;
+        visual.ripeSparkle.rotation.y = t * 1.8 + visual.index;
+      }
+    }
   };
 
   setWeatherAndPower('clear_pre', true);
@@ -896,13 +1611,21 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   return {
     root,
     snowGroup,
-    farmHitbox,
+    farmHitbox: farmToolsHitbox,
+    farmToolsHitbox,
+    farmPlotHitboxes,
     pondHitbox,
     gardenHitbox,
+    syncFarmPlots,
+    triggerPlotBounce,
     setWeatherAndPower,
     update,
     dispose: () => {
       disposeObject3D(root);
+      for (const res of ownedSharedResources) {
+        res.dispose();
+      }
+      ownedSharedResources.length = 0;
     },
   };
 }

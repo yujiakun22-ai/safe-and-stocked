@@ -1009,6 +1009,181 @@ class CozyAudioEngine {
     snap.start(now);
     snap.stop(now + 0.052);
   }
+
+  public playDogBark(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // Cheerful warm two-syllable toy Shiba "woof-woof!"
+    const syllables = [
+      { offset: 0, startFreq: 340, peakFreq: 475, endFreq: 220, filterFreq: 690, vol: 0.125 },
+      { offset: 0.118, startFreq: 385, peakFreq: 535, endFreq: 250, filterFreq: 760, vol: 0.135 },
+    ];
+
+    for (const s of syllables) {
+      const start = now + s.offset;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.15, start);
+      bp.frequency.setValueAtTime(s.filterFreq, start);
+      bp.frequency.exponentialRampToValueAtTime(s.filterFreq * 0.68, start + 0.095);
+      bp.connect(out);
+
+      // Warm main triangle chirp with cute upward bark attack scoop
+      const bodyOsc = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(s.startFreq, start);
+      bodyOsc.frequency.exponentialRampToValueAtTime(s.peakFreq, start + 0.02);
+      bodyOsc.frequency.exponentialRampToValueAtTime(s.endFreq, start + 0.095);
+
+      bodyGain.gain.setValueAtTime(0.001, start);
+      bodyGain.gain.linearRampToValueAtTime(s.vol, start + 0.014);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, start + 0.1);
+
+      bodyOsc.connect(bodyGain);
+      bodyGain.connect(bp);
+      bodyOsc.start(start);
+      bodyOsc.stop(start + 0.11);
+
+      // Subtle filtered sawtooth warmth for playful furry timbre (never harsh)
+      const gritOsc = ctx.createOscillator();
+      const gritGain = ctx.createGain();
+      gritOsc.type = 'sawtooth';
+      gritOsc.frequency.setValueAtTime(s.startFreq, start);
+      gritOsc.frequency.exponentialRampToValueAtTime(s.peakFreq, start + 0.02);
+      gritOsc.frequency.exponentialRampToValueAtTime(s.endFreq, start + 0.082);
+
+      gritGain.gain.setValueAtTime(0.001, start);
+      gritGain.gain.linearRampToValueAtTime(s.vol * 0.28, start + 0.012);
+      gritGain.gain.exponentialRampToValueAtTime(0.001, start + 0.085);
+
+      gritOsc.connect(gritGain);
+      gritGain.connect(bp);
+      gritOsc.start(start);
+      gritOsc.stop(start + 0.095);
+    }
+  }
+
+  public playWaterSplash(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Refreshing watering-can sprinkle spray (band-passed white noise)
+    const sprayDur = 0.2;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(2.2, now);
+    bp.frequency.setValueAtTime(1750, now);
+    bp.frequency.exponentialRampToValueAtTime(2850, now + 0.065);
+    bp.frequency.exponentialRampToValueAtTime(1400, now + sprayDur);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.085, now + 0.022);
+    nGain.gain.linearRampToValueAtTime(0.058, now + 0.11);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + sprayDur);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(out);
+    noise.start(now, Math.random() * 0.45, sprayDur + 0.02);
+
+    // 2. Three delicate bubbly sine water droplets (upward bubble-pop chirps)
+    const drips = [
+      { offset: 0.028, f0: 560, f1: 1120, dur: 0.055, vol: 0.085 },
+      { offset: 0.092, f0: 740, f1: 1420, dur: 0.052, vol: 0.095 },
+      { offset: 0.152, f0: 920, f1: 1680, dur: 0.048, vol: 0.075 },
+    ];
+    for (const d of drips) {
+      const start = now + d.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(d.f0, start);
+      osc.frequency.exponentialRampToValueAtTime(d.f1, start + d.dur * 0.82);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(d.vol, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + d.dur);
+
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(start);
+      osc.stop(start + d.dur + 0.01);
+    }
+  }
+
+  public playPlantSeed(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Cozy soft earthy soil pat
+    const patOsc = ctx.createOscillator();
+    const patFilter = ctx.createBiquadFilter();
+    const patGain = ctx.createGain();
+    patOsc.type = 'triangle';
+    patOsc.frequency.setValueAtTime(175, now);
+    patOsc.frequency.exponentialRampToValueAtTime(80, now + 0.075);
+
+    patFilter.type = 'lowpass';
+    patFilter.frequency.setValueAtTime(520, now);
+
+    patGain.gain.setValueAtTime(0.001, now);
+    patGain.gain.linearRampToValueAtTime(0.125, now + 0.01);
+    patGain.gain.exponentialRampToValueAtTime(0.001, now + 0.088);
+
+    patOsc.connect(patFilter);
+    patFilter.connect(patGain);
+    patGain.connect(out);
+    patOsc.start(now);
+    patOsc.stop(now + 0.095);
+
+    // Subtle soft soil sprinkle brush
+    const soilNoise = ctx.createBufferSource();
+    soilNoise.buffer = this.getNoiseBuffer(ctx);
+    const soilBp = ctx.createBiquadFilter();
+    soilBp.type = 'bandpass';
+    soilBp.frequency.setValueAtTime(920, now);
+    soilBp.Q.setValueAtTime(1.5, now);
+    const soilGain = ctx.createGain();
+    soilGain.gain.setValueAtTime(0.001, now);
+    soilGain.gain.linearRampToValueAtTime(0.05, now + 0.012);
+    soilGain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+
+    soilNoise.connect(soilBp);
+    soilBp.connect(soilGain);
+    soilGain.connect(out);
+    soilNoise.start(now, Math.random() * 0.5, 0.075);
+
+    // 2. Uplifting tiny two-note sprout chime (C5 -> G5)
+    [523.25, 783.99].forEach((freq, idx) => {
+      const start = now + 0.062 + idx * 0.068;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * 0.96, start);
+      osc.frequency.exponentialRampToValueAtTime(freq, start + 0.02);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.095, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.195);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();
