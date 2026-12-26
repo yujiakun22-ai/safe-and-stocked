@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
+import { ESTATE_BOUNDS } from '../data/rooms';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { disposeObject3D, markShared } from './dispose';
 import { getConcreteWallTexture, getHazardStripeTexture } from './materials';
@@ -311,6 +312,8 @@ export class HilltopEnvironment {
   private valleyMistUpperMat!: THREE.MeshBasicMaterial;
   private valleyMistMesh!: THREE.Mesh;
   private valleyMistUpperMesh!: THREE.Mesh;
+  private readonly valleyMistUpperBaseX = -4.0;
+  private readonly valleyMistUpperBaseZ = 11.55;
 
   // Animated nodes & electric pulse loop
   private watchtowerHead!: THREE.Group;
@@ -546,7 +549,7 @@ export class HilltopEnvironment {
   }
 
   // ============================================================================
-  // 1. MULTI-TIERED GRANITE CLIFF SUMMIT, ALPINE MOSS & 14 STYLIZED PINE TREES
+  // 1. MULTI-TIERED GRANITE CLIFF SUMMIT, ALPINE MOSS & 16 STYLIZED PINE TREES
   // ============================================================================
   private buildGraniteCliffAndAlpineSummit(parent: THREE.Group, pendingSnowMeshes: THREE.Mesh[]): void {
     const cliffGroup = new THREE.Group();
@@ -585,66 +588,79 @@ export class HilltopEnvironment {
       }
     };
 
-    // --- A. Solid Mountain Summit Bedrock Core (strictly below Safe House plinth y = -0.76 & street y = -0.68) ---
-    addRockBlock(-0.9, -0.74, -4.24, 0.05, 24.4, 13.0, 0x677487);
-    addRockBlock(-0.7, -1.75, -4.26, 0.35, 25.8, 14.3, 0x8493a6);
-    addRockBlock(-0.8, -2.95, -4.28, 0.65, 27.0, 15.2, 0x677487);
+    // --- A. Solid Mountain Summit Bedrock Core (36m×13.05m estate + west approach road; strictly below y = -0.77!) ---
+    // Top core spans x ∈ [-21.2, +19.2], z ∈ [-7.2, +7.2], safely under Safe House plinth (-0.76) & Yard slabs (-0.72)
+    addRockBlock(-1.0, -0.77, -4.24, 0.0, 40.4, 14.4, 0x677487);
+    addRockBlock(-1.0, -1.78, -4.26, 0.15, 42.2, 15.0, 0x8493a6);
+    addRockBlock(-1.0, -2.98, -4.28, 0.25, 43.8, 15.3, 0x677487);
 
-    // --- B. Upper Summit Rim Shelves (flush with Safe House edges, ZERO clipping!) ---
-    addRockBlock(-1.1, -0.1, -2.1, -6.54, 26.2, 1.72, 0x9aa9bd, 0, 0, 0, true);
-    addRockBlock(11.26, -0.1, -2.2, -0.35, 1.78, 13.9, 0x9aa9bd, 0, 0, 0, true);
-    addRockBlock(-0.15, -0.12, -1.75, 6.18, 24.1, 1.02, 0x9aa9bd, 0, 0, 0, true);
-    addRockBlock(-13.85, -0.14, -2.4, -1.25, 1.46, 11.3, 0x8493a6, 0, 0, 0, true);
-    addRockBlock(-11.6, -0.05, -0.75, -2.2, 1.38, 1.38, 0x9aa9bd);
+    // --- B. Upper Summit Rim Shelves (framing expanded perimeter edges with ZERO yard/road Z-fighting!) ---
+    // North rim shelf along z ≈ -7.15 (z ∈ [-7.95, -6.35], x ∈ [-20.6, +19.6])
+    addRockBlock(-0.5, -0.1, -2.15, -7.15, 40.2, 1.6, 0x9aa9bd, 0, 0, 0, true);
+    // East rim shelf along x ≈ +18.88 (x ∈ [+17.97, +19.79], z ∈ [-7.1, +7.2])
+    addRockBlock(18.88, -0.1, -2.25, 0.05, 1.82, 14.3, 0x9aa9bd, 0, 0, 0, true);
+    // South rim ledge along z ≈ +7.06 (z ∈ [+6.53, +7.59], x ∈ [-18.5, +19.0], strictly below y = -0.14!)
+    addRockBlock(0.25, -0.14, -1.85, 7.06, 37.5, 1.06, 0x9aa9bd, 0, 0, 0, true);
+    // West cliff shoulder along x ≈ -21.72 (x ∈ [-22.47, -20.97], framing exterior approach road x ∈ [-21.0, -18.2]!)
+    addRockBlock(-21.72, -0.14, -2.45, -0.6, 1.5, 13.6, 0x8493a6, 0, 0, 0, true);
+    // Dedicated granite footing plinth beneath relocated Guard Watchtower (-18.75, -2.2)
+    addRockBlock(ESTATE_BOUNDS.watchtowerX, -0.055, -0.77, ESTATE_BOUNDS.watchtowerZ, 1.42, 1.42, 0x9aa9bd);
 
     // --- C. Sculpted Jagged Mid-Cliff Strata Buttresses & Angled Shelves ---
     const buttresses: [number, number, number, number, number, number, number, number, boolean][] = [
-      // South cliff face overlooking the miniature Valley Town (z ≈ +6.3..+7.55)
-      [-9.8, -0.65, -4.24, 6.72, 3.2, 1.45, 0.08, 0.05, true],
-      [-6.4, -0.42, -4.24, 6.82, 3.7, 1.55, -0.07, -0.04, true],
-      [-2.5, -0.58, -4.24, 6.9, 4.1, 1.65, 0.06, 0.03, true],
-      [1.8, -0.38, -4.24, 6.86, 3.8, 1.55, -0.09, -0.03, true],
-      [5.8, -0.52, -4.24, 6.78, 3.6, 1.6, 0.1, 0.05, true],
-      [9.4, -0.62, -4.24, 6.62, 3.4, 1.75, -0.14, 0.06, true],
-      // Secondary lower projecting granite crags along the south cliff foot
-      [-8.2, -1.85, -4.26, 7.25, 2.9, 1.35, -0.15, 0.08, false],
-      [-4.2, -1.62, -4.26, 7.36, 3.2, 1.38, 0.12, -0.06, true],
-      [0.1, -1.78, -4.26, 7.42, 3.3, 1.42, -0.1, 0.05, false],
-      [4.2, -1.55, -4.26, 7.32, 3.1, 1.36, 0.14, -0.05, true],
-      [8.0, -1.92, -4.26, 7.2, 3.0, 1.48, -0.18, 0.07, false],
-      // East cliff face cascading shelves (x ≈ +11.6..+12.35)
-      [11.75, -1.15, -4.24, -4.8, 1.6, 4.1, 0.12, -0.08, true],
-      [11.95, -1.0, -4.24, -0.2, 1.65, 4.5, -0.08, -0.06, true],
-      [11.78, -1.25, -4.24, 4.1, 1.75, 4.2, 0.11, -0.09, true],
-      // North back cliff shelves (z ≈ -7.1..-7.55)
-      [-9.5, -1.15, -4.24, -7.12, 5.2, 1.45, -0.06, 0, false],
-      [-2.8, -0.95, -4.24, -7.24, 6.0, 1.5, 0.05, 0, false],
-      [4.4, -1.1, -4.24, -7.18, 5.6, 1.45, -0.07, 0, false],
-      [10.2, -1.25, -4.24, -6.95, 3.6, 1.55, 0.14, 0, false],
-      // West cliff shoulders framing the switchback slope (x ≈ -14.1..-14.8)
-      [-14.35, -1.1, -4.24, -5.2, 1.6, 3.8, -0.14, 0.09, true],
-      [-14.55, -1.35, -4.24, -1.2, 1.55, 4.0, 0.1, 0.1, true],
-      [-14.42, -1.65, -4.24, 2.8, 1.5, 3.6, -0.12, 0.08, false],
+      // South cliff face overlooking the shifted miniature Valley Town (z ≈ +7.25..+7.55, stopping east of switchback!)
+      [-15.8, -0.62, -4.24, 7.28, 3.6, 1.15, 0.08, 0.04, true],
+      [-11.8, -0.46, -4.24, 7.36, 4.1, 1.22, -0.06, -0.03, true],
+      [-7.4, -0.58, -4.24, 7.4, 4.3, 1.24, 0.07, 0.04, true],
+      [-2.8, -0.42, -4.24, 7.42, 4.5, 1.25, -0.07, -0.03, true],
+      [1.8, -0.52, -4.24, 7.4, 4.3, 1.22, 0.06, 0.03, true],
+      [6.4, -0.4, -4.24, 7.36, 4.4, 1.24, -0.08, -0.04, true],
+      [11.0, -0.56, -4.24, 7.32, 4.2, 1.2, 0.09, 0.05, true],
+      [15.6, -0.6, -4.24, 7.22, 4.0, 1.26, -0.12, 0.05, true],
+      // Secondary lower projecting granite crags along the south cliff foot (southmost edge <= 8.12, clear of valley shops!)
+      [-13.8, -1.85, -4.26, 7.56, 3.4, 1.05, -0.12, 0.06, false],
+      [-9.2, -1.64, -4.26, 7.62, 3.8, 1.08, 0.1, -0.05, true],
+      [-4.6, -1.78, -4.26, 7.65, 4.0, 1.08, -0.09, 0.04, false],
+      [0.2, -1.58, -4.26, 7.66, 4.1, 1.1, 0.11, -0.05, true],
+      [5.0, -1.76, -4.26, 7.62, 3.9, 1.08, -0.1, 0.05, false],
+      [9.8, -1.62, -4.26, 7.58, 3.8, 1.06, 0.12, -0.06, true],
+      [14.4, -1.9, -4.26, 7.5, 3.6, 1.12, -0.15, 0.06, false],
+      // East cliff face cascading shelves (x ≈ +19.5..+19.9)
+      [19.55, -1.15, -4.24, -4.8, 1.65, 4.3, 0.12, -0.08, true],
+      [19.78, -1.0, -4.24, -0.1, 1.7, 4.7, -0.08, -0.06, true],
+      [19.58, -1.25, -4.24, 4.4, 1.75, 4.4, 0.11, -0.09, true],
+      // North back cliff shelves (z ≈ -7.8..-8.0)
+      [-17.2, -1.18, -4.24, -7.82, 6.2, 1.45, -0.06, 0, false],
+      [-10.2, -1.02, -4.24, -7.94, 6.6, 1.5, 0.05, 0, false],
+      [-3.2, -0.96, -4.24, -7.96, 6.8, 1.5, -0.05, 0, false],
+      [3.8, -1.06, -4.24, -7.94, 6.6, 1.5, 0.06, 0, false],
+      [10.8, -1.12, -4.24, -7.88, 6.4, 1.45, -0.07, 0, false],
+      [17.2, -1.26, -4.24, -7.66, 4.2, 1.55, 0.14, 0, false],
+      // West cliff shoulders framing the exterior approach road & switchback drop-off (x ≈ -22.2..-22.5)
+      [-22.25, -1.1, -4.24, -5.2, 1.65, 4.0, -0.14, 0.09, true],
+      [-22.45, -1.35, -4.24, -1.0, 1.6, 4.2, 0.1, 0.1, true],
+      [-22.28, -1.65, -4.24, 3.0, 1.55, 3.8, -0.12, 0.08, false],
     ];
 
     buttresses.forEach(([x, yTop, yBot, z, w, d, rotY, rotZ, snow], idx) => {
       addRockBlock(x, yTop, yBot, z, w, d, rockColors[idx % 3], rotY, rotZ, 0, snow);
     });
 
-    // Faceted stylized talus rock boulders tucked around cliff corners & foothills
+    // Faceted stylized talus rock boulders tucked around expanded cliff corners & foothills
     const boulderGeoMid = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0x9aa9bd);
     const boulderGeoDark = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0x8493a6);
     const boulders: [number, number, number, number, number, number][] = [
-      [-14.4, -3.95, 5.1, 1.4, 0.9, 1.2],
-      [-11.2, -3.95, 7.65, 1.25, 0.85, 1.1],
-      [-7.2, -3.98, 7.62, 1.3, 0.78, 0.95],
-      [-3.1, -3.96, 7.68, 1.15, 0.82, 1.0],
-      [1.2, -3.98, 7.64, 1.35, 0.76, 1.05],
-      [6.4, -3.96, 7.55, 1.4, 0.88, 1.15],
-      [10.8, -3.9, 6.9, 1.65, 1.15, 1.35],
-      [11.6, -2.55, 5.95, 1.1, 0.8, 1.0],
-      [-14.2, -0.35, -6.4, 1.0, 0.72, 0.95],
-      [11.4, -0.25, -6.5, 1.05, 0.76, 0.92],
+      [-21.8, -3.95, 5.4, 1.45, 0.92, 1.2],
+      [-15.6, -3.96, 7.95, 1.25, 0.82, 1.05],
+      [-10.8, -3.98, 7.95, 1.3, 0.78, 0.95],
+      [-5.8, -3.96, 7.95, 1.2, 0.82, 1.0],
+      [-0.8, -3.98, 7.95, 1.35, 0.76, 1.02],
+      [6.5, -3.96, 7.95, 1.4, 0.85, 1.1],
+      [12.2, -3.94, 7.9, 1.5, 0.96, 1.18],
+      [18.6, -3.9, 7.35, 1.7, 1.18, 1.38],
+      [19.4, -2.55, 6.25, 1.15, 0.82, 1.05],
+      [-21.8, -0.35, -6.9, 1.05, 0.74, 0.98],
+      [19.0, -0.25, -7.0, 1.1, 0.78, 0.95],
     ];
     boulders.forEach(([bx, by, bz, sx, sy, sz], i) => {
       const b = new THREE.Mesh(i % 2 === 0 ? boulderGeoMid : boulderGeoDark, this.graniteVertexMat);
@@ -654,7 +670,7 @@ export class HilltopEnvironment {
       cliffGroup.add(b);
     });
 
-    // --- D. Dark Mossy Alpine Grass Summit Strips (bordering North, East, Front Ledge & NW Slope) ---
+    // --- D. Dark Mossy Alpine Grass Summit Strips (cleanly outside the 360° concrete security wall!) ---
     const addMossStrip = (x: number, yTop: number, z: number, w: number, d: number, rotY = 0) => {
       const strip = new THREE.Mesh(
         paintGeometry(optimizeRoundedBox(w, 0.14, d, 1, 0.05), 0xffffff),
@@ -673,12 +689,16 @@ export class HilltopEnvironment {
       pendingSnowMeshes.push(snowStrip);
     };
 
-    addMossStrip(-0.9, -0.05, -6.42, 25.2, 1.55);
-    addMossStrip(11.15, -0.05, -0.15, 1.54, 13.1);
-    addMossStrip(0.35, -0.06, 6.12, 22.65, 0.92);
-    addMossStrip(-13.75, -0.09, -2.4, 1.18, 8.9);
+    // North moss rim (z ∈ [-7.87, -6.49], flush outside north security wall at z = -6.4!)
+    addMossStrip(-0.5, -0.05, -7.18, 39.6, 1.38);
+    // East moss rim (x ∈ [+18.14, +19.70], flush outside east security wall at x = +18.0!)
+    addMossStrip(18.92, -0.05, 0.05, 1.56, 13.7);
+    // South moss ledge (z ∈ [+6.75, +7.57], strictly below y = -0.11 so it never blocks low cutaway wall!)
+    addMossStrip(0.25, -0.11, 7.16, 36.8, 0.82);
+    // West cliff shoulder moss (x ∈ [-22.30, -21.06], cleanly west of approach road!)
+    addMossStrip(-21.68, -0.09, -1.65, 1.24, 10.6);
 
-    // --- E. 14 Stylized Blind-Box Pine Trees (3-tier emerald cones + wood trunk + snow caps!) ---
+    // --- E. 16 Stylized Blind-Box Pine Trees (ALL cleanly outside the expanded perimeter!) ---
     const trunkGeo = paintGeometry(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 6), 0x5c3e28);
     const coneBotGeo = paintGeometry(new THREE.ConeGeometry(0.68, 0.95, 7), 0x1a4a35);
     const coneMidGeo = paintGeometry(new THREE.ConeGeometry(0.54, 0.84, 7), 0x225c42);
@@ -687,24 +707,26 @@ export class HilltopEnvironment {
     const snowMidGeo = new THREE.ConeGeometry(0.555, 0.24, 7);
 
     const pineSpecs: [number, number, number, number][] = [
-      // North Summit Rim (4 trees)
-      [-12.65, -0.06, -6.58, 1.06],
-      [-6.85, -0.06, -6.68, 1.18],
-      [1.85, -0.06, -6.62, 1.12],
-      [10.85, -0.06, -6.52, 1.02],
-      // East Summit Slope (3 trees)
-      [11.42, -0.06, -2.65, 1.08],
-      [11.52, -0.06, 1.75, 0.96],
-      [11.35, -0.06, 5.45, 0.88],
-      // Northwest & West Cliff Shoulders (3 trees, clear of watchtower & zombie patrol zone!)
-      [-13.88, -0.1, -5.05, 1.1],
-      [-14.08, -0.1, -2.45, 0.95],
-      [-13.92, -0.1, 0.65, 0.86],
-      // Lower Slope Corners & Valley Foothills (4 trees, zero storefront obstruction!)
-      [10.05, -0.62, 6.68, 0.82],
-      [8.48, -4.2, 8.55, 0.88],
-      [8.42, -4.2, 13.55, 0.78],
-      [-13.72, -4.2, 9.25, 0.84],
+      // North Summit Rim (6 trees, z <= -7.32 so cones stay strictly north of z = -6.54!)
+      [-19.8, -0.06, -7.35, 1.08],
+      [-13.4, -0.06, -7.42, 1.15],
+      [-6.8, -0.06, -7.45, 1.18],
+      [0.8, -0.06, -7.42, 1.12],
+      [8.6, -0.06, -7.38, 1.06],
+      [16.8, -0.06, -7.32, 1.04],
+      // East Summit Slope (3 trees, x >= +19.18 so cones stay strictly east of x = +18.14!)
+      [19.25, -0.06, -4.2, 1.08],
+      [19.32, -0.06, 0.8, 0.98],
+      [19.18, -0.06, 5.1, 0.88],
+      // West Cliff Shoulders (3 trees, x <= -21.62, clear of approach road, watchtower & zombie patrol zone!)
+      [-21.65, -0.1, -5.6, 1.1],
+      [-21.78, -0.1, -2.4, 0.96],
+      [-21.62, -0.1, 1.2, 0.88],
+      // Lower Slope Corners & Shifted Valley Foothills (4 trees, zero storefront or road obstruction!)
+      [18.65, -0.62, 7.15, 0.82],
+      [8.48, -4.2, 9.35, 0.88],
+      [8.42, -4.2, 14.35, 0.78],
+      [-16.35, -4.2, 13.85, 0.86],
     ];
 
     pineSpecs.forEach(([px, py, pz, scale], idx) => {
@@ -742,7 +764,7 @@ export class HilltopEnvironment {
   }
 
   // ============================================================================
-  // 2. 360° HIGH-VOLTAGE ELECTRIC PERIMETER FENCE (ZERO INDOOR OCCLUSION!)
+  // 2. 360° REINFORCED CONCRETE SECURITY BLAST WALL + HIGH-VOLTAGE ELECTRIC FENCE
   // ============================================================================
   private buildElectricPerimeterFence(): void {
     const fenceGroup = new THREE.Group();
@@ -753,52 +775,27 @@ export class HilltopEnvironment {
       color: 0x8d97a3,
     });
 
-    const footingGeo = new THREE.BoxGeometry(0.22, 0.16, 0.22);
-    const tallPostGeo = paintGeometry(new THREE.CylinderGeometry(0.042, 0.052, 2.05, 6), 0x34404e);
+    const tallPostGeo = paintGeometry(new THREE.CylinderGeometry(0.044, 0.054, 2.15, 6), 0x34404e);
+    const postCollarGeo = paintGeometry(new THREE.BoxGeometry(0.16, 0.08, 0.16), 0x2b3440);
     const armGeo = paintGeometry(new THREE.CylinderGeometry(0.026, 0.032, 0.44, 5), 0x34404e);
-    const shortPostGeo = paintGeometry(new THREE.CylinderGeometry(0.038, 0.046, 0.62, 6), 0x34404e);
+    const shortPostGeo = paintGeometry(new THREE.CylinderGeometry(0.038, 0.046, 0.72, 6), 0x34404e);
     const tallInsulatorGeo = new THREE.SphereGeometry(0.052, 6, 5);
     const shortInsulatorGeo = new THREE.SphereGeometry(0.042, 6, 5);
 
-    const minX = -10.85;
-    const maxX = 10.95;
-    const minZ = -6.25;
-    const maxZ = 6.15;
-    const gateZStart = 1.65;
-    const gateZEnd = 4.15;
+    const minX = ESTATE_BOUNDS.fenceMinX; // -18.0
+    const maxX = ESTATE_BOUNDS.fenceMaxX; // +18.0
+    const minZ = ESTATE_BOUNDS.fenceMinZ; // -6.4
+    const maxZ = ESTATE_BOUNDS.fenceMaxZ; // +6.65
+    const gateZStart = ESTATE_BOUNDS.gateZ - 1.25; // +1.65
+    const gateZEnd = ESTATE_BOUNDS.gateZ + 1.25; // +4.15
+    const eastDropZ = 5.45; // East tall wall steps down cleanly to south cutaway corner
 
-    const addTallPost = (x: number, z: number, outX: number, outZ: number) => {
-      const pGroup = new THREE.Group();
-      pGroup.position.set(x, -0.05, z);
-
-      const foot = new THREE.Mesh(footingGeo, curbMat);
-      foot.position.y = 0.08;
-      const post = new THREE.Mesh(tallPostGeo, this.metalVertexMat);
-      post.position.y = 1.025;
-      pGroup.add(foot, post);
-
-      // Angled security arm tilting outward by ~38°
-      const arm = new THREE.Mesh(armGeo, this.metalVertexMat);
-      const len = Math.hypot(outX, outZ) || 1;
-      const nx = outX / len;
-      const nz = outZ / len;
-      const tilt = 0.65;
-      arm.position.set(nx * 0.13, 2.18, nz * 0.13);
-      arm.rotation.z = -nx * tilt;
-      arm.rotation.x = nz * tilt;
-      pGroup.add(arm);
-
-      // Ceramic glowing cyan insulators on top arm & upper rail
-      const insMain = new THREE.Mesh(tallInsulatorGeo, this.fenceInsulatorMat);
-      insMain.position.set(0, 1.98, 0);
-      const insTip = new THREE.Mesh(tallInsulatorGeo, this.fenceInsulatorMat);
-      insTip.position.set(nx * 0.24, 2.34, nz * 0.24);
-      const insMid = new THREE.Mesh(shortInsulatorGeo, this.fenceInsulatorMat);
-      insMid.position.set(0, 1.54, 0);
-      pGroup.add(insMain, insTip, insMid);
-
-      fenceGroup.add(pGroup);
-    };
+    const wallTallH = 1.25;
+    const wallTallEmbed = 0.08;
+    const wallTallThickness = 0.28;
+    const wallLowH = 0.42;
+    const wallLowEmbed = 0.06;
+    const wallLowThickness = 0.24;
 
     const addWireSpan = (
       p1: THREE.Vector3,
@@ -818,98 +815,359 @@ export class HilltopEnvironment {
       fenceGroup.add(wire);
     };
 
-    const addTallSegment = (
-      x1: number,
-      z1: number,
-      x2: number,
-      z2: number,
-      outX: number,
-      outZ: number,
-      spacing = 2.2
-    ) => {
-      const dist = Math.hypot(x2 - x1, z2 - z1);
+    const addTallPilasterAndPost = (x: number, z: number, outX: number, outZ: number, isAlongX: boolean) => {
+      const pGroup = new THREE.Group();
+      pGroup.position.set(x, 0, z);
+
+      // Vertical dark-steel buttress pilaster straddling the reinforced concrete blast wall
+      const pilW = isAlongX ? 0.22 : 0.38;
+      const pilD = isAlongX ? 0.38 : 0.22;
+      const pilaster = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(pilW, wallTallH + wallTallEmbed + 0.04, pilD, 1, 0.025), 0x2b3440),
+        this.metalVertexMat
+      );
+      pilaster.position.y = (wallTallH - wallTallEmbed) * 0.5 + 0.02;
+      pGroup.add(pilaster);
+
+      // Sloped outer steel buttress gusset reinforcing the blast wall base
+      const len = Math.hypot(outX, outZ) || 1;
+      const nx = outX / len;
+      const nz = outZ / len;
+      const gusW = isAlongX ? 0.16 : 0.2;
+      const gusD = isAlongX ? 0.2 : 0.16;
+      const gusset = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(gusW, 0.52, gusD, 1, 0.02), 0x3b4756),
+        this.metalVertexMat
+      );
+      gusset.position.set(nx * 0.2, 0.22, nz * 0.2);
+      pGroup.add(gusset);
+
+      // Tall steel security post (y = 0..2.15) rising proudly atop the blast wall
+      const post = new THREE.Mesh(tallPostGeo, this.metalVertexMat);
+      post.position.y = 1.075;
+      const collar = new THREE.Mesh(postCollarGeo, this.metalVertexMat);
+      collar.position.y = wallTallH + 0.05;
+      pGroup.add(post, collar);
+
+      // Outward-angled security arm tilting outward by ~38°
+      const arm = new THREE.Mesh(armGeo, this.metalVertexMat);
+      const tilt = 0.65;
+      arm.position.set(nx * 0.14, 2.28, nz * 0.14);
+      arm.rotation.z = -nx * tilt;
+      arm.rotation.x = nz * tilt;
+      pGroup.add(arm);
+
+      // Ceramic glowing cyan insulators on mid rail, main crest (y = 2.05), and outer angled arm tip (y = 2.42)
+      const insMid = new THREE.Mesh(shortInsulatorGeo, this.fenceInsulatorMat);
+      insMid.position.set(0, 1.74, 0);
+      const insMain = new THREE.Mesh(tallInsulatorGeo, this.fenceInsulatorMat);
+      insMain.position.set(0, 2.05, 0);
+      const insTip = new THREE.Mesh(tallInsulatorGeo, this.fenceInsulatorMat);
+      insTip.position.set(nx * 0.25, 2.42, nz * 0.25);
+      pGroup.add(insMid, insMain, insTip);
+
+      fenceGroup.add(pGroup);
+    };
+
+    const addTallBlastSegment = (opts: {
+      x1: number;
+      z1: number;
+      x2: number;
+      z2: number;
+      outX: number;
+      outZ: number;
+      spacing?: number;
+      skipStartPost?: boolean;
+      skipEndPost?: boolean;
+      wallStartTrim?: number;
+      wallEndTrim?: number;
+    }) => {
+      const {
+        x1,
+        z1,
+        x2,
+        z2,
+        outX,
+        outZ,
+        spacing = 3.0,
+        skipStartPost = false,
+        skipEndPost = false,
+        wallStartTrim = 0,
+        wallEndTrim = 0,
+      } = opts;
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const dist = Math.hypot(dx, dz);
+      const isAlongX = Math.abs(dx) >= Math.abs(dz);
       const steps = Math.max(2, Math.round(dist / spacing));
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        addTallPost(THREE.MathUtils.lerp(x1, x2, t), THREE.MathUtils.lerp(z1, z2, t), outX, outZ);
+
+      // Modular reinforced concrete blast wall bays + top steel coping + bottom hazard toe trim (~3.0m per bay!)
+      const totalWallH = wallTallH + wallTallEmbed;
+      const wallCenterY = wallTallH - totalWallH * 0.5;
+      for (let i = 0; i < steps; i++) {
+        const t0 = i / steps;
+        const t1 = (i + 1) / steps;
+        let bx1 = THREE.MathUtils.lerp(x1, x2, t0);
+        let bz1 = THREE.MathUtils.lerp(z1, z2, t0);
+        let bx2 = THREE.MathUtils.lerp(x1, x2, t1);
+        let bz2 = THREE.MathUtils.lerp(z1, z2, t1);
+
+        if (i === 0 && wallStartTrim !== 0) {
+          const trimFrac = wallStartTrim / dist;
+          bx1 += dx * trimFrac;
+          bz1 += dz * trimFrac;
+        }
+        if (i === steps - 1 && wallEndTrim !== 0) {
+          const trimFrac = wallEndTrim / dist;
+          bx2 -= dx * trimFrac;
+          bz2 -= dz * trimFrac;
+        }
+
+        const bayLen = Math.hypot(bx2 - bx1, bz2 - bz1);
+        if (bayLen < 0.15) continue;
+        const cx = (bx1 + bx2) * 0.5;
+        const cz = (bz1 + bz2) * 0.5;
+
+        const panelW = isAlongX ? bayLen : wallTallThickness;
+        const panelD = isAlongX ? wallTallThickness : bayLen;
+        const wallPanel = new THREE.Mesh(
+          optimizeRoundedBox(panelW, totalWallH, panelD, 1, 0.025),
+          curbMat
+        );
+        wallPanel.position.set(cx, wallCenterY, cz);
+
+        const capW = isAlongX ? bayLen : wallTallThickness + 0.04;
+        const capD = isAlongX ? wallTallThickness + 0.04 : bayLen;
+        const wallCap = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(capW, 0.055, capD, 1, 0.015), 0x2b3440),
+          this.metalVertexMat
+        );
+        wallCap.position.set(cx, wallTallH + 0.02, cz);
+
+        // Crisp unstretched diagonal yellow-black hazard stripe toe trim along base of each bay
+        const hazLen = Math.max(0.2, bayLen - 0.14);
+        const hazW = isAlongX ? hazLen : wallTallThickness + 0.035;
+        const hazD = isAlongX ? wallTallThickness + 0.035 : hazLen;
+        const hazardTrim = new THREE.Mesh(new THREE.BoxGeometry(hazW, 0.16, hazD), this.hazardMat);
+        hazardTrim.position.set(cx, 0.08, cz);
+
+        fenceGroup.add(wallPanel, wallCap, hazardTrim);
       }
 
-      // 3 horizontal steel mesh wires
-      for (const wy of [0.46, 1.0, 1.5]) {
+      // Buttress pilasters & tall steel security posts every ~3.0m
+      for (let i = 0; i <= steps; i++) {
+        if (i === 0 && skipStartPost) continue;
+        if (i === steps && skipEndPost) continue;
+        const t = i / steps;
+        addTallPilasterAndPost(
+          THREE.MathUtils.lerp(x1, x2, t),
+          THREE.MathUtils.lerp(z1, z2, t),
+          outX,
+          outZ,
+          isAlongX
+        );
+      }
+
+      // 2 horizontal steel security mesh wires above the blast wall (y = 1.48 & 1.74)
+      for (const wy of [1.48, 1.74]) {
         addWireSpan(new THREE.Vector3(x1, wy, z1), new THREE.Vector3(x2, wy, z2), 0.014, this.metalVertexMat, 0x6f7f90);
       }
 
-      // Subtle vertical mesh ribs every ~0.75 units for authentic chainlink-security readability
-      const ribCount = Math.max(2, Math.floor(dist / 0.75));
+      // Vertical wire mesh ribs every ~0.85m above the concrete wall (y = 1.26..1.98)
+      const ribCount = Math.max(2, Math.floor(dist / 0.85));
       for (let i = 1; i < ribCount; i++) {
         const t = i / ribCount;
         const rx = THREE.MathUtils.lerp(x1, x2, t);
         const rz = THREE.MathUtils.lerp(z1, z2, t);
-        addWireSpan(new THREE.Vector3(rx, 0.22, rz), new THREE.Vector3(rx, 1.54, rz), 0.008, this.metalVertexMat, 0x6f7f90);
+        addWireSpan(new THREE.Vector3(rx, 1.26, rz), new THREE.Vector3(rx, 1.98, rz), 0.008, this.metalVertexMat, 0x6f7f90);
       }
 
-      // 2 slim glowing cyan energized wire rails (main crest + outer angled arm crest!)
+      // 2 glowing cyan high-voltage electric wires (main crest y = 2.05 & outer angled arm y = 2.42!)
       const len = Math.hypot(outX, outZ) || 1;
       const nx = outX / len;
       const nz = outZ / len;
-      addWireSpan(new THREE.Vector3(x1, 1.93, z1), new THREE.Vector3(x2, 1.93, z2), 0.024, this.fenceCyanMat);
-      addWireSpan(
-        new THREE.Vector3(x1 + nx * 0.24, 2.29, z1 + nz * 0.24),
-        new THREE.Vector3(x2 + nx * 0.24, 2.29, z2 + nz * 0.24),
-        0.022,
-        this.fenceCyanMat
-      );
+      addWireSpan(new THREE.Vector3(x1, 2.05, z1), new THREE.Vector3(x2, 2.05, z2), 0.024, this.fenceCyanMat);
+      if (skipEndPost && wallEndTrim > 0) {
+        const trimFrac = wallEndTrim / dist;
+        const bendX = x2 - dx * trimFrac + nx * 0.25;
+        const bendZ = z2 - dz * trimFrac + nz * 0.25;
+        addWireSpan(
+          new THREE.Vector3(x1 + nx * 0.25, 2.42, z1 + nz * 0.25),
+          new THREE.Vector3(bendX, 2.42, bendZ),
+          0.022,
+          this.fenceCyanMat
+        );
+        addWireSpan(new THREE.Vector3(bendX, 2.42, bendZ), new THREE.Vector3(x2, 2.42, z2), 0.022, this.fenceCyanMat);
+      } else {
+        addWireSpan(
+          new THREE.Vector3(x1 + nx * 0.25, 2.42, z1 + nz * 0.25),
+          new THREE.Vector3(x2 + nx * 0.25, 2.42, z2 + nz * 0.25),
+          0.022,
+          this.fenceCyanMat
+        );
+      }
     };
 
-    // 1) Back tall segment (z = -6.25, facing -Z)
-    addTallSegment(minX, minZ, maxX, minZ, 0, -1, 2.18);
-    // 2) East tall segment (x = +10.95, facing +X, stopping cleanly at z = +5.15 before stepping down to front cutaway!)
-    addTallSegment(maxX, minZ, maxX, 5.15, 1, 0, 2.28);
-    // 3) West-North tall segment (x = -10.85, z ∈ [-6.25, +1.65], facing -X)
-    addTallSegment(minX, minZ, minX, gateZStart, -1, 0, 1.98);
+    // 1) North reinforced blast wall + electric fence (z = -6.4, x ∈ [-18.0, +18.0], facing -Z)
+    addTallBlastSegment({
+      x1: minX,
+      z1: minZ,
+      x2: maxX,
+      z2: minZ,
+      outX: 0,
+      outZ: -1,
+      spacing: 3.0,
+      wallStartTrim: -0.14,
+      wallEndTrim: -0.14,
+    });
 
-    // 4) Front Cutaway Segment (z = +6.15, x ∈ [-10.85, +10.95], ZERO indoor occlusion!)
-    const frontWidth = maxX - minX;
-    const frontCurb = new THREE.Mesh(optimizeRoundedBox(frontWidth + 0.24, 0.24, 0.22, 1, 0.03), curbMat);
-    frontCurb.position.set((minX + maxX) * 0.5, 0.06, maxZ);
-    fenceGroup.add(frontCurb);
+    // 2) East reinforced blast wall + electric fence (x = +18.0, z ∈ [-6.4, +5.45], facing +X)
+    addTallBlastSegment({
+      x1: maxX,
+      z1: minZ,
+      x2: maxX,
+      z2: eastDropZ,
+      outX: 1,
+      outZ: 0,
+      spacing: 2.96,
+      skipStartPost: true,
+      wallStartTrim: 0.14,
+    });
 
-    const frontSteps = 10;
-    for (let i = 0; i <= frontSteps; i++) {
-      const fx = THREE.MathUtils.lerp(minX, maxX, i / frontSteps);
+    // 3) West-North reinforced blast wall + electric fence (x = -18.0, z ∈ [-6.4, +1.65], facing -X)
+    addTallBlastSegment({
+      x1: minX,
+      z1: minZ,
+      x2: minX,
+      z2: gateZStart,
+      outX: -1,
+      outZ: 0,
+      spacing: 2.68,
+      skipStartPost: true,
+      skipEndPost: true, // Anchors cleanly into North Fortified Gate Pillar at z = +1.65
+      wallStartTrim: 0.14,
+      wallEndTrim: 0.24,
+    });
+
+    // Seamless outer high-voltage corner bridges at NW (-18, -6.4) & NE (+18, -6.4)
+    addWireSpan(
+      new THREE.Vector3(minX, 2.42, minZ - 0.25),
+      new THREE.Vector3(minX - 0.25, 2.42, minZ - 0.25),
+      0.022,
+      this.fenceCyanMat
+    );
+    addWireSpan(
+      new THREE.Vector3(minX - 0.25, 2.42, minZ - 0.25),
+      new THREE.Vector3(minX - 0.25, 2.42, minZ),
+      0.022,
+      this.fenceCyanMat
+    );
+    addWireSpan(
+      new THREE.Vector3(maxX, 2.42, minZ - 0.25),
+      new THREE.Vector3(maxX + 0.25, 2.42, minZ - 0.25),
+      0.022,
+      this.fenceCyanMat
+    );
+    addWireSpan(
+      new THREE.Vector3(maxX + 0.25, 2.42, minZ - 0.25),
+      new THREE.Vector3(maxX + 0.25, 2.42, minZ),
+      0.022,
+      this.fenceCyanMat
+    );
+
+    // Helper for cutaway low concrete security wall bays (height = 0.42m, thickness = 0.24m)
+    const addLowCutawayWallBay = (x1: number, z1: number, x2: number, z2: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const bayLen = Math.hypot(dx, dz);
+      if (bayLen < 0.12) return;
+      const isAlongX = Math.abs(dx) >= Math.abs(dz);
+      const cx = (x1 + x2) * 0.5;
+      const cz = (z1 + z2) * 0.5;
+      const totalH = wallLowH + wallLowEmbed;
+      const cy = wallLowH - totalH * 0.5;
+
+      const panel = new THREE.Mesh(
+        optimizeRoundedBox(isAlongX ? bayLen : wallLowThickness, totalH, isAlongX ? wallLowThickness : bayLen, 1, 0.025),
+        curbMat
+      );
+      panel.position.set(cx, cy, cz);
+
+      const cap = new THREE.Mesh(
+        paintGeometry(
+          optimizeRoundedBox(
+            isAlongX ? bayLen : wallLowThickness + 0.035,
+            0.045,
+            isAlongX ? wallLowThickness + 0.035 : bayLen,
+            1,
+            0.015
+          ),
+          0x2b3440
+        ),
+        this.metalVertexMat
+      );
+      cap.position.set(cx, wallLowH + 0.015, cz);
+
+      const hazLen = Math.max(0.2, bayLen - 0.14);
+      const hazard = new THREE.Mesh(
+        new THREE.BoxGeometry(
+          isAlongX ? hazLen : wallLowThickness + 0.03,
+          0.11,
+          isAlongX ? wallLowThickness + 0.03 : hazLen
+        ),
+        this.hazardMat
+      );
+      hazard.position.set(cx, 0.055, cz);
+
+      fenceGroup.add(panel, cap, hazard);
+    };
+
+    const addShortSecurityPost = (x: number, z: number, isAlongX: boolean) => {
+      const pil = new THREE.Mesh(
+        paintGeometry(
+          optimizeRoundedBox(isAlongX ? 0.18 : 0.31, wallLowH + wallLowEmbed + 0.03, isAlongX ? 0.31 : 0.18, 1, 0.02),
+          0x2b3440
+        ),
+        this.metalVertexMat
+      );
+      pil.position.set(x, (wallLowH - wallLowEmbed) * 0.5 + 0.015, z);
+
       const sp = new THREE.Mesh(shortPostGeo, this.metalVertexMat);
-      sp.position.set(fx, 0.26, maxZ);
+      sp.position.set(x, 0.36, z);
       const topNub = new THREE.Mesh(shortInsulatorGeo, this.fenceInsulatorMat);
-      topNub.position.set(fx, 0.56, maxZ);
+      topNub.position.set(x, 0.68, z);
       const lowNub = new THREE.Mesh(shortInsulatorGeo, this.fenceInsulatorMat);
       lowNub.scale.setScalar(0.75);
-      lowNub.position.set(fx, 0.34, maxZ);
-      fenceGroup.add(sp, topNub, lowNub);
-    }
-    addWireSpan(new THREE.Vector3(minX, 0.34, maxZ), new THREE.Vector3(maxX, 0.34, maxZ), 0.013, this.metalVertexMat, 0x6f7f90);
-    addWireSpan(new THREE.Vector3(minX, 0.56, maxZ), new THREE.Vector3(maxX, 0.56, maxZ), 0.022, this.fenceCyanMat);
+      lowNub.position.set(x, 0.54, z);
+      fenceGroup.add(pil, sp, topNub, lowNub);
+    };
 
-    // 5) East-South cutaway transition (x = +10.95, z = +5.15 -> +6.15)
-    const eastEndCurb = new THREE.Mesh(optimizeRoundedBox(0.22, 0.24, 1.12, 1, 0.03), curbMat);
-    eastEndCurb.position.set(maxX, 0.06, 5.65);
-    fenceGroup.add(eastEndCurb);
-    addWireSpan(new THREE.Vector3(maxX, 1.93, 5.15), new THREE.Vector3(maxX, 0.56, maxZ), 0.022, this.fenceCyanMat);
-    addWireSpan(new THREE.Vector3(maxX, 1.0, 5.15), new THREE.Vector3(maxX, 0.34, maxZ), 0.013, this.metalVertexMat, 0x6f7f90);
-
-    // 6) West-South cutaway segment connecting south gate pillar (z = +4.15) to front-left corner (z = +6.15)
-    const westSouthCurb = new THREE.Mesh(optimizeRoundedBox(0.22, 0.24, 2.05, 1, 0.03), curbMat);
-    westSouthCurb.position.set(minX, 0.06, 5.15);
-    fenceGroup.add(westSouthCurb);
-    for (const wz of [5.15]) {
-      const sp = new THREE.Mesh(shortPostGeo, this.metalVertexMat);
-      sp.position.set(minX, 0.26, wz);
-      const topNub = new THREE.Mesh(shortInsulatorGeo, this.fenceInsulatorMat);
-      topNub.position.set(minX, 0.56, wz);
-      fenceGroup.add(sp, topNub);
+    // 4) Camera-facing South Cutaway Low Security Wall & Electric Wire (z = +6.65, x ∈ [-18.0, +18.0], ZERO yard/house occlusion!)
+    const frontSteps = 12;
+    for (let i = 0; i < frontSteps; i++) {
+      const fx1 = i === 0 ? minX - 0.12 : THREE.MathUtils.lerp(minX, maxX, i / frontSteps);
+      const fx2 = i === frontSteps - 1 ? maxX + 0.12 : THREE.MathUtils.lerp(minX, maxX, (i + 1) / frontSteps);
+      addLowCutawayWallBay(fx1, maxZ, fx2, maxZ);
     }
-    addWireSpan(new THREE.Vector3(minX, 0.34, gateZEnd), new THREE.Vector3(minX, 0.34, maxZ), 0.013, this.metalVertexMat, 0x6f7f90);
-    addWireSpan(new THREE.Vector3(minX, 0.56, gateZEnd), new THREE.Vector3(minX, 0.56, maxZ), 0.022, this.fenceCyanMat);
-    addWireSpan(new THREE.Vector3(minX, 0.56, gateZEnd), new THREE.Vector3(minX, 2.98, gateZEnd), 0.02, this.fenceCyanMat);
+    for (let i = 0; i <= frontSteps; i++) {
+      const fx = THREE.MathUtils.lerp(minX, maxX, i / frontSteps);
+      addShortSecurityPost(fx, maxZ, true);
+    }
+    addWireSpan(new THREE.Vector3(minX, 0.54, maxZ), new THREE.Vector3(maxX, 0.54, maxZ), 0.013, this.metalVertexMat, 0x6f7f90);
+    addWireSpan(new THREE.Vector3(minX, 0.68, maxZ), new THREE.Vector3(maxX, 0.68, maxZ), 0.022, this.fenceCyanMat);
+
+    // 5) East-South cutaway transition (x = +18.0, z = +5.45 -> +6.65)
+    addLowCutawayWallBay(maxX, eastDropZ + 0.1, maxX, maxZ - 0.12);
+    addWireSpan(new THREE.Vector3(maxX, 2.05, eastDropZ), new THREE.Vector3(maxX, 0.68, maxZ), 0.022, this.fenceCyanMat);
+    addWireSpan(new THREE.Vector3(maxX, 1.48, eastDropZ), new THREE.Vector3(maxX, 0.54, maxZ), 0.013, this.metalVertexMat, 0x6f7f90);
+
+    // 6) West-South cutaway segment connecting south gate pillar (z = +4.15) to front-left corner (z = +6.65)
+    addLowCutawayWallBay(minX, gateZEnd + 0.26, minX, maxZ - 0.12);
+    addShortSecurityPost(minX, 5.4, false);
+    addWireSpan(new THREE.Vector3(minX, 0.54, gateZEnd), new THREE.Vector3(minX, 0.54, maxZ), 0.013, this.metalVertexMat, 0x6f7f90);
+    addWireSpan(new THREE.Vector3(minX, 0.68, gateZEnd), new THREE.Vector3(minX, 0.68, maxZ), 0.022, this.fenceCyanMat);
+    // High-voltage conduit arching cleanly over the relocated Fortified Mountain Gate lintel
+    addWireSpan(new THREE.Vector3(minX, 0.68, gateZEnd), new THREE.Vector3(minX, 2.98, gateZEnd), 0.02, this.fenceCyanMat);
     addWireSpan(
       new THREE.Vector3(minX, 2.98, gateZEnd),
       new THREE.Vector3(minX, 2.98, gateZStart),
@@ -918,23 +1176,23 @@ export class HilltopEnvironment {
     );
     addWireSpan(
       new THREE.Vector3(minX, 2.98, gateZStart),
-      new THREE.Vector3(minX, 1.93, gateZStart),
+      new THREE.Vector3(minX, 2.05, gateZStart),
       0.02,
       this.fenceCyanMat
     );
 
-    // --- 7. Animated Electric Pulse Beads (4 glowing cyan-white orbs zipping around 360° wire!) ---
+    // --- 7. Animated Electric Pulse Beads (6 glowing cyan-white orbs zipping around full 36m×13.05m 360° wire!) ---
     this.fenceLoopPoints.push(
-      new THREE.Vector3(minX, 1.93, minZ),
-      new THREE.Vector3(maxX, 1.93, minZ),
-      new THREE.Vector3(maxX, 1.93, 5.15),
-      new THREE.Vector3(maxX, 0.56, maxZ),
-      new THREE.Vector3(minX, 0.56, maxZ),
-      new THREE.Vector3(minX, 0.56, gateZEnd),
+      new THREE.Vector3(minX, 2.05, minZ),
+      new THREE.Vector3(maxX, 2.05, minZ),
+      new THREE.Vector3(maxX, 2.05, eastDropZ),
+      new THREE.Vector3(maxX, 0.68, maxZ),
+      new THREE.Vector3(minX, 0.68, maxZ),
+      new THREE.Vector3(minX, 0.68, gateZEnd),
       new THREE.Vector3(minX, 2.98, gateZEnd),
       new THREE.Vector3(minX, 2.98, gateZStart),
-      new THREE.Vector3(minX, 1.93, gateZStart),
-      new THREE.Vector3(minX, 1.93, minZ)
+      new THREE.Vector3(minX, 2.05, gateZStart),
+      new THREE.Vector3(minX, 2.05, minZ)
     );
 
     let acc = 0;
@@ -945,8 +1203,8 @@ export class HilltopEnvironment {
     }
     this.fenceLoopTotalLen = Math.max(1, acc);
 
-    const beadGeo = new THREE.SphereGeometry(0.085, 8, 6);
-    for (let i = 0; i < 4; i++) {
+    const beadGeo = new THREE.SphereGeometry(0.088, 8, 6);
+    for (let i = 0; i < 6; i++) {
       const bead = new THREE.Mesh(beadGeo, this.pulseBeadMat);
       bead.castShadow = false;
       bead.receiveShadow = false;
@@ -955,14 +1213,14 @@ export class HilltopEnvironment {
       fenceGroup.add(bead);
     }
 
-    // Thin electric wires, mesh ribs & insulators do not need shadow-map casting (big shadow-pass savings!)
+    // Perimeter blast wall, electric wires, mesh ribs & insulators receive shadows cleanly without bloating the shadow pass!
     setShadowFlags(fenceGroup, false, true);
     for (const bead of this.pulseBeads) {
       bead.castShadow = false;
       bead.receiveShadow = false;
     }
 
-    // Merge ~250 static fence posts, wires, rails & insulators into 4 draw calls (+ 4 animated beads)!
+    // Merge all static concrete blast panels, pilasters, hazard trims, posts, wires & insulators into 5 draw calls (+ 6 animated beads)!
     mergeStaticSubtree(fenceGroup);
     this.group.add(fenceGroup);
   }
@@ -995,10 +1253,10 @@ export class HilltopEnvironment {
       emissiveIntensity: 0.32,
     });
 
-    // --- A. Fortified Mountain Gate Assembly at x = -10.85, z = +2.90 ---
+    // --- A. Fortified Mountain Gate Assembly at (ESTATE_BOUNDS.gateX, -0.04, ESTATE_BOUNDS.gateZ) = (-18.0, -0.04, +2.90) ---
     const gateGroup = new THREE.Group();
     gateGroup.name = 'FortifiedMountainGate';
-    gateGroup.position.set(-10.85, -0.04, 2.9);
+    gateGroup.position.set(ESTATE_BOUNDS.gateX, -0.04, ESTATE_BOUNDS.gateZ);
 
     // Twin tall concrete-steel fortified gate pillars (h = 3.1) at local z = -1.25 (+1.65) and +1.25 (+4.15)
     for (const pz of [-1.25, 1.25]) {
@@ -1094,7 +1352,7 @@ export class HilltopEnvironment {
 
     // Invisible generous click hitbox covering the fortified gate & barrier arm for crisp clicking!
     const gateClickBox = new THREE.Mesh(
-      new THREE.BoxGeometry(1.25, 3.4, 3.1),
+      new THREE.BoxGeometry(1.4, 3.4, 3.2),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     );
     gateClickBox.position.set(-0.15, 1.65, 0);
@@ -1113,10 +1371,10 @@ export class HilltopEnvironment {
     });
     this.group.add(gateGroup);
 
-    // --- B. Guard Watchtower (`x = -11.6, z = -2.2`, h = 4.3) with Sweeping Volumetric Searchlight ---
+    // --- B. Guard Watchtower (`x = -18.75, z = -2.2`, h = 4.3) with Sweeping Volumetric Searchlight ---
     const towerGroup = new THREE.Group();
     towerGroup.name = 'GuardWatchtower';
-    towerGroup.position.set(-11.6, -0.04, -2.2);
+    towerGroup.position.set(ESTATE_BOUNDS.watchtowerX, -0.04, ESTATE_BOUNDS.watchtowerZ);
 
     const legBotOff = 0.48;
     const legTopOff = 0.36;
@@ -1331,22 +1589,25 @@ export class HilltopEnvironment {
       })
     );
 
-    // --- A. Winding S-Curve Mountain Switchback Road (y = -0.05 -> -4.16) ---
-    const apron = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.2, 0.16, 2.6, 1, 0.04), 0x222a36), this.matteVertexMat);
-    apron.position.set(-12.25, -0.12, 4.35);
-    apron.rotation.y = 0.24;
+    // --- A. Winding S-Curve Mountain Switchback Road (relocated West Gate x ≈ -19.5 -> Valley Town y = -4.16) ---
+    const valleyShiftZ = 0.8; // Shifts miniature Valley Town plinth north edge to z = +7.90, safely clear of expanded south cliff!
+    const vz = (z: number) => z + valleyShiftZ;
+
+    const apron = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 0.16, 2.8, 1, 0.04), 0x222a36), this.matteVertexMat);
+    apron.position.set(-19.55, -0.125, 4.45);
+    apron.rotation.y = 0.2;
     worldGroup.add(apron);
 
     const roadCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-12.6, -0.05, 4.8),
-      new THREE.Vector3(-13.68, -0.68, 6.08),
-      new THREE.Vector3(-12.18, -1.68, 7.05),
-      new THREE.Vector3(-13.52, -2.78, 8.15),
-      new THREE.Vector3(-13.22, -3.68, 9.62),
-      new THREE.Vector3(-11.88, -4.16, 10.58),
+      new THREE.Vector3(-19.55, -0.05, 4.65),
+      new THREE.Vector3(-20.75, -0.78, 6.45),
+      new THREE.Vector3(-19.35, -1.82, 7.95),
+      new THREE.Vector3(-20.25, -2.88, 9.45),
+      new THREE.Vector3(-18.65, -3.72, 10.75),
+      new THREE.Vector3(-15.6, -4.16, vz(10.6)),
     ]);
 
-    const segCount = 24;
+    const segCount = 26;
     const roadWidth = 1.56;
     const curvePts = roadCurve.getSpacedPoints(segCount);
     const outerRailPts: THREE.Vector3[] = [];
@@ -1449,43 +1710,43 @@ export class HilltopEnvironment {
       worldGroup.add(lamp);
     }
 
-    // --- B. Expanded Miniature Crossroads Valley Terrace Plinth (y = -4.2, x ∈ [-14.3, +9.1], z ∈ [+7.1, +14.7]) ---
+    // --- B. Expanded Miniature Crossroads Valley Terrace Plinth (y = -4.2, x ∈ [-17.6, +9.1], z ∈ [+7.9, +15.5]) ---
     const valleyY = -4.2;
 
-    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(23.4, 0.64, 7.6, 1, 0.08), 0x202936), this.matteVertexMat);
-    valleyPlinth.position.set(-2.6, valleyY - 0.32, 10.9);
-    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(23.58, 0.12, 7.78, 1, 0.03), 0x364457), this.matteVertexMat);
-    valleyLip.position.set(-2.6, valleyY - 0.6, 10.9);
-    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(23.1, 0.06, 7.3), 0x7c9487), this.mossVertexMat);
-    valleyGrassBed.position.set(-2.6, valleyY + 0.01, 10.9);
+    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.7, 0.64, 7.6, 1, 0.08), 0x202936), this.matteVertexMat);
+    valleyPlinth.position.set(-4.25, valleyY - 0.32, vz(10.9));
+    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.88, 0.12, 7.78, 1, 0.03), 0x364457), this.matteVertexMat);
+    valleyLip.position.set(-4.25, valleyY - 0.6, vz(10.9));
+    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(26.4, 0.06, 7.3), 0x7c9487), this.mossVertexMat);
+    valleyGrassBed.position.set(-4.25, valleyY + 0.01, vz(10.9));
     worldGroup.add(valleyPlinth, valleyLip, valleyGrassBed);
 
     // Valley grass snow blankets in blizzard (sit cleanly below asphalt/sidewalks/plaza tops!)
-    const valleyNorthSnow = new THREE.Mesh(new THREE.BoxGeometry(22.9, 0.035, 2.2), this.snowMat);
-    valleyNorthSnow.position.set(-2.6, valleyY + 0.045, 8.35);
+    const valleyNorthSnow = new THREE.Mesh(new THREE.BoxGeometry(26.2, 0.035, 2.2), this.snowMat);
+    valleyNorthSnow.position.set(-4.25, valleyY + 0.045, vz(8.35));
     valleyNorthSnow.userData.noMerge = true;
-    const valleySouthSnow = new THREE.Mesh(new THREE.BoxGeometry(22.9, 0.035, 2.55), this.snowMat);
-    valleySouthSnow.position.set(-2.6, valleyY + 0.045, 13.22);
+    const valleySouthSnow = new THREE.Mesh(new THREE.BoxGeometry(26.2, 0.035, 2.55), this.snowMat);
+    valleySouthSnow.position.set(-4.25, valleyY + 0.045, vz(13.22));
     valleySouthSnow.userData.noMerge = true;
     pendingSnowMeshes.push(valleyNorthSnow, valleySouthSnow);
     worldGroup.add(valleyNorthSnow, valleySouthSnow);
 
-    // Wet Dark Asphalt Valley Main Boulevard (z = +10.60, aligned with switchback mouth!)
-    const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(22.7, 0.07, 1.26), valleyRoadMat);
-    mainStreet.position.set(-2.6, valleyY + 0.035, 10.6);
+    // Wet Dark Asphalt Valley Main Boulevard (z = +11.40, aligned seamlessly with relocated switchback mouth!)
+    const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(26.0, 0.07, 1.26), valleyRoadMat);
+    mainStreet.position.set(-4.25, valleyY + 0.035, vz(10.6));
     worldGroup.add(mainStreet);
 
-    // Raised North & South Town Sidewalks (segmented cleanly around Central Cross-Street & East Side Street!)
+    // Raised North & South Town Sidewalks (segmented cleanly around Central Cross-Street, East Side Street & West Switchback!)
     const sidewalkSpans: [number, number][] = [
-      [-9.2, 9.5], // West block: x ∈ [-13.95, -4.45]
+      [-9.825, 10.75], // West block: x ∈ [-15.2, -4.45]
       [-1.05, 3.0], // Mid-East block: x ∈ [-2.55, +0.45]
       [5.15, 7.2], // East block: x ∈ [+1.55, +8.75]
     ];
     for (const [sx, sw] of sidewalkSpans) {
       const nWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0x3b4858), this.matteVertexMat);
-      nWalk.position.set(sx, valleyY + 0.055, 9.72);
+      nWalk.position.set(sx, valleyY + 0.055, vz(9.72));
       const sWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0x3b4858), this.matteVertexMat);
-      sWalk.position.set(sx, valleyY + 0.055, 11.48);
+      sWalk.position.set(sx, valleyY + 0.055, vz(11.48));
       worldGroup.add(nWalk, sWalk);
     }
 
@@ -1502,25 +1763,25 @@ export class HilltopEnvironment {
       centerPaver.position.set(cx, valleyY + 0.078, cz);
       worldGroup.add(base, centerPaver);
     };
-    // Central Cross-Street (x = -3.50, width = 1.90; south arm butts cleanly into southPromenade at z = 14.02)
-    addCrossRoadArm(-3.5, 1.9, 7.45, 9.97, 0x4b5868);
-    addCrossRoadArm(-3.5, 1.9, 11.23, 14.02, 0x4b5868);
+    // Central Cross-Street (x = -3.50, width = 1.90; south arm butts cleanly into southPromenade)
+    addCrossRoadArm(-3.5, 1.9, vz(7.45), vz(9.97), 0x4b5868);
+    addCrossRoadArm(-3.5, 1.9, vz(11.23), vz(14.02), 0x4b5868);
     // Crossroads Intersection Pad (sits crisp on Main Street with zero Z-fighting)
     const crossHub = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.94, 0.014, 1.24), 0x242e3b), this.matteVertexMat);
-    crossHub.position.set(-3.5, valleyY + 0.073, 10.6);
+    crossHub.position.set(-3.5, valleyY + 0.073, vz(10.6));
     worldGroup.add(crossHub);
 
     // East Side Street (东侧商业辅道, x = +1.00, width = 1.10; south arm butts cleanly into southPromenade)
-    addCrossRoadArm(1.0, 1.1, 7.55, 9.97, 0x3b4757);
-    addCrossRoadArm(1.0, 1.1, 11.23, 14.02, 0x3b4757);
+    addCrossRoadArm(1.0, 1.1, vz(7.55), vz(9.97), 0x3b4757);
+    addCrossRoadArm(1.0, 1.1, vz(11.23), vz(14.02), 0x3b4757);
 
     // West Shortcut Alley (西侧小巷, x = -7.50, width = 0.66)
-    addCrossRoadArm(-7.5, 0.66, 7.65, 9.52, 0x384454);
-    addCrossRoadArm(-7.5, 0.66, 11.68, 14.22, 0x384454);
+    addCrossRoadArm(-7.5, 0.66, vz(7.65), vz(9.52), 0x384454);
+    addCrossRoadArm(-7.5, 0.66, vz(11.68), vz(14.22), 0x384454);
 
-    // South Night-Market Promenade (南侧夜市步道, z = +14.24, linking Cross-Street to SE Night-Market Plaza!)
+    // South Night-Market Promenade (南侧夜市步道, z = +15.04, linking Cross-Street to SE Night-Market Plaza!)
     const southPromenade = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(12.5, 0.088, 0.44), 0x3e4b5c), this.matteVertexMat);
-    southPromenade.position.set(1.85, valleyY + 0.044, 14.24);
+    southPromenade.position.set(1.85, valleyY + 0.044, vz(14.24));
     worldGroup.add(southPromenade);
 
     // Crisp 4-Way Crossroads & Street Zebra Crosswalks!
@@ -1528,12 +1789,12 @@ export class HilltopEnvironment {
     for (const cx of [-11.15, -4.72, -2.28]) {
       for (let s = 0; s < 4; s++) {
         const stripe = new THREE.Mesh(zebraEWGeo, this.matteVertexMat);
-        stripe.position.set(cx, valleyY + 0.076, 10.18 + s * 0.28);
+        stripe.position.set(cx, valleyY + 0.076, vz(10.18 + s * 0.28));
         worldGroup.add(stripe);
       }
     }
     const zebraNSGeo = paintGeometry(new THREE.BoxGeometry(0.14, 0.014, 0.42), 0xdce4ee);
-    for (const cz of [9.74, 11.46]) {
+    for (const cz of [vz(9.74), vz(11.46)]) {
       for (let s = 0; s < 4; s++) {
         const stripe = new THREE.Mesh(zebraNSGeo, this.matteVertexMat);
         stripe.position.set(-3.98 + s * 0.32, valleyY + 0.088, cz);
@@ -1588,8 +1849,8 @@ export class HilltopEnvironment {
     // Festive Overhead Cross-Street Lantern Portals (North & South mouths of Central Cross-Street!)
     const portalPostGeo = paintGeometry(new THREE.CylinderGeometry(0.03, 0.04, 1.38, 6), 0x322826);
     for (const [pz, offset] of [
-      [9.42, 0],
-      [11.86, 1],
+      [vz(9.42), 0],
+      [vz(11.86), 1],
     ] as [number, number][]) {
       const postL = new THREE.Mesh(portalPostGeo, this.matteVertexMat);
       postL.position.set(-4.36, valleyY + 0.72, pz);
@@ -1607,8 +1868,8 @@ export class HilltopEnvironment {
 
     // --- C. 0.44-Scale Recognizable Crossroads Valley Town Landmarks ---
     const landmarkBaseY = valleyY + 0.05;
-    const northRowZ = 8.65;
-    const southRowZ = 12.66;
+    const northRowZ = vz(8.65);
+    const southRowZ = vz(12.66);
 
     // ==================== NORTH ROW (facing +Z along z = +8.65) ====================
 
@@ -2018,10 +2279,10 @@ export class HilltopEnvironment {
       worldGroup.add(g);
     }
 
-    // 8. Glowing Miniature South-East Open-Air Night-Market Plaza (x ∈ [+1.95, +7.65], z ∈ [+11.84, +13.96])!
+    // 8. Glowing Miniature South-East Open-Air Night-Market Plaza (x ∈ [+1.95, +7.65], z ∈ [+12.64, +14.76])!
     {
       const plazaX = 4.8;
-      const plazaZ = 12.9;
+      const plazaZ = vz(12.9);
       const pg = new THREE.Group();
       pg.position.set(plazaX, valleyY, plazaZ);
 
@@ -2218,24 +2479,25 @@ export class HilltopEnvironment {
       worldGroup.add(g);
     };
 
-    buildCozyHouse({ x: 6.5, z: 8.7, w: 2.24, h: 1.42, d: 1.72, wallHex: 0x7da39e, roofHex: 0x994a3b, hasCafeCanopy: true });
-    buildCozyHouse({ x: -12.45, z: 12.6, w: 1.66, h: 1.16, d: 1.28, wallHex: 0xc2b29c, roofHex: 0x455366, rotY: Math.PI });
+    buildCozyHouse({ x: 6.5, z: vz(8.7), w: 2.24, h: 1.42, d: 1.72, wallHex: 0x7da39e, roofHex: 0x994a3b, hasCafeCanopy: true });
+    buildCozyHouse({ x: -12.45, z: vz(12.6), w: 1.66, h: 1.16, d: 1.28, wallHex: 0xc2b29c, roofHex: 0x455366, rotY: Math.PI });
 
-    // --- D. 10 Tiny Valley Streetlamps flanking Main Boulevard & Central Crossroads ---
+    // --- D. 11 Tiny Valley Streetlamps flanking Main Boulevard, Switchback Mouth & Central Crossroads ---
     const vNeckGeo = paintGeometry(new THREE.BoxGeometry(0.055, 0.05, 0.24), 0x293340);
     const vLampSpecs: [number, number, number][] = [
       // North sidewalk
-      [-10.95, 9.75, 1],
-      [-7.86, 9.75, 1],
-      [-4.62, 9.75, 1],
-      [-2.38, 9.75, 1],
-      [1.72, 9.75, 1],
-      [5.02, 9.75, 1],
+      [-14.4, vz(9.75), 1],
+      [-10.95, vz(9.75), 1],
+      [-7.86, vz(9.75), 1],
+      [-4.62, vz(9.75), 1],
+      [-2.38, vz(9.75), 1],
+      [1.72, vz(9.75), 1],
+      [5.02, vz(9.75), 1],
       // South sidewalk
-      [-7.86, 11.45, -1],
-      [-4.62, 11.45, -1],
-      [-2.38, 11.45, -1],
-      [7.88, 11.45, -1],
+      [-7.86, vz(11.45), -1],
+      [-4.62, vz(11.45), -1],
+      [-2.38, vz(11.45), -1],
+      [7.88, vz(11.45), -1],
     ];
     for (const [lx, lz, dirZ] of vLampSpecs) {
       const lamp = new THREE.Group();
@@ -2269,25 +2531,25 @@ export class HilltopEnvironment {
       car.add(body, cabin, hlL, hlR, tlL, tlR);
       worldGroup.add(car);
     };
-    buildMiniCar(-7.2, 10.9, 0xd45b4e, 1);
-    buildMiniCar(-0.9, 10.9, 0xe8c77b, 1);
-    buildMiniCar(3.6, 10.28, 0x4b89b8, -1);
+    buildMiniCar(-7.2, vz(10.9), 0xd45b4e, 1);
+    buildMiniCar(-0.9, vz(10.9), 0xe8c77b, 1);
+    buildMiniCar(3.6, vz(10.28), 0x4b89b8, -1);
 
     // Distant Valley Town & switchback road sit far below summit (y = -4.2); keep receiveShadow without casting 200+ tiny shadows
     setShadowFlags(worldGroup, false, true);
 
     // --- E. Valley Basin Translucent Mist Sheets (y = -3.65, synced to weather modes!) ---
-    this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(25.6, 9.6), this.valleyMistMat);
+    this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(29.0, 9.6), this.valleyMistMat);
     this.valleyMistMesh.rotation.x = -Math.PI * 0.5;
-    this.valleyMistMesh.position.set(-2.6, -3.65, 10.85);
+    this.valleyMistMesh.position.set(-4.2, -3.65, vz(10.85));
     this.valleyMistMesh.visible = false;
     this.valleyMistMesh.castShadow = false;
     this.valleyMistMesh.receiveShadow = false;
     this.valleyMistMesh.userData.noMerge = true;
 
-    this.valleyMistUpperMesh = new THREE.Mesh(new THREE.PlaneGeometry(22.2, 8.0), this.valleyMistUpperMat);
+    this.valleyMistUpperMesh = new THREE.Mesh(new THREE.PlaneGeometry(25.0, 8.0), this.valleyMistUpperMat);
     this.valleyMistUpperMesh.rotation.x = -Math.PI * 0.5;
-    this.valleyMistUpperMesh.position.set(-2.4, -3.28, 10.75);
+    this.valleyMistUpperMesh.position.set(this.valleyMistUpperBaseX, -3.28, this.valleyMistUpperBaseZ);
     this.valleyMistUpperMesh.visible = false;
     this.valleyMistUpperMesh.castShadow = false;
     this.valleyMistUpperMesh.receiveShadow = false;
@@ -2538,9 +2800,9 @@ export class HilltopEnvironment {
     const step = Math.min(0.05, Math.max(0, dt));
     this.elapsed += step;
 
-    // 1. Animate 4 cyan-white electric pulse beads zipping smoothly around 360° perimeter wire!
+    // 1. Animate 6 cyan-white electric pulse beads zipping smoothly around 360° perimeter wire!
     if (this.hasPower && this.pulseBeads.length > 0) {
-      const speed = this.weatherMode === 'blackout' ? 16.5 : 13.0;
+      const speed = this.weatherMode === 'blackout' ? 19.5 : 15.5;
       const baseDist = this.elapsed * speed;
       for (let i = 0; i < this.pulseBeads.length; i++) {
         const offset = (i / this.pulseBeads.length) * this.fenceLoopTotalLen;
@@ -2588,8 +2850,8 @@ export class HilltopEnvironment {
       const breath = 0.88 + 0.16 * Math.sin(this.elapsed * 1.15);
       this.valleyMistMat.opacity = this.baseMistOpacity * breath;
       this.valleyMistUpperMat.opacity = this.baseMistOpacity * 0.55 * (0.88 + 0.16 * Math.cos(this.elapsed * 0.9));
-      this.valleyMistUpperMesh.position.x = -2.4 + Math.sin(this.elapsed * 0.32) * 0.45;
-      this.valleyMistUpperMesh.position.z = 10.75 + Math.cos(this.elapsed * 0.26) * 0.22;
+      this.valleyMistUpperMesh.position.x = this.valleyMistUpperBaseX + Math.sin(this.elapsed * 0.32) * 0.45;
+      this.valleyMistUpperMesh.position.z = this.valleyMistUpperBaseZ + Math.cos(this.elapsed * 0.26) * 0.22;
     }
 
     // 6. Update & auto-clean electric fence zap spark shards

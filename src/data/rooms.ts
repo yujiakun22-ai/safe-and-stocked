@@ -1,6 +1,15 @@
 export type SafeHouseFloor = 'ground' | 'basement';
 
+/**
+ * Spatial isolation mode on the hilltop ground estate:
+ * - 'yard': player is outside in the Front Yard / South Path / Back Yard; Safe House roof & exterior walls stay closed, indoor rooms culled.
+ * - 'interior': player is inside the 1F+2F Safe House; exterior roof lifts/hides and full indoor 1F+2F rooms are revealed.
+ */
+export type SafeHouseZone = 'yard' | 'interior';
+
 export type RoomId =
+  | 'front_yard'
+  | 'back_yard'
   | 'airlock'
   | 'living_lounge'
   | 'medbay_workshop'
@@ -22,8 +31,9 @@ export interface RoomDef {
   id: RoomId;
   index: number;
   floor: SafeHouseFloor;
-  levelLabel: '1F' | '2F' | 'B1';
+  levelLabel: '庭院' | '1F' | '2F' | 'B1';
   elevation: number;
+  outdoor?: boolean;
   name: string;
   shortName: string;
   icon: string;
@@ -35,12 +45,83 @@ export interface RoomDef {
 }
 
 /**
- * Scheme 3A Multi-Floor Safe House Layout:
- * - Ground view ('ground'): 4 rooms on 1F (elevation = 0) + 2F Greenhouse Mezzanine Loft (elevation = 2.05)
- * - Basement view ('basement'): 4 subterranean bunker rooms on B1 (elevation = 0)
+ * Single source of truth for the expanded Hilltop Estate (Front Yard — Central Safe House — Back Yard)
+ * surrounded by a 360° reinforced concrete security wall & high-voltage electric perimeter fence.
+ */
+export const ESTATE_BOUNDS = {
+  fenceMinX: -18.0,
+  fenceMaxX: 18.0,
+  fenceMinZ: -6.4,
+  fenceMaxZ: 6.65,
+  gateX: -18.0,
+  gateZ: 2.9,
+  watchtowerX: -18.75,
+  watchtowerZ: -2.2,
+  houseMinX: -10.0,
+  houseMaxX: 9.8,
+  houseMinZ: -5.4,
+  houseMaxZ: 5.4,
+  frontDoorX: -10.0,
+  frontDoorZ: 2.9,
+  backDoorX: 10.0,
+  backDoorZ: 0.55,
+  frontYardMinX: -17.45,
+  frontYardMaxX: -10.45,
+  backYardMinX: 10.45,
+  backYardMaxX: 17.45,
+  yardMinZ: -5.75,
+  yardMaxZ: 6.25,
+  southPathMinZ: 5.65,
+  southPathMaxZ: 6.3,
+  frontYardSpawn: { x: -15.2, z: 2.9 },
+  frontYardDoorOut: { x: -11.4, z: 2.9 },
+  backYardSpawn: { x: 12.55, z: 1.55 },
+  indoorFrontSpawn: { x: -8.75, z: 2.9 },
+  indoorBackSpawn: { x: 8.85, z: 0.55 },
+} as const;
+
+/**
+ * Expanded Hilltop Estate & Multi-Floor Safe House Layout:
+ * - Outdoor Estate ('ground', zone='yard'): Front Yard (West) + Back Yard (East) + South Garden Path
+ * - Indoor Ground ('ground', zone='interior'): 4 rooms on 1F (elevation = 0) + 2F Greenhouse Loft (elevation = 2.05)
+ * - Basement ('basement'): 4 subterranean bunker rooms on B1 (elevation = 0)
  */
 export const SAFE_HOUSE_ROOMS: RoomDef[] = [
-  // ==================== GROUND FLOOR VIEW (1F + 2F LOFT) ====================
+  // ==================== OUTDOOR HILLTOP ESTATE (GROUND, YARD) ====================
+  {
+    id: 'front_yard',
+    index: 0,
+    floor: 'ground',
+    levelLabel: '庭院',
+    elevation: 0,
+    outdoor: true,
+    name: '山顶安全屋 · 前院',
+    shortName: '前院',
+    icon: '🌻',
+    glowHex: '#8ef27b',
+    description: '防爆安全墙与高压电网环抱的山顶前院，回家先经由盘山闸门入园，可览堡垒全貌与未来菜地萌宠区。',
+    centerX: -14.0,
+    centerZ: 0.4,
+    bounds: { minX: -17.9, maxX: -10.1, minZ: -6.0, maxZ: 6.5 },
+  },
+  {
+    id: 'back_yard',
+    index: 10,
+    floor: 'ground',
+    levelLabel: '庭院',
+    elevation: 0,
+    outdoor: true,
+    name: '山顶安全屋 · 后院园林',
+    shortName: '后院',
+    icon: '🎋',
+    glowHex: '#5ce8d8',
+    description: '东侧静谧隐世后花园，青石山泉池塘与原木盆栽露台被高压电网安稳守护，可经后门或南侧园路直达。',
+    centerX: 14.0,
+    centerZ: 0.4,
+    bounds: { minX: 10.1, maxX: 17.9, minZ: -6.0, maxZ: 6.5 },
+  },
+
+  // ==================== GROUND FLOOR INTERIOR (1F + 2F LOFT) ====================
   {
     id: 'airlock',
     index: 1,
@@ -96,7 +177,7 @@ export const SAFE_HOUSE_ROOMS: RoomDef[] = [
     shortName: '1F.恒温卫浴',
     icon: '🛁',
     glowHex: '#ffd8b8',
-    description: '暖光陶瓷泡泡浴缸与顶天立地加厚卷纸香氛洗护墙，末日实现热水澡与纸品自由！',
+    description: '暖光陶瓷泡泡浴缸与顶天立地加厚卷纸香氛洗护墙，东侧玻璃后门直通静谧后院园林！',
     centerX: 6.0,
     centerZ: 2.9,
     bounds: { minX: 2.2, maxX: 9.8, minZ: 0.4, maxZ: 5.4 },
@@ -188,17 +269,36 @@ export const ROOM_MAP: Record<RoomId, RoomDef> = SAFE_HOUSE_ROOMS.reduce(
   {} as Record<RoomId, RoomDef>
 );
 
-export function getRoomsByFloor(floor: SafeHouseFloor): RoomDef[] {
-  return SAFE_HOUSE_ROOMS.filter((room) => room.floor === floor);
+export function isOutdoorRoom(roomId: RoomId | null | undefined): boolean {
+  return roomId === 'front_yard' || roomId === 'back_yard';
+}
+
+export function getRoomsByFloor(floor: SafeHouseFloor, includeOutdoor = false): RoomDef[] {
+  return SAFE_HOUSE_ROOMS.filter(
+    (room) => room.floor === floor && (includeOutdoor || !room.outdoor)
+  );
+}
+
+export function getOutdoorYardRooms(): RoomDef[] {
+  return SAFE_HOUSE_ROOMS.filter((room) => Boolean(room.outdoor));
 }
 
 /**
- * Resolves which room on the active SafeHouseFloor contains world coordinate (x, z).
- * Returns null when standing in transition corridors, stairs, or elevator landings.
+ * Resolves which room or outdoor yard zone on the active SafeHouseFloor contains world coordinate (x, z).
  */
-export function getRoomAtPosition(floor: SafeHouseFloor, x: number, z: number): RoomId | null {
+export function getRoomAtPosition(
+  floor: SafeHouseFloor,
+  x: number,
+  z: number,
+  zone: SafeHouseZone = 'interior'
+): RoomId | null {
+  if (floor === 'ground' && zone === 'yard') {
+    if (x <= ESTATE_BOUNDS.houseMinX) return 'front_yard';
+    if (x >= ESTATE_BOUNDS.houseMaxX) return 'back_yard';
+    return x < 0 ? 'front_yard' : 'back_yard';
+  }
   for (const room of SAFE_HOUSE_ROOMS) {
-    if (room.floor !== floor) continue;
+    if (room.floor !== floor || room.outdoor) continue;
     const { minX, maxX, minZ, maxZ } = room.bounds;
     if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
       return room.id;

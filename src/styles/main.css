@@ -753,12 +753,28 @@ kbd {
     0 0 16px color-mix(in srgb, var(--room-glow) 46%, transparent);
 }
 
+.zone-pill[data-zone="front_yard"] {
+  --room-glow: #8ef27b;
+}
+
+.zone-pill[data-zone="interior"],
 .floor-pill[data-floor="ground"] {
   --room-glow: #ffba52;
 }
 
+.zone-pill[data-zone="back_yard"] {
+  --room-glow: #5ce8d8;
+}
+
 .floor-pill[data-floor="basement"] {
   --room-glow: #66dcff;
+}
+
+.yard-enter-pill {
+  --room-glow: #ffba52;
+  border-color: rgba(255, 206, 122, 0.36);
+  background: linear-gradient(135deg, rgba(66, 48, 24, 0.78) 0%, rgba(28, 34, 48, 0.84) 100%);
+  color: #ffecc4;
 }
 
 .cam-pill[data-camera="follow"] {
@@ -3391,13 +3407,31 @@ body.modal-open .toast-stack {
   }
 
   .room-nav-bar {
+    top: 8px;
+    max-width: calc(100% - 16px);
     padding: 4px 7px;
     gap: 4px;
+    border-radius: 16px;
+  }
+
+  .room-nav-bar .nav-group {
+    gap: 3px;
+  }
+
+  .room-nav-bar .nav-divider {
+    height: 16px;
+    margin: 0 1px;
   }
 
   .room-nav-pill {
     padding: 3px 7px;
     font-size: 10.5px;
+    gap: 3px;
+  }
+
+  .room-nav-bar .room-glow-dot {
+    width: 6px;
+    height: 6px;
   }
 
   .room-nav-bar.is-district {
@@ -3456,6 +3490,22 @@ body.modal-open .toast-stack {
   .stat-cluster {
     gap: 4px;
     padding: 3px 6px;
+  }
+
+  .room-nav-bar {
+    padding: 3.5px 6px;
+    gap: 3px;
+  }
+
+  .room-nav-bar .room-nav-pill {
+    padding: 3px 6px;
+    font-size: 10px;
+    gap: 2.5px;
+  }
+
+  .room-nav-bar .room-nav-pill kbd {
+    font-size: 8.5px;
+    padding: 0 3px;
   }
 
   .room-nav-bar.is-district {

@@ -36,7 +36,7 @@ safe-and-stocked/
     ├── events/
     │   └── gameEvents.ts         # 全局事件总线、三档画质配置类型与实时性能统计事件定义
     ├── data/
-    │   ├── rooms.ts              # 方案 3A 多层安全屋 9 间房坐标、楼层归属（1F/2F/B1）、高度与包围盒配置
+    │   ├── rooms.ts              # 山顶庄园前后院、室内 1F+2F 与 B1 共 11 区域坐标、围墙边界（ESTATE_BOUNDS）与室内外隔离配置
     │   ├── locations.ts          # 十字多路商业街区、7 座南北双排实体商铺、内部隔墙/侧门/暗格与东南夜市摊位配置
     │   ├── decorations.ts        # 20 件手办级 3D 装饰品目录与 17 个全屋可视化装扮锚点槽位
     │   ├── disasters.ts          # 五大天灾定义、提前 1 天预警轮转表、备灾检定与首通勋章/限定家具奖励
@@ -56,7 +56,9 @@ safe-and-stocked/
     │   ├── HilltopEnvironment.ts # 方案 A 山顶岩崖、360° 发光高压电网、探照灯防护门、盘山路与同步天灾山下微缩小镇
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
-    │   ├── SafeHouseDiorama.ts   # 方案 3A+A 山顶多层堡垒（1F+2F 错层、B1 山腹岩层库、光源限流与画质阴影分级）
+    │   ├── safeHouseExterior.ts  # 安全屋完整封闭外立面、可掀顶屋顶、屋顶太阳能阵列与 2F 玻璃温室穹顶模块
+    │   ├── safeHouseYards.ts     # 西侧前院（菜地/萌宠坪）、南侧园路与东侧后院（山泉池塘/盆栽露台）3D 场景模块
+    │   ├── SafeHouseDiorama.ts   # 山顶庄园安全屋（前院默认落脚 + 室内外剔除掀顶隔离 + 1F/2F/B1 多层与光源限流）
     │   ├── districtTextures.ts   # 商业街 7 种门店地砖、招牌、雨棚与检查站程序化纹理缓存
     │   ├── districtVista.ts      # 商业街西侧花岗岩高崖、盘山路与山顶安全屋远景模块
     │   ├── districtShopDecor.ts  # 7 座商铺屋顶地标、掀顶立面与室内差异化中景建模模块

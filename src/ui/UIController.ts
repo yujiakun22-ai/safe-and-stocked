@@ -20,7 +20,14 @@ import {
 import { DISASTERS, DISASTER_MAP } from '../data/disasters';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
-import { getRoomsByFloor, ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
+import {
+  getRoomsByFloor,
+  isOutdoorRoom,
+  ROOM_MAP,
+  type RoomId,
+  type SafeHouseFloor,
+  type SafeHouseZone,
+} from '../data/rooms';
 import {
   gameEvents,
   type CombatHudState,
@@ -122,6 +129,7 @@ export class UIController {
 
   private activePhoneTab: PhoneTab = 'shop';
   private activeFloor: SafeHouseFloor = gameStore.getState().safeHouseFloor;
+  private activeZone: SafeHouseZone = gameStore.getState().safeHouseZone;
   private activeCameraMode: CameraMode = gameStore.getState().cameraMode;
   private activeRoomFocus: RoomId | 'overview' = 'overview';
   private currentPlayerRoom: RoomId | null = null;
@@ -269,8 +277,8 @@ export class UIController {
 
     gameStore.subscribe((state, metrics) => {
       this.renderHUD(state, metrics);
-      if (state.safeHouseFloor !== this.activeFloor) {
-        this.syncFloorUI(state.safeHouseFloor);
+      if (state.safeHouseFloor !== this.activeFloor || state.safeHouseZone !== this.activeZone) {
+        this.syncFloorAndZoneUI(state.safeHouseFloor, state.safeHouseZone);
       }
       if (state.cameraMode !== this.activeCameraMode) {
         this.syncCameraModeUI(state.cameraMode);
@@ -331,7 +339,11 @@ export class UIController {
     gameEvents.on('close-inspector', () => this.closeInspector());
 
     gameEvents.on('switch-floor', (floor) => {
-      this.syncFloorUI(floor);
+      this.syncFloorAndZoneUI(floor, gameStore.getState().safeHouseZone);
+    });
+
+    gameEvents.on('safehouse-zone-changed', (zone) => {
+      this.syncZoneUI(zone);
     });
 
     gameEvents.on('camera-mode', (mode) => {
@@ -341,8 +353,18 @@ export class UIController {
     gameEvents.on('focus-room', (roomId) => {
       if (roomId !== 'overview') {
         const roomDef = ROOM_MAP[roomId];
-        if (roomDef && roomDef.floor !== this.activeFloor) {
-          this.syncFloorUI(roomDef.floor);
+        if (roomDef) {
+          const nextZone: SafeHouseZone = roomDef.outdoor
+            ? 'yard'
+            : roomDef.floor === 'ground'
+              ? 'interior'
+              : this.activeZone;
+          if (
+            roomDef.floor !== this.activeFloor ||
+            (roomDef.floor === 'ground' && nextZone !== this.activeZone)
+          ) {
+            this.syncFloorAndZoneUI(roomDef.floor, nextZone);
+          }
         }
       }
       this.setActiveRoomPill(roomId);
@@ -350,6 +372,8 @@ export class UIController {
 
     gameEvents.on('current-room-changed', (roomId) => {
       this.setCurrentPlayerRoom(roomId);
+      this.updateZoneFloorHighlights();
+      this.updateSceneBadge(gameStore.getState());
     });
 
     gameEvents.on('district-location-changed', (locationId) => {
@@ -375,8 +399,8 @@ export class UIController {
     gameEvents.on('select-decor-slot', (slotId) => {
       if (slotId && DECOR_SLOT_MAP[slotId]) {
         const slot = DECOR_SLOT_MAP[slotId];
-        if (slot.floor !== this.activeFloor) {
-          this.syncFloorUI(slot.floor);
+        if (slot.floor !== this.activeFloor || (slot.floor === 'ground' && this.activeZone !== 'interior')) {
+          this.syncFloorAndZoneUI(slot.floor, slot.floor === 'ground' ? 'interior' : this.activeZone);
         }
         this.selectedDecorSlotId = slotId;
         if (!this.decorMode && gameStore.getState().currentScene === 'SafeHouseScene') {
@@ -781,9 +805,23 @@ export class UIController {
     const inHome = state.currentScene === 'SafeHouseScene';
 
     if (inHome) {
+      if (this.activeFloor === 'basement') {
+        this.elSceneBadge.textContent = '🛡️ B1 山腹战备库（恒温冷库·大宗仓）';
+        return;
+      }
+      if (this.activeZone === 'yard') {
+        if (this.currentPlayerRoom === 'back_yard') {
+          this.elSceneBadge.textContent = '🎋 山顶庄园 · 后院园林（山泉池塘·盆栽露台）';
+        } else {
+          this.elSceneBadge.textContent = isApoc
+            ? '🌻 山顶庄园 · 前院（电网防线·堡垒外景）'
+            : '🌻 山顶庄园 · 前院（堡垒外景·菜地）';
+        }
+        return;
+      }
       this.elSceneBadge.textContent = isApoc
-        ? '⛰️ 山顶堡垒（电网封锁·俯瞰雨夜小镇）'
-        : '⛰️ 山顶独立安全屋（备灾改造中）';
+        ? '🏠 山顶堡垒 · 室内生活层（电网封锁）'
+        : '🏠 山顶安全屋 · 室内生活层（备灾中）';
       return;
     }
 
@@ -1007,40 +1045,97 @@ export class UIController {
   }
 
   private buildSafeHouseNavBar(): void {
-    // Group 1: Floor Switcher (Ground 1F+2F / Basement B1)
+    // Group 1: Estate Zone / Floor Switcher (Front Yard / Indoor 1F+2F / Back Yard / Basement B1)
     const floorGroup = document.createElement('div');
     floorGroup.className = 'nav-group nav-group-floors';
 
-    const floors: { floor: SafeHouseFloor; label: string; key: string; title: string }[] = [
-      {
-        floor: 'ground',
-        label: '🏠 1F+2F 山顶',
-        key: '1',
-        title: '切换至 1F 山顶生活层 + 2F 阳光水培温室 (快捷键 1)',
-      },
-      {
-        floor: 'basement',
-        label: '🛡️ B1 山腹库',
-        key: '2',
-        title: '切换至 B1 山腹战备大冷库、干货仓与地下藏室 (快捷键 2)',
-      },
-    ];
+    const frontYardBtn = document.createElement('button');
+    frontYardBtn.type = 'button';
+    frontYardBtn.className = 'room-nav-pill floor-pill zone-pill';
+    frontYardBtn.dataset.zone = 'front_yard';
+    frontYardBtn.title = '前往山顶前院：查看堡垒全貌、高压电网防线与盘山闸门 (快捷键 0)';
+    frontYardBtn.innerHTML = '<span>🌻 前院</span>';
+    frontYardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const st = gameStore.getState();
+      if (
+        st.safeHouseFloor === 'ground' &&
+        st.safeHouseZone === 'yard' &&
+        this.currentPlayerRoom !== 'back_yard'
+      ) {
+        if (this.activeRoomFocus !== 'overview') {
+          this.setActiveRoomPill('overview');
+          gameEvents.emit('camera-mode', 'follow');
+        }
+        return;
+      }
+      sfx.playOpenFridge();
+      this.setActiveRoomPill('overview');
+      gameEvents.emit('enter-safehouse-zone', { zone: 'yard', entry: 'front' });
+    });
 
-    for (const f of floors) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'room-nav-pill floor-pill';
-      btn.dataset.floor = f.floor;
-      btn.title = f.title;
-      btn.innerHTML = `<span>${f.label}</span><kbd>${f.key}</kbd>`;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (gameStore.getState().safeHouseFloor === f.floor) return;
-        sfx.playElevatorHum();
-        gameEvents.emit('switch-floor', f.floor);
-      });
-      floorGroup.appendChild(btn);
-    }
+    const interiorBtn = document.createElement('button');
+    interiorBtn.type = 'button';
+    interiorBtn.className = 'room-nav-pill floor-pill zone-pill';
+    interiorBtn.dataset.floor = 'ground';
+    interiorBtn.dataset.zone = 'interior';
+    interiorBtn.title = '掀开屋顶进入 1F 山顶生活层 + 2F 阳光水培温室 (快捷键 1)';
+    interiorBtn.innerHTML = '<span>🏠 室内1F+2F</span><kbd>1</kbd>';
+    interiorBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const st = gameStore.getState();
+      if (st.safeHouseFloor === 'ground' && st.safeHouseZone === 'interior') {
+        if (this.activeRoomFocus !== 'overview') {
+          this.setActiveRoomPill('overview');
+          gameEvents.emit('camera-mode', 'follow');
+        }
+        return;
+      }
+      sfx.playElevatorHum();
+      this.setActiveRoomPill('overview');
+      const entry = this.currentPlayerRoom === 'back_yard' ? 'back' : 'front';
+      gameEvents.emit('enter-safehouse-zone', { zone: 'interior', entry });
+    });
+
+    const backYardBtn = document.createElement('button');
+    backYardBtn.type = 'button';
+    backYardBtn.className = 'room-nav-pill floor-pill zone-pill';
+    backYardBtn.dataset.zone = 'back_yard';
+    backYardBtn.title = '前往静谧后院园林：山泉池塘、原木钓鱼台与观景盆栽露台';
+    backYardBtn.innerHTML = '<span>🎋 后院</span>';
+    backYardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const st = gameStore.getState();
+      if (
+        st.safeHouseFloor === 'ground' &&
+        st.safeHouseZone === 'yard' &&
+        this.currentPlayerRoom === 'back_yard'
+      ) {
+        if (this.activeRoomFocus !== 'overview') {
+          this.setActiveRoomPill('overview');
+          gameEvents.emit('camera-mode', 'follow');
+        }
+        return;
+      }
+      sfx.playOpenFridge();
+      this.setActiveRoomPill('overview');
+      gameEvents.emit('enter-safehouse-zone', { zone: 'yard', entry: 'back' });
+    });
+
+    const basementBtn = document.createElement('button');
+    basementBtn.type = 'button';
+    basementBtn.className = 'room-nav-pill floor-pill';
+    basementBtn.dataset.floor = 'basement';
+    basementBtn.title = '切换至 B1 山腹战备大冷库、干货仓与地下藏室 (快捷键 2)';
+    basementBtn.innerHTML = '<span>🛡️ B1库</span><kbd>2</kbd>';
+    basementBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (gameStore.getState().safeHouseFloor === 'basement') return;
+      sfx.playElevatorHum();
+      gameEvents.emit('switch-floor', 'basement');
+    });
+
+    floorGroup.append(frontYardBtn, interiorBtn, backYardBtn, basementBtn);
 
     const div1 = document.createElement('span');
     div1.className = 'nav-divider';
@@ -1053,12 +1148,19 @@ export class UIController {
     followBtn.type = 'button';
     followBtn.className = 'room-nav-pill cam-pill';
     followBtn.dataset.camera = 'follow';
-    followBtn.title = '跟随特写镜头：紧随角色探索各房间细节 (按 V 切换)';
+    followBtn.title = '跟随特写镜头：紧随角色探索庭院与室内房间细节 (按 V 切换)';
     followBtn.innerHTML = '<span>🎯 跟随</span>';
     followBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (this.activeCameraMode === 'follow' && gameStore.getState().cameraMode === 'follow') return;
+      if (
+        this.activeCameraMode === 'follow' &&
+        gameStore.getState().cameraMode === 'follow' &&
+        this.activeRoomFocus === 'overview'
+      ) {
+        return;
+      }
       sfx.playOpenFridge();
+      this.setActiveRoomPill('overview');
       gameEvents.emit('camera-mode', 'follow');
     });
 
@@ -1066,7 +1168,7 @@ export class UIController {
     overviewBtn.type = 'button';
     overviewBtn.className = 'room-nav-pill cam-pill';
     overviewBtn.dataset.camera = 'overview';
-    overviewBtn.title = '俯瞰山顶堡垒、高压电网与山下小镇全景 (按 V 切换)';
+    overviewBtn.title = '俯瞰整座山顶庄园（前院·堡垒·后院·360°电网）与山下小镇全景 (按 V 切换)';
     overviewBtn.innerHTML = '<span>🏰 全景</span><kbd>V</kbd>';
     overviewBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1087,13 +1189,13 @@ export class UIController {
     const div2 = document.createElement('span');
     div2.className = 'nav-divider';
 
-    // Group 3: Active Floor Room Pills
+    // Group 3: Contextual Yard / Floor Room Pills
     this.elNavRoomsGroup = document.createElement('div');
     this.elNavRoomsGroup.className = 'nav-group nav-group-rooms';
 
     this.elRoomNavBar.append(floorGroup, div1, camGroup, div2, this.elNavRoomsGroup);
 
-    this.syncFloorUI(this.activeFloor, true);
+    this.syncFloorAndZoneUI(this.activeFloor, this.activeZone, true);
     this.syncCameraModeUI(this.activeCameraMode);
   }
 
@@ -1222,9 +1324,75 @@ export class UIController {
     this.updateDistrictPillHighlights();
   }
 
-  private renderFloorRoomPills(floor: SafeHouseFloor): void {
+  private renderFloorRoomPills(floor: SafeHouseFloor, zone: SafeHouseZone): void {
     if (!this.elNavRoomsGroup) return;
     this.elNavRoomsGroup.innerHTML = '';
+
+    if (floor === 'ground' && zone === 'yard') {
+      const frontRoom = ROOM_MAP.front_yard;
+      const backRoom = ROOM_MAP.back_yard;
+
+      const makeYardFocusPill = (roomId: 'front_yard' | 'back_yard', labelText: string, glowHex: string, title: string, popIdx: number) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'room-nav-pill';
+        btn.dataset.room = roomId;
+        btn.style.setProperty('--room-glow', glowHex);
+        btn.title = title;
+
+        const dot = document.createElement('span');
+        dot.className = 'room-glow-dot';
+        dot.style.background = glowHex;
+        dot.style.boxShadow = `0 0 8px ${glowHex}`;
+
+        const label = document.createElement('span');
+        label.textContent = labelText;
+
+        btn.append(dot, label);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          sfx.playPop(popIdx);
+          this.setActiveRoomPill(roomId);
+          gameEvents.emit('focus-room', roomId);
+        });
+        return btn;
+      };
+
+      const enterDoorBtn = document.createElement('button');
+      enterDoorBtn.type = 'button';
+      enterDoorBtn.className = 'room-nav-pill yard-enter-pill';
+      enterDoorBtn.style.setProperty('--room-glow', '#ffba52');
+      enterDoorBtn.title = '🚪 推开装甲正门并掀开屋顶，直接进入 1F+2F 安全屋室内生活层';
+      enterDoorBtn.innerHTML = '<span>🏠 堡垒正门</span>';
+      enterDoorBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playOpenFridge();
+        this.setActiveRoomPill('overview');
+        gameEvents.emit('enter-safehouse-zone', { zone: 'interior', entry: 'front' });
+      });
+
+      this.elNavRoomsGroup.append(
+        makeYardFocusPill(
+          'front_yard',
+          '🌻 前院菜地',
+          frontRoom.glowHex,
+          `${frontRoom.icon} ${frontRoom.name} — 聚焦前院菜地、盘山闸门与堡垒外景`,
+          1
+        ),
+        enterDoorBtn,
+        makeYardFocusPill(
+          'back_yard',
+          '🎋 后院池塘',
+          backRoom.glowHex,
+          `${backRoom.icon} ${backRoom.name} — 聚焦后院山泉池塘、原木钓鱼台与盆栽露台`,
+          3
+        )
+      );
+
+      this.updateRoomPillHighlights();
+      return;
+    }
+
     const rooms = getRoomsByFloor(floor);
 
     for (const room of rooms) {
@@ -1257,28 +1425,73 @@ export class UIController {
     this.updateRoomPillHighlights();
   }
 
-  private syncFloorUI(floor: SafeHouseFloor, forceRebuild = false): void {
-    const changed = this.activeFloor !== floor;
-    this.activeFloor = floor;
+  private updateZoneFloorHighlights(): void {
+    if (this.navSceneMode !== 'SafeHouseScene') return;
+    const isBasement = this.activeFloor === 'basement';
+    const isYard = this.activeFloor === 'ground' && this.activeZone === 'yard';
+    const isInterior = this.activeFloor === 'ground' && this.activeZone === 'interior';
+    const inBackYard = isYard && this.currentPlayerRoom === 'back_yard';
+    const inFrontYard = isYard && !inBackYard;
 
     this.elRoomNavBar.querySelectorAll('.floor-pill').forEach((el) => {
-      el.classList.toggle('active', (el as HTMLElement).dataset.floor === floor);
+      const htmlEl = el as HTMLElement;
+      const zoneAttr = htmlEl.dataset.zone;
+      const floorAttr = htmlEl.dataset.floor;
+      let active = false;
+      if (zoneAttr === 'front_yard') {
+        active = inFrontYard;
+      } else if (zoneAttr === 'back_yard') {
+        active = inBackYard;
+      } else if (zoneAttr === 'interior') {
+        active = isInterior;
+      } else if (floorAttr === 'basement') {
+        active = isBasement;
+      }
+      el.classList.toggle('active', active);
     });
+  }
 
-    if (changed || forceRebuild) {
-      if (this.activeRoomFocus !== 'overview' && ROOM_MAP[this.activeRoomFocus]?.floor !== floor) {
-        this.activeRoomFocus = 'overview';
-      }
-      if (this.currentPlayerRoom && ROOM_MAP[this.currentPlayerRoom]?.floor !== floor) {
-        this.currentPlayerRoom = null;
-      }
-      this.renderFloorRoomPills(floor);
+  private syncZoneUI(zone: SafeHouseZone): void {
+    this.syncFloorAndZoneUI(gameStore.getState().safeHouseFloor, zone);
+  }
 
-      if (this.decorMode) {
+  private syncFloorAndZoneUI(floor: SafeHouseFloor, zone: SafeHouseZone, forceRebuild = false): void {
+    const floorChanged = this.activeFloor !== floor;
+    const zoneChanged = this.activeZone !== zone;
+    this.activeFloor = floor;
+    this.activeZone = zone;
+
+    if (floorChanged || zoneChanged || forceRebuild) {
+      if (this.activeRoomFocus !== 'overview') {
+        const focusDef = ROOM_MAP[this.activeRoomFocus];
+        const validFocus =
+          focusDef &&
+          focusDef.floor === floor &&
+          (floor === 'basement' || (zone === 'yard' ? isOutdoorRoom(focusDef.id) : !isOutdoorRoom(focusDef.id)));
+        if (!validFocus) {
+          this.activeRoomFocus = 'overview';
+        }
+      }
+      if (this.currentPlayerRoom) {
+        const curDef = ROOM_MAP[this.currentPlayerRoom];
+        const validCurrent =
+          curDef &&
+          curDef.floor === floor &&
+          (floor === 'basement' || (zone === 'yard' ? isOutdoorRoom(curDef.id) : !isOutdoorRoom(curDef.id)));
+        if (!validCurrent) {
+          this.currentPlayerRoom = null;
+        }
+      }
+      this.renderFloorRoomPills(floor, zone);
+
+      if (this.decorMode && (floor === 'basement' || zone === 'interior')) {
         this.ensureValidSelectedSlot();
         this.renderDecorPanel();
       }
     }
+
+    this.updateZoneFloorHighlights();
+    this.updateSceneBadge(gameStore.getState());
   }
 
   private syncCameraModeUI(mode: CameraMode): void {
@@ -2346,6 +2559,7 @@ export class UIController {
     this.setActiveRoomPill('overview');
     this.syncModalLockState();
     gameStore.resetGame();
+    this.syncFloorAndZoneUI('ground', 'yard', true);
     this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
     gameEvents.emit('game-reset');
   }

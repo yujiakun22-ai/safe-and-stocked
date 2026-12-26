@@ -1,7 +1,7 @@
 import type { DecorationId } from '../data/decorations';
 import type { DisasterId, DisasterSettlement } from '../data/disasters';
 import type { DistrictLocationId } from '../data/locations';
-import type { RoomId, SafeHouseFloor } from '../data/rooms';
+import type { RoomId, SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
 
 export interface DayAdvancePayload {
@@ -48,6 +48,8 @@ type EventMap = {
   'focus-room': RoomId | 'overview';
   'open-room-event': { source: 'peephole' | 'radio' };
   'switch-floor': SafeHouseFloor;
+  'safehouse-zone-changed': SafeHouseZone;
+  'enter-safehouse-zone': { zone: SafeHouseZone; entry?: 'front' | 'back'; focusOnly?: boolean };
   'camera-mode': 'follow' | 'overview';
   'toggle-decor-mode': boolean | undefined;
   'select-decor-slot': string | null;

@@ -5,7 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { DECOR_SLOTS, DECOR_SLOT_MAP } from '../data/decorations';
 import { HOME_GATE_POS, SHOP_MAP, type DistrictLocationId, type ShopId } from '../data/locations';
-import { ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
+import { isOutdoorRoom, ROOM_MAP, type RoomId, type SafeHouseFloor, type SafeHouseZone } from '../data/rooms';
 import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type CameraMode, type SceneKey } from '../state/gameStore';
 import { renderAllItemThumbnails } from './itemThumbnails';
@@ -69,7 +69,7 @@ interface CachedWorldLabel {
   y: number;
 }
 
-const HOME_OVERVIEW_LOOK = new THREE.Vector3(-1.45, -0.55, 2.05);
+const HOME_OVERVIEW_LOOK = new THREE.Vector3(-0.3, -0.35, 1.95);
 const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
 const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(3.2, 1.0, 3.4);
 const ZERO_VEC = new THREE.Vector3(0, 0, 0);
@@ -198,6 +198,8 @@ export class DioramaEngine {
     this.bindEvents();
     this.applyQuality(this.quality, false);
     gameStore.setScene('SafeHouseScene');
+    gameEvents.emit('safehouse-zone-changed', this.safeHouse.getActiveZone());
+    gameEvents.emit('current-room-changed', this.safeHouse.getPlayerFocusState().roomId);
     this.animate();
 
     // 5. Asynchronously render 144x144 studio-lit transparent 3D thumbnails in idle slices without blocking startup!
@@ -345,6 +347,10 @@ export class DioramaEngine {
 
   private computeSafeHouseFollowLook(): THREE.Vector3 {
     const focus = this.safeHouse.getPlayerFocusState();
+    if (focus.floor === 'ground' && focus.zone === 'yard') {
+      // Continuous estate-wide follow framing across Front Yard, South Path & Back Yard with gentle inward framing toward the Safe House
+      return new THREE.Vector3(focus.position.x * 0.88, focus.position.y + 0.95, focus.position.z * 0.82 + 0.25);
+    }
     const room = focus.roomId ? ROOM_MAP[focus.roomId] : undefined;
     if (room) {
       return new THREE.Vector3(
@@ -511,12 +517,17 @@ export class DioramaEngine {
           const nextDecor = !this.safeHouse.decorRenderer.isDecorMode();
           gameEvents.emit('toggle-decor-mode', nextDecor);
         } else if (k === '1') {
-          if (this.safeHouse.getActiveFloor() !== 'ground') {
-            gameEvents.emit('switch-floor', 'ground');
+          if (this.safeHouse.getActiveFloor() !== 'ground' || this.safeHouse.getActiveZone() !== 'interior') {
+            const entry = this.safeHouse.getPlayerFocusState().roomId === 'back_yard' ? 'back' : 'front';
+            gameEvents.emit('enter-safehouse-zone', { zone: 'interior', entry });
           }
         } else if (k === '2') {
           if (this.safeHouse.getActiveFloor() !== 'basement') {
             gameEvents.emit('switch-floor', 'basement');
+          }
+        } else if (k === '0' || k === '`') {
+          if (this.safeHouse.getActiveFloor() !== 'ground' || this.safeHouse.getActiveZone() !== 'yard') {
+            gameEvents.emit('enter-safehouse-zone', { zone: 'yard', entry: 'front' });
           }
         }
       }
@@ -798,6 +809,57 @@ export class DioramaEngine {
           }
         }
       }),
+      gameEvents.on('enter-safehouse-zone', ({ zone, entry, focusOnly }) => {
+        if (this.safeHouse.getActiveFloor() !== 'ground') {
+          gameStore.setSafeHouseFloor('ground');
+          this.safeHouse.setFloor('ground', false);
+        }
+        if (zone === 'yard' && this.safeHouse.decorRenderer.isDecorMode()) {
+          gameEvents.emit('toggle-decor-mode', false);
+        }
+        if (!focusOnly || this.safeHouse.getActiveZone() !== zone) {
+          this.safeHouse.setZone(zone, entry);
+        }
+        this.temporaryFocusTarget = null;
+        this.temporaryFocusZoom = null;
+        this.targetPanOffset.set(0, 0, 0);
+        this.forceShadowUpdate();
+
+        if (zone === 'interior' && this.safeHouse.decorRenderer.isDecorMode()) {
+          const floorSlots = DECOR_SLOTS.filter((s) => s.floor === 'ground');
+          const focusRoom = this.safeHouse.getPlayerFocusState().roomId;
+          const defaultSlot = floorSlots.find((s) => s.roomId === focusRoom) ?? floorSlots[0] ?? null;
+          this.safeHouse.setSelectedDecorSlot(defaultSlot ? defaultSlot.id : null);
+        }
+
+        if (this.activeScene === 'SafeHouseScene') {
+          if (this.cameraMode === 'overview') {
+            this.targetLook.copy(this.getOverviewLookForSafeHouse());
+            this.targetZoom = 1.0;
+          } else {
+            this.targetLook.copy(this.computeSafeHouseFollowLook());
+            this.targetZoom = this.followZoom;
+          }
+        }
+      }),
+      gameEvents.on('safehouse-zone-changed', (zone: SafeHouseZone) => {
+        this.temporaryFocusTarget = null;
+        this.temporaryFocusZoom = null;
+        this.targetPanOffset.set(0, 0, 0);
+        if (zone === 'yard' && this.safeHouse.decorRenderer.isDecorMode()) {
+          gameEvents.emit('toggle-decor-mode', false);
+        }
+        this.forceShadowUpdate();
+        if (this.activeScene === 'SafeHouseScene') {
+          if (this.cameraMode === 'overview') {
+            this.targetLook.copy(this.getOverviewLookForSafeHouse());
+            this.targetZoom = 1.0;
+          } else {
+            this.targetLook.copy(this.computeSafeHouseFollowLook());
+            this.targetZoom = this.followZoom;
+          }
+        }
+      }),
       gameEvents.on('camera-mode', (mode: CameraMode) => {
         if (this.suppressCameraModeEvent) return;
         this.applyCameraMode(mode, true, false);
@@ -810,6 +872,9 @@ export class DioramaEngine {
       }),
       gameEvents.on('toggle-decor-mode', (explicit?: boolean) => {
         const next = typeof explicit === 'boolean' ? explicit : !this.safeHouse.decorRenderer.isDecorMode();
+        if (next && this.safeHouse.getActiveFloor() === 'ground' && this.safeHouse.getActiveZone() === 'yard') {
+          this.safeHouse.setZone('interior');
+        }
         this.safeHouse.setDecorMode(next);
         if (next) {
           const activeFloor = this.safeHouse.getActiveFloor();
@@ -819,6 +884,7 @@ export class DioramaEngine {
           if (defaultSlot) {
             this.safeHouse.setSelectedDecorSlot(defaultSlot.id);
           }
+          this.forceShadowUpdate();
         } else {
           this.temporaryFocusTarget = null;
           this.temporaryFocusZoom = null;
@@ -845,6 +911,9 @@ export class DioramaEngine {
           gameStore.setSafeHouseFloor(slot.floor);
           this.safeHouse.setFloor(slot.floor, false);
           gameEvents.emit('switch-floor', slot.floor);
+        }
+        if (slot.floor === 'ground' && this.safeHouse.getActiveZone() !== 'interior') {
+          this.safeHouse.setZone('interior', 'front');
         }
 
         const focusY = slot.category === 'wall' ? slot.y : slot.y + 0.72;
@@ -902,10 +971,32 @@ export class DioramaEngine {
     const room = ROOM_MAP[target];
     if (!room) return;
 
+    if (isOutdoorRoom(target)) {
+      if (this.safeHouse.getActiveFloor() !== 'ground') {
+        gameStore.setSafeHouseFloor('ground');
+        this.safeHouse.setFloor('ground', false);
+        gameEvents.emit('switch-floor', 'ground');
+      }
+      if (this.safeHouse.getActiveZone() !== 'yard') {
+        this.safeHouse.setZone('yard', target === 'front_yard' ? 'front' : 'back');
+      }
+      this.temporaryFocusTarget = new THREE.Vector3(room.centerX, 0.9, room.centerZ);
+      this.temporaryFocusZoom = 0.58;
+      this.targetLook.copy(this.temporaryFocusTarget);
+      this.targetZoom = 0.58;
+      this.targetPanOffset.set(0, 0, 0);
+      this.forceShadowUpdate();
+      return;
+    }
+
     if (room.floor !== this.safeHouse.getActiveFloor()) {
       gameStore.setSafeHouseFloor(room.floor);
       this.safeHouse.setFloor(room.floor, false);
       gameEvents.emit('switch-floor', room.floor);
+    }
+
+    if (room.floor === 'ground' && this.safeHouse.getActiveZone() !== 'interior') {
+      this.safeHouse.setZone('interior', target === 'spa_bathroom' ? 'back' : 'front');
     }
 
     this.temporaryFocusTarget = new THREE.Vector3(room.centerX, room.elevation + 0.9, room.centerZ);
@@ -913,6 +1004,7 @@ export class DioramaEngine {
     this.targetLook.copy(this.temporaryFocusTarget);
     this.targetZoom = 0.54;
     this.targetPanOffset.set(0, 0, 0);
+    this.forceShadowUpdate();
   }
 
   private applyDistrictShopFocus(target: DistrictLocationId | 'overview'): void {
@@ -976,10 +1068,10 @@ export class DioramaEngine {
 
     const isHome = this.activeScene === 'SafeHouseScene';
     const isGroundHome = isHome && this.safeHouse.getActiveFloor() === 'ground';
-    const minX = isHome ? -14.8 : -20.5;
-    const maxX = isHome ? 12.2 : 26.0;
-    const minZ = isHome ? -7.2 : -9.0;
-    const maxZ = isHome ? (isGroundHome ? 11.8 : 6.8) : 16.8;
+    const minX = isHome ? (isGroundHome ? -21.5 : -14.8) : -20.5;
+    const maxX = isHome ? (isGroundHome ? 21.0 : 12.2) : 26.0;
+    const minZ = isHome ? (isGroundHome ? -8.0 : -7.2) : -9.0;
+    const maxZ = isHome ? (isGroundHome ? 14.5 : 6.8) : 16.8;
 
     const clampedX = THREE.MathUtils.clamp(this.targetLook.x + this.targetPanOffset.x, minX, maxX);
     const clampedZ = THREE.MathUtils.clamp(this.targetLook.z + this.targetPanOffset.z, minZ, maxZ);
@@ -1013,7 +1105,8 @@ export class DioramaEngine {
   }
 
   private commitSceneSwitch(normalized: ActiveScene): void {
-    if (this.activeScene === 'DistrictScene' && normalized === 'SafeHouseScene') {
+    const returningFromDistrict = this.activeScene === 'DistrictScene' && normalized === 'SafeHouseScene';
+    if (returningFromDistrict) {
       // Auto-recover any uncollected dropped packs so leaving town NEVER permanently loses items!
       this.district.recoverRemainingDroppedPacks();
     }
@@ -1029,6 +1122,10 @@ export class DioramaEngine {
 
     if (normalized === 'SafeHouseScene') {
       this.cameraMode = gameStore.getState().cameraMode;
+      if (returningFromDistrict) {
+        // Returning home from commercial street ALWAYS lands in the Front Yard facing the enclosed Safe House!
+        this.safeHouse.enterFrontYardOnReturn();
+      }
       this.safeHouse.resetContextHint();
       this.safeHouse.syncWithStore();
       this.snapCameraForSafeHouse();
@@ -1037,7 +1134,11 @@ export class DioramaEngine {
       this.suppressCameraModeEvent = true;
       gameEvents.emit('camera-mode', this.cameraMode);
       this.suppressCameraModeEvent = false;
-      gameEvents.emit('current-room-changed', this.safeHouse.getPlayerFocusState().roomId);
+      gameEvents.emit('safehouse-zone-changed', returningFromDistrict ? 'yard' : this.safeHouse.getActiveZone());
+      gameEvents.emit(
+        'current-room-changed',
+        returningFromDistrict ? 'front_yard' : this.safeHouse.getPlayerFocusState().roomId
+      );
       // Do NOT force-open freezer_1 inspector on return home; keep full 3D diorama clean until player clicks a shelf/chip!
     } else {
       if (this.safeHouse.decorRenderer.isDecorMode()) {
@@ -1100,9 +1201,9 @@ export class DioramaEngine {
     const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
 
     const activeFloor = this.safeHouse.getActiveFloor();
-    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full Hilltop-to-Valley / 7-shop Crossroads postcard framing!
+    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full 36m Hilltop Estate (Front Yard + Fortress + Back Yard + 360° Fence + Valley Town) framing!
     const followBaseRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.5) : 45.0;
-    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 48.0 : 36.5) : 68.0;
+    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 65.0 : 36.5) : 68.0;
     const overviewBlend = THREE.MathUtils.smoothstep(this.currentZoom, 0.82, 0.98);
     const effectiveBaseRadius = THREE.MathUtils.lerp(followBaseRadius, overviewBaseRadius, overviewBlend);
     const overviewRadius = effectiveBaseRadius * aspectScale;

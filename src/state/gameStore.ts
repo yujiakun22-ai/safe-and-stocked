@@ -25,7 +25,7 @@ import {
 } from '../data/gear';
 import { ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_MAP, type ShopId } from '../data/locations';
-import type { SafeHouseFloor } from '../data/rooms';
+import type { SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import type { DayAdvancePayload } from '../events/gameEvents';
 
 export type GamePhase = 'pre' | 'apocalypse';
@@ -99,6 +99,7 @@ export interface GameState {
   peepholeUsedToday: boolean;
   cartUpgradeLevel: number; // 0 -> 36, 1 -> 54, 2 -> 72
   safeHouseFloor: SafeHouseFloor;
+  safeHouseZone: SafeHouseZone;
   cameraMode: CameraMode;
   unlockedDecorations: DecorationId[];
   placedDecorations: Partial<Record<string, DecorationId>>;
@@ -297,6 +298,7 @@ function createInitialState(): GameState {
     peepholeUsedToday: false,
     cartUpgradeLevel: 0,
     safeHouseFloor: 'ground',
+    safeHouseZone: 'yard',
     cameraMode: 'follow',
     unlockedDecorations: getStarterUnlockedDecorations(),
     placedDecorations: getDefaultPlacedDecorations(),
@@ -393,6 +395,9 @@ class GameStore {
       // Safe migration for Phase 1 multi-floor + follow-cam + decoration fields
       if (parsed.safeHouseFloor !== 'ground' && parsed.safeHouseFloor !== 'basement') {
         parsed.safeHouseFloor = 'ground';
+      }
+      if (parsed.safeHouseZone !== 'yard' && parsed.safeHouseZone !== 'interior') {
+        parsed.safeHouseZone = 'yard';
       }
       if (parsed.cameraMode !== 'follow' && parsed.cameraMode !== 'overview') {
         parsed.cameraMode = 'follow';
@@ -676,6 +681,12 @@ class GameStore {
   public setSafeHouseFloor(floor: SafeHouseFloor): void {
     if (this.state.safeHouseFloor === floor) return;
     this.state.safeHouseFloor = floor;
+    this.emit();
+  }
+
+  public setSafeHouseZone(zone: SafeHouseZone): void {
+    if (this.state.safeHouseZone === zone) return;
+    this.state.safeHouseZone = zone;
     this.emit();
   }
 
