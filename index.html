@@ -153,6 +153,14 @@
           <button id="btn-next-day" class="px-btn px-btn-night" title="睡一觉推进到明天（逐步进入末日与五大天灾）">
             🌙 <span class="btn-label">明天</span>
           </button>
+          <button
+            id="btn-quality"
+            class="px-btn px-btn-sm q-balanced"
+            type="button"
+            title="切换 3D 画质档位（流畅 / 均衡 / 极致）· 按 F3 开关帧率监控"
+          >
+            ⚡ 均衡
+          </button>
           <button id="btn-sound" class="px-btn px-btn-icon" title="切换像素音效">🔊</button>
         </div>
       </header>
@@ -162,6 +170,7 @@
         <div id="game-container">
           <nav id="room-nav-bar" class="room-nav-bar" aria-label="安全屋多层视角与房间导航"></nav>
           <div id="world-labels"></div>
+          <div id="perf-overlay" class="perf-overlay hidden" aria-live="off"></div>
         </div>
 
         <!-- Right Side High-Detail Close-Up Shelf / Freezer Panel -->

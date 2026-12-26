@@ -6,13 +6,59 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { DECOR_SLOTS, DECOR_SLOT_MAP } from '../data/decorations';
 import { HOME_GATE_POS, SHOP_MAP, type DistrictLocationId, type ShopId } from '../data/locations';
 import { ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
-import { gameEvents } from '../events/gameEvents';
+import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type CameraMode, type SceneKey } from '../state/gameStore';
 import { renderAllItemThumbnails } from './itemThumbnails';
 import { NeighborhoodDiorama } from './NeighborhoodDiorama';
 import { SafeHouseDiorama, type WorldLabelDef } from './SafeHouseDiorama';
 
 type ActiveScene = 'SafeHouseScene' | 'DistrictScene';
+
+interface QualityPreset {
+  maxDpr: number;
+  useBloom: boolean;
+  msaaSamples: number;
+  shadowType: THREE.ShadowMapType;
+  shadowInterval: number;
+}
+
+const QUALITY_STORAGE_KEY = 'safe-and-stocked-quality-v1';
+
+const QUALITY_PRESETS: Record<GraphicsQuality, QualityPreset> = {
+  low: {
+    maxDpr: 1.0,
+    useBloom: false,
+    msaaSamples: 0,
+    shadowType: THREE.PCFShadowMap,
+    shadowInterval: 3,
+  },
+  balanced: {
+    maxDpr: 1.25,
+    useBloom: true,
+    msaaSamples: 0,
+    shadowType: THREE.PCFShadowMap,
+    shadowInterval: 2,
+  },
+  ultra: {
+    maxDpr: 1.5,
+    useBloom: true,
+    msaaSamples: 2,
+    shadowType: THREE.PCFSoftShadowMap,
+    shadowInterval: 1,
+  },
+};
+
+function loadInitialQuality(): GraphicsQuality {
+  try {
+    const raw = localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (raw === 'low' || raw === 'balanced' || raw === 'ultra') {
+      return raw;
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return 'balanced';
+}
 
 interface CachedWorldLabel {
   el: HTMLElement;
@@ -44,9 +90,20 @@ export class DioramaEngine {
 
   private renderer: THREE.WebGLRenderer;
   private camera: THREE.PerspectiveCamera;
-  private composer: EffectComposer;
-  private renderPass: RenderPass;
-  private bloomPass: UnrealBloomPass;
+  private composer!: EffectComposer;
+  private renderPass!: RenderPass;
+  private bloomPass!: UnrealBloomPass;
+
+  // 3-tier graphics quality, throttled shadows & F3 performance telemetry state
+  private quality: GraphicsQuality = loadInitialQuality();
+  private useBloom = true;
+  private activeMsaaSamples = -1;
+  private shadowInterval = 2;
+  private frameCounter = 0;
+  private perfHudEnabled = false;
+  private perfAccumMs = 0;
+  private perfFrameCount = 0;
+  private lastPerfEmitTime = 0;
 
   private safeHouse: SafeHouseDiorama;
   private district: NeighborhoodDiorama;
@@ -102,13 +159,14 @@ export class DioramaEngine {
     this.container = container;
     this.labelsLayer = labelsLayer;
 
-    // 1. Setup crisp WebGL renderer with cinematic tone mapping & soft shadows (instant first paint!)
+    // 1. Setup crisp WebGL renderer with cinematic tone mapping & throttled shadows (instant first paint!)
     const w = Math.max(320, container.clientWidth);
     const h = Math.max(240, container.clientHeight);
     this.viewportWidth = w;
     this.viewportHeight = h;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const initPreset = QUALITY_PRESETS[this.quality];
+    const dpr = Math.min(window.devicePixelRatio || 1, initPreset.maxDpr);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setSize(w, h, false);
     this.renderer.setPixelRatio(dpr);
@@ -116,7 +174,11 @@ export class DioramaEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = initPreset.shadowType;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    // Manage info.reset() per frame manually so F3 telemetry reports TRUE total calls/triangles across all passes!
+    this.renderer.info.autoReset = false;
     container.prepend(this.renderer.domElement);
 
     // 2. Low-FOV isometric perspective camera for genuine glasses-free 3D depth!
@@ -131,34 +193,10 @@ export class DioramaEngine {
     this.snapCameraForSafeHouse();
     this.updateCameraRig(1);
 
-    // 4. Setup EffectComposer + WebGL2 MSAA (samples: 4 with safe fallback) + UnrealBloomPass
-    const gl = this.renderer.getContext();
-    const maxSamples = Math.min(4, this.renderer.capabilities.maxSamples || 0);
-    const supportsMsaaHalfFloat =
-      this.renderer.capabilities.isWebGL2 &&
-      Boolean(gl.getExtension('EXT_color_buffer_float')) &&
-      maxSamples >= 2;
-
-    if (supportsMsaaHalfFloat) {
-      const composerTarget = new THREE.WebGLRenderTarget(w, h, {
-        type: THREE.HalfFloatType,
-        samples: maxSamples,
-      });
-      this.composer = new EffectComposer(this.renderer, composerTarget);
-    } else {
-      this.composer = new EffectComposer(this.renderer);
-    }
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(w, h);
-
-    this.renderPass = new RenderPass(this.safeHouse.scene, this.camera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.42, 0.62, 0.85);
-    const outputPass = new OutputPass();
-    this.composer.addPass(this.renderPass);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(outputPass);
-
+    // 4. Setup EffectComposer with HALF-RES UnrealBloomPass & apply persisted quality preset
+    this.rebuildComposer(w, h, dpr, initPreset.msaaSamples);
     this.bindEvents();
+    this.applyQuality(this.quality, false);
     gameStore.setScene('SafeHouseScene');
     this.animate();
 
@@ -168,6 +206,141 @@ export class DioramaEngine {
         gameEvents.emit('textures-ready');
       }
     });
+  }
+
+  private getActiveSceneObject(): THREE.Scene {
+    return this.activeScene === 'SafeHouseScene' ? this.safeHouse.scene : this.district.scene;
+  }
+
+  private setBloomHalfSize(w: number, h: number): void {
+    const halfW = Math.max(128, Math.floor(w * 0.5));
+    const halfH = Math.max(128, Math.floor(h * 0.5));
+    this.bloomPass.setSize(halfW, halfH);
+  }
+
+  private getEffectiveMsaaSamples(requestedSamples: number): number {
+    if (requestedSamples < 2 || !this.renderer.capabilities.isWebGL2) return 0;
+    const gl = this.renderer.getContext();
+    const maxSamples = Math.min(requestedSamples, this.renderer.capabilities.maxSamples || 0);
+    if (Boolean(gl.getExtension('EXT_color_buffer_float')) && maxSamples >= 2) {
+      return maxSamples;
+    }
+    return 0;
+  }
+
+  private rebuildComposer(w: number, h: number, dpr: number, requestedSamples: number): void {
+    if (this.bloomPass) {
+      this.bloomPass.dispose();
+    }
+    if (this.composer) {
+      this.composer.renderTarget1.dispose();
+      this.composer.renderTarget2.dispose();
+      this.composer.dispose();
+    }
+
+    const effectiveSamples = this.getEffectiveMsaaSamples(requestedSamples);
+    if (effectiveSamples >= 2) {
+      const composerTarget = new THREE.WebGLRenderTarget(w, h, {
+        type: THREE.HalfFloatType,
+        samples: effectiveSamples,
+      });
+      this.composer = new EffectComposer(this.renderer, composerTarget);
+      this.activeMsaaSamples = effectiveSamples;
+    } else {
+      this.composer = new EffectComposer(this.renderer);
+      this.activeMsaaSamples = 0;
+    }
+
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(w, h);
+
+    this.renderPass = new RenderPass(this.getActiveSceneObject(), this.camera);
+    const halfW = Math.max(128, Math.floor(w * 0.5));
+    const halfH = Math.max(128, Math.floor(h * 0.5));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.42, 0.62, 0.85);
+    const outputPass = new OutputPass();
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(outputPass);
+    // Explicitly enforce half-res bloom after composer sizing
+    this.setBloomHalfSize(w, h);
+  }
+
+  private forceShadowUpdate(): void {
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private refreshMaterialsForShadowChange(): void {
+    const refreshScene = (scene: THREE.Scene) => {
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m) m.needsUpdate = true;
+          }
+        }
+      });
+    };
+    refreshScene(this.safeHouse.scene);
+    refreshScene(this.district.scene);
+  }
+
+  private applyQuality(quality: GraphicsQuality, persist = true): void {
+    const preset = QUALITY_PRESETS[quality];
+    this.quality = quality;
+    this.useBloom = preset.useBloom;
+    this.shadowInterval = preset.shadowInterval;
+
+    if (persist) {
+      try {
+        localStorage.setItem(QUALITY_STORAGE_KEY, quality);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    const w = Math.max(320, this.container.clientWidth || this.viewportWidth);
+    const h = Math.max(240, this.container.clientHeight || this.viewportHeight);
+    this.viewportWidth = w;
+    this.viewportHeight = h;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, preset.maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+
+    if (this.renderer.shadowMap.type !== preset.shadowType) {
+      this.renderer.shadowMap.type = preset.shadowType;
+      this.refreshMaterialsForShadowChange();
+    }
+
+    const effectiveRequestedSamples = this.getEffectiveMsaaSamples(preset.msaaSamples);
+    if (this.activeMsaaSamples !== effectiveRequestedSamples) {
+      this.rebuildComposer(w, h, dpr, preset.msaaSamples);
+    } else {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+      this.setBloomHalfSize(w, h);
+    }
+
+    this.safeHouse.applyQuality(quality);
+    this.district.applyQuality(quality);
+    this.forceShadowUpdate();
+    gameEvents.emit('quality-changed', quality);
+  }
+
+  private countActivePointLights(scene: THREE.Scene): number {
+    let count = 0;
+    const walk = (node: THREE.Object3D): void => {
+      if (!node.visible) return;
+      if (node instanceof THREE.PointLight && node.intensity > 0) {
+        count++;
+      }
+      for (let i = 0; i < node.children.length; i++) {
+        walk(node.children[i]);
+      }
+    };
+    walk(scene);
+    return count;
   }
 
   private computeSafeHouseFollowLook(): THREE.Vector3 {
@@ -292,6 +465,14 @@ export class DioramaEngine {
   };
 
   private onWindowKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'F3' && !isTextInputElement(e.target)) {
+      e.preventDefault();
+      if (!e.repeat) {
+        gameEvents.emit('toggle-perf-hud', !this.perfHudEnabled);
+      }
+      return;
+    }
+
     if (this.isModalLocked || isTextInputElement(e.target)) return;
 
     if (e.code === 'Space') {
@@ -578,11 +759,23 @@ export class DioramaEngine {
     );
 
     this.unsubscribers.push(
+      gameEvents.on('set-quality', (quality: GraphicsQuality) => {
+        this.applyQuality(quality, true);
+      }),
+      gameEvents.on('toggle-perf-hud', (explicit?: boolean) => {
+        this.perfHudEnabled = typeof explicit === 'boolean' ? explicit : !this.perfHudEnabled;
+        if (this.perfHudEnabled) {
+          this.perfAccumMs = 0;
+          this.perfFrameCount = 0;
+          this.lastPerfEmitTime = performance.now() - 350;
+        }
+      }),
       gameEvents.on('switch-floor', (floor: SafeHouseFloor) => {
         gameStore.setSafeHouseFloor(floor);
         if (this.safeHouse.getActiveFloor() !== floor) {
           this.safeHouse.setFloor(floor, false);
         }
+        this.forceShadowUpdate();
         this.targetPanOffset.set(0, 0, 0);
         this.temporaryFocusTarget = null;
         this.temporaryFocusZoom = null;
@@ -662,10 +855,12 @@ export class DioramaEngine {
       }),
       gameEvents.on('decor-changed', ({ slotId }) => {
         this.safeHouse.onDecorChanged(slotId);
+        this.forceShadowUpdate();
       }),
       gameEvents.on('trigger-stock-all', () => {
         if (this.activeScene === 'SafeHouseScene') {
           this.safeHouse.performOneClickStockAll();
+          this.forceShadowUpdate();
         }
       }),
       gameEvents.on('travel-scene', (target) => {
@@ -676,6 +871,7 @@ export class DioramaEngine {
         if (this.activeScene === 'DistrictScene') {
           this.district.rebuild();
         }
+        this.forceShadowUpdate();
       }),
       gameEvents.on('game-reset', () => {
         if (this.transitionTimer !== null) {
@@ -689,6 +885,7 @@ export class DioramaEngine {
         this.safeHouse.resetToDefaultFloor();
         this.district.rebuild();
         this.switchScene('SafeHouseScene', true);
+        this.forceShadowUpdate();
       })
     );
   }
@@ -850,6 +1047,7 @@ export class DioramaEngine {
 
     this.updateCameraRig(1);
     this.handleResize();
+    this.forceShadowUpdate();
   }
 
   private raycastActive(): THREE.Intersection[] {
@@ -866,13 +1064,16 @@ export class DioramaEngine {
     const h = Math.max(240, this.container.clientHeight);
     this.viewportWidth = w;
     this.viewportHeight = h;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const preset = QUALITY_PRESETS[this.quality];
+    const dpr = Math.min(window.devicePixelRatio || 1, preset.maxDpr);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
+    // CRITICAL: composer.setSize() resets every pass to full resolution; restore half-res bloom right after!
+    this.setBloomHalfSize(w, h);
   }
 
   private updateCameraRig(lerpFactor: number): void {
@@ -1023,7 +1224,8 @@ export class DioramaEngine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const rawFrameMs = Math.min(250, Math.max(0.1, now - this.lastTime));
+    const dt = Math.min(0.05, rawFrameMs / 1000);
     this.lastTime = now;
 
     const inputAllowed = !this.isTransitioning && !this.isModalLocked;
@@ -1106,7 +1308,41 @@ export class DioramaEngine {
       this.syncWorldLabels(this.district.getWorldLabels());
     }
 
-    this.composer.render();
+    // Throttled shadow map updates for dramatic GPU savings across Low/Balanced/Ultra presets!
+    this.frameCounter++;
+    if (this.frameCounter % this.shadowInterval === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    const activeSceneObj = this.getActiveSceneObject();
+    this.renderer.info.reset();
+    if (this.useBloom) {
+      this.composer.render();
+    } else {
+      this.renderer.render(activeSceneObj, this.camera);
+    }
+
+    if (this.perfHudEnabled) {
+      this.perfAccumMs += rawFrameMs;
+      this.perfFrameCount++;
+      if (now - this.lastPerfEmitTime >= 350 && this.perfFrameCount > 0) {
+        const avgFrameMs = this.perfAccumMs / this.perfFrameCount;
+        const fps = Math.max(1, Math.round(1000 / Math.max(1, avgFrameMs)));
+        gameEvents.emit('perf-stats', {
+          fps,
+          frameMs: avgFrameMs,
+          calls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          geometries: this.renderer.info.memory.geometries,
+          textures: this.renderer.info.memory.textures,
+          activePointLights: this.countActivePointLights(activeSceneObj),
+          quality: this.quality,
+        });
+        this.perfAccumMs = 0;
+        this.perfFrameCount = 0;
+        this.lastPerfEmitTime = now;
+      }
+    }
   };
 
   public dispose(): void {

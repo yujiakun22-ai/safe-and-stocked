@@ -33,29 +33,34 @@ safe-and-stocked/
     ├── main.ts                   # Phaser 启动与 DOM UI 绑定入口
     ├── styles/
     │   └── main.css              # 暖调像素边框、大像素陈列面板与 HUD 样式
+    ├── events/
+    │   └── gameEvents.ts         # 全局事件总线、三档画质配置类型与实时性能统计事件定义
     ├── data/
     │   ├── rooms.ts              # 方案 3A 多层安全屋 9 间房坐标、楼层归属（1F/2F/B1）、高度与包围盒配置
     │   ├── locations.ts          # 方案 2A 商业街与三栋实体屋（超市/24H药房/五金建材）坐标、货架与蓝图池
     │   ├── decorations.ts        # 20 件手办级 3D 装饰品目录与 17 个全屋可视化装扮锚点槽位
     │   ├── disasters.ts          # 五大天灾定义、提前 1 天预警轮转表、备灾检定与首通勋章/限定家具奖励
+    │   ├── gear.ts               # 非枪支 DIY 冷兵器、防暴护甲与投掷物数值定义
     │   ├── items.ts              # 38 种核心囤货物资定义（含药房防护保健与五金光伏建材，7 大专类）
     │   └── containers.ts         # 9 组专类储物容器规格（分布于 1F 与 B1，含扩容后的医药柜与五金架）
     ├── state/
     │   └── gameStore.ts          # 核心状态管理、躺平天数/舒适度/天灾轮转检定、楼层/视角/装饰持久化与老存档迁移
     ├── three/
+    │   ├── batching.ts           # 静态几何合批、远景 Lambert 材质降级与 RoundedBox 减面优化工具
+    │   ├── dispose.ts            # Three.js 几何体与材质统一释放防内存泄漏工具
     │   ├── materials.ts          # 高精 PBR 表面纹理（木地板、混凝土、雨夜石砖、肥牛纹理、可乐罐身等）
-    │   ├── itemModels.ts         # 38 种手办级 3D 微缩物资建模工厂
-    │   ├── decorationModels.ts   # 20 种手办级 3D 家具/地毯/霓虹灯牌/摆件建模工厂
+    │   ├── itemModels.ts         # 38 种手办级 3D 微缩物资建模工厂（共享材质池 + 静态合批）
+    │   ├── decorationModels.ts   # 20 种手办级 3D 家具/地毯/霓虹灯牌/摆件建模工厂（共享材质 + 动静分离合批）
     │   ├── DecorationRenderer.ts # 装饰锚点光环、装扮模式选点、互动家具动画与分层光源管理
     │   ├── WeatherController.ts  # 统一 3D 气象引擎（暴雪/停电双闪雷电/断水沙尘/霓虹酸雨/红月尸潮，零额外点光源）
     │   ├── HilltopEnvironment.ts # 方案 A 山顶岩崖、360° 发光高压电网、探照灯防护门、盘山路与同步天灾山下微缩小镇
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
-    │   ├── SafeHouseDiorama.ts   # 方案 3A+A 山顶多层堡垒（1F+2F 错层、B1 山腹岩层库、高压电网击退丧尸与红月尸潮）
-    │   ├── NeighborhoodDiorama.ts# 方案 2A+A 山下小镇商业街（西侧高崖山顶安全屋远景 + 三栋屋顶掀开实体屋 + 3D 气象）
-    │   └── DioramaEngine.ts      # Three.js WebGL + UnrealBloomPass + 双场景跟随/全景相机、平滑过场与射线拾取
+    │   ├── SafeHouseDiorama.ts   # 方案 3A+A 山顶多层堡垒（1F+2F 错层、B1 山腹岩层库、光源限流与画质阴影分级）
+    │   ├── NeighborhoodDiorama.ts# 方案 2A+A 山下小镇商业街（西侧高崖山顶安全屋远景 + 三栋屋顶掀开实体屋 + 闭门剔除）
+    │   └── DioramaEngine.ts      # Three.js WebGL + 半分辨率 UnrealBloomPass、三档画质预设、阴影节流与 F3 性能采样
     └── ui/
-        └── UIController.ts       # 顶部仪表盘、气象站与 5 勋章墙、安全屋/商业街双模导航、3D 陈列橱窗与装扮工坊
+        └── UIController.ts       # 顶部仪表盘、三档画质切换与 F3 性能监视器、气象站、3D 陈列橱窗与装扮工坊
 ```
 
 ---

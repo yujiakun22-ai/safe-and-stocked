@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { sfx } from '../audio/sfx';
 import type { WeatherVisualMode } from '../data/disasters';
 import { ARMOR_MAP, WEAPON_MAP } from '../data/gear';
@@ -13,7 +12,7 @@ import {
   type ShopBuildingDef,
   type ShopId,
 } from '../data/locations';
-import { gameEvents, type CombatHudState } from '../events/gameEvents';
+import { gameEvents, type CombatHudState, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore } from '../state/gameStore';
 import {
   attachSurvivorGear,
@@ -24,6 +23,7 @@ import {
   type SurvivorGearRig,
   type ZombieCombatOverlay,
 } from './actors';
+import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
 import { createItemModel } from './itemModels';
 import {
@@ -77,6 +77,7 @@ interface ShopRuntime3D {
   def: ShopBuildingDef;
   root: THREE.Group;
   cutawayRoofGroup: THREE.Group;
+  interiorGroup: THREE.Group;
   backroomPartitionGroup: THREE.Group;
   cutawayMats: CutawayMatEntry[];
   interiorLightColors: [number, number];
@@ -417,6 +418,19 @@ function mat(
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 }
 
+function colorizeGeo<T extends THREE.BufferGeometry>(geom: T, hex: number): T {
+  const pos = geom.getAttribute('position');
+  const c = new THREE.Color(hex);
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geom;
+}
+
 export class NeighborhoodDiorama {
   public readonly scene = new THREE.Scene();
   public readonly interactiveMeshes: THREE.Object3D[] = [];
@@ -444,10 +458,11 @@ export class NeighborhoodDiorama {
   private sunDir!: THREE.DirectionalLight;
   private shopFrontLight!: THREE.PointLight;
   private shopBackLight!: THREE.PointLight;
+  private currentQuality: GraphicsQuality = 'balanced';
   private streetLights: THREE.PointLight[] = [];
   private streetBulbMats: THREE.MeshStandardMaterial[] = [];
   private puddleMeshes: THREE.Mesh[] = [];
-  private cliffSnowMeshes: THREE.Mesh[] = [];
+  private cliffSnowGroup: THREE.Group | null = null;
   private hilltopWarmMats: THREE.MeshStandardMaterial[] = [];
   private hilltopFenceMats: THREE.MeshStandardMaterial[] = [];
   private hilltopSearchlightPivot: THREE.Group | null = null;
@@ -496,6 +511,18 @@ export class NeighborhoodDiorama {
     this.lastContextHint = '';
   }
 
+  public applyQuality(quality: GraphicsQuality): void {
+    this.currentQuality = quality;
+    if (!this.sunDir) return;
+    const sz = quality === 'low' ? 512 : quality === 'balanced' ? 1024 : 2048;
+    if (this.sunDir.shadow.mapSize.x !== sz || this.sunDir.shadow.mapSize.y !== sz) {
+      this.sunDir.shadow.mapSize.set(sz, sz);
+      this.sunDir.shadow.map?.dispose();
+      this.sunDir.shadow.map = null;
+    }
+    this.sunDir.castShadow = true;
+  }
+
   public rebuild(): void {
     this.weatherCtrl?.dispose();
     this.weatherCtrl = null;
@@ -517,7 +544,7 @@ export class NeighborhoodDiorama {
     this.streetLights = [];
     this.streetBulbMats = [];
     this.puddleMeshes = [];
-    this.cliffSnowMeshes = [];
+    this.cliffSnowGroup = null;
     this.hilltopWarmMats = [];
     this.hilltopFenceMats = [];
     this.hilltopSearchlightPivot = null;
@@ -542,10 +569,16 @@ export class NeighborhoodDiorama {
     this.scene.fog = new THREE.FogExp2(this.isApoc ? 0x0d1622 : 0x1a2538, 0.0085);
 
     this.buildLighting();
-    this.buildStreetPedestal();
+    const staticStreetGroup = new THREE.Group();
+    staticStreetGroup.name = 'district_static_street';
+    this.scene.add(staticStreetGroup);
+
+    this.buildStreetPedestal(staticStreetGroup);
     this.buildHomeGateFacade();
     this.buildWestCliffAndHilltopVista();
-    this.buildStreetLampsAndProps();
+    this.buildStreetLampsAndProps(staticStreetGroup);
+    mergeStaticSubtree(staticStreetGroup, { convertToLambert: true });
+
     this.buildAllShops();
     if (this.isApoc) {
       this.buildZombies();
@@ -662,7 +695,8 @@ export class NeighborhoodDiorama {
     this.sunDir = new THREE.DirectionalLight(this.isApoc ? 0x82caff : 0xfff0d4, this.isApoc ? 0.92 : 1.48);
     this.sunDir.position.set(12, 22, 16);
     this.sunDir.castShadow = true;
-    this.sunDir.shadow.mapSize.set(2048, 2048);
+    const shadowSz = this.currentQuality === 'low' ? 512 : this.currentQuality === 'balanced' ? 1024 : 2048;
+    this.sunDir.shadow.mapSize.set(shadowSz, shadowSz);
     this.sunDir.shadow.camera.left = -22;
     this.sunDir.shadow.camera.right = 18;
     this.sunDir.shadow.camera.top = 13;
@@ -678,27 +712,30 @@ export class NeighborhoodDiorama {
     this.scene.add(this.shopFrontLight, this.shopBackLight);
   }
 
-  private buildStreetPedestal(): void {
+  private buildStreetPedestal(staticStreetGroup: THREE.Group): void {
+    const streetVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+
     // 1. Thick dark architectural diorama base slab (x ∈ [-14.0, +14.0], z ∈ [-6.6, +6.4])
     const baseSlab = new THREE.Mesh(
-      new RoundedBoxGeometry(28.4, 0.72, 13.4, 3, 0.09),
-      mat(0x1b232e, 0.86, 0.1)
+      colorizeGeo(optimizeRoundedBox(28.4, 0.72, 13.4, 1, 0.09), 0x1b232e),
+      streetVCMatte
     );
     baseSlab.position.set(0, -0.38, -0.1);
     baseSlab.receiveShadow = true;
-    this.scene.add(baseSlab);
+    staticStreetGroup.add(baseSlab);
 
     // Subtle warm/cool architectural trim lip around pedestal base
     const trimLip = new THREE.Mesh(
-      new RoundedBoxGeometry(28.56, 0.1, 13.56, 2, 0.03),
-      mat(this.isApoc ? 0x263b52 : 0x3a4659, 0.55, 0.35)
+      colorizeGeo(new THREE.BoxGeometry(28.56, 0.1, 13.56), this.isApoc ? 0x263b52 : 0x3a4659),
+      streetVCMatte
     );
     trimLip.position.set(0, -0.07, -0.1);
-    this.scene.add(trimLip);
+    trimLip.receiveShadow = true;
+    staticStreetGroup.add(trimLip);
 
     // 2. North Commercial Lot Concrete Apron (under buildings & alleys: z ∈ [-6.4, +1.4])
     const northLot = new THREE.Mesh(
-      new RoundedBoxGeometry(28.0, 0.12, 7.8, 2, 0.02),
+      new THREE.BoxGeometry(28.0, 0.12, 7.8),
       new THREE.MeshStandardMaterial({
         map: getCobbleStreetTexture(),
         color: this.isApoc ? 0x6f87a3 : 0xa5a098,
@@ -707,11 +744,11 @@ export class NeighborhoodDiorama {
     );
     northLot.position.set(0, -0.04, -2.5);
     northLot.receiveShadow = true;
-    this.scene.add(northLot);
+    staticStreetGroup.add(northLot);
 
     // 3. Elevated Cobblestone Sidewalk (z ∈ [+1.4, +3.4])
     const sidewalk = new THREE.Mesh(
-      new RoundedBoxGeometry(28.0, 0.12, 2.04, 2, 0.025),
+      optimizeRoundedBox(28.0, 0.12, 2.04, 1, 0.025),
       new THREE.MeshStandardMaterial({
         map: getSidewalkTexture(this.isApoc),
         roughness: this.isApoc ? 0.32 : 0.62,
@@ -720,20 +757,20 @@ export class NeighborhoodDiorama {
     );
     sidewalk.position.set(0, 0.0, 2.42);
     sidewalk.receiveShadow = true;
-    this.scene.add(sidewalk);
+    staticStreetGroup.add(sidewalk);
 
     // Light concrete curb along z = +3.42
     const curb = new THREE.Mesh(
-      new RoundedBoxGeometry(28.0, 0.11, 0.14, 2, 0.02),
-      mat(this.isApoc ? 0x516275 : 0x9fa6b0, 0.68, 0.08)
+      colorizeGeo(new THREE.BoxGeometry(28.0, 0.11, 0.14), this.isApoc ? 0x516275 : 0x9fa6b0),
+      streetVCMatte
     );
     curb.position.set(0, 0.015, 3.42);
     curb.receiveShadow = true;
-    this.scene.add(curb);
+    staticStreetGroup.add(curb);
 
     // 4. Dark Asphalt Boulevard (z ∈ [+3.4, +6.2])
     const road = new THREE.Mesh(
-      new RoundedBoxGeometry(28.0, 0.08, 2.86, 2, 0.02),
+      new THREE.BoxGeometry(28.0, 0.08, 2.86),
       new THREE.MeshStandardMaterial({
         map: getAsphaltRoadTexture(this.isApoc),
         roughness: this.isApoc ? 0.28 : 0.72,
@@ -742,60 +779,53 @@ export class NeighborhoodDiorama {
     );
     road.position.set(0, -0.02, 4.82);
     road.receiveShadow = true;
-    this.scene.add(road);
+    staticStreetGroup.add(road);
 
     // Crosswalk zebra stripes near Safe House entrance (x = -11.0)
-    const stripeMat = mat(this.isApoc ? 0x8ea1b5 : 0xe8e4d8, 0.65);
+    const stripeHex = this.isApoc ? 0x8ea1b5 : 0xe8e4d8;
     for (let i = 0; i < 4; i++) {
       const z = 3.85 + i * 0.62;
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.012, 0.28), stripeMat);
+      const stripe = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.15, 0.012, 0.28), stripeHex), streetVCMatte);
       stripe.position.set(-10.9, 0.026, z);
       stripe.receiveShadow = true;
-      this.scene.add(stripe);
+      staticStreetGroup.add(stripe);
     }
 
     // Subtle alley glowing ground lanterns & low curbs between buildings (x = -1.5 and x = +5.9)
+    const alleyBulbMat = new THREE.MeshStandardMaterial({
+      color: this.isApoc ? 0xc2f0ff : 0xfff0cc,
+      emissive: this.isApoc ? 0x4bc3ff : 0xffb84d,
+      emissiveIntensity: 2.5,
+    });
     for (const alleyX of [-1.5, 5.9]) {
-      const alleyCurb = new THREE.Mesh(
-        new RoundedBoxGeometry(0.96, 0.24, 0.16, 2, 0.03),
-        mat(0x3a4656, 0.65, 0.2)
-      );
+      const alleyCurb = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.96, 0.24, 0.16, 1, 0.03), 0x3a4656), streetVCMatte);
       alleyCurb.position.set(alleyX, 0.14, 1.38);
-      alleyCurb.castShadow = true;
       alleyCurb.receiveShadow = true;
-      this.scene.add(alleyCurb);
+      staticStreetGroup.add(alleyCurb);
 
-      // Trash bin / recycling drum inside alley for rich miniature depth
-      const bin = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.68, 0.54, 3, 0.05), mat(0x35594b, 0.52, 0.18));
+      // Trash bin / recycling drum inside alley for rich miniature depth (castShadow pruned)
+      const bin = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.54, 0.68, 0.54, 1, 0.05), 0x35594b), streetVCMatte);
       bin.position.set(alleyX, 0.36, -0.25);
-      bin.castShadow = true;
       bin.receiveShadow = true;
-      const lid = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.08, 0.58, 2, 0.02), mat(0x273e36, 0.45, 0.25));
+      const lid = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.58, 0.08, 0.58), 0x273e36), streetVCMatte);
       lid.position.set(alleyX, 0.72, -0.25);
-      this.scene.add(bin, lid);
+      lid.receiveShadow = true;
+      staticStreetGroup.add(bin, lid);
 
       // Overhead alley wall lamp glowing warmly/coolly
-      const alleyBulb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 12, 10),
-        new THREE.MeshStandardMaterial({
-          color: this.isApoc ? 0xc2f0ff : 0xfff0cc,
-          emissive: this.isApoc ? 0x4bc3ff : 0xffb84d,
-          emissiveIntensity: 2.5,
-        })
-      );
+      const alleyBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), alleyBulbMat);
       alleyBulb.position.set(alleyX, 2.55, 0.85);
-      this.scene.add(alleyBulb);
+      staticStreetGroup.add(alleyBulb);
     }
 
     // Stone retaining border along north-west foothills (x ∈ [-13.3, -9.65], transitions smoothly into west granite cliff!)
     const curbWall = new THREE.Mesh(
-      new RoundedBoxGeometry(3.55, 0.34, 0.24, 2, 0.04),
-      mat(0x3a4452, 0.78, 0.12)
+      colorizeGeo(optimizeRoundedBox(3.55, 0.34, 0.24, 1, 0.04), 0x3a4452),
+      streetVCMatte
     );
     curbWall.position.set(-11.45, 0.18, 1.38);
-    curbWall.castShadow = true;
     curbWall.receiveShadow = true;
-    this.scene.add(curbWall);
+    staticStreetGroup.add(curbWall);
   }
 
   /**
@@ -808,46 +838,47 @@ export class NeighborhoodDiorama {
       color: 0xaab5c2,
       roughness: 0.78,
     });
-    const steelDark = mat(0x28313d, 0.44, 0.7);
     const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.48 });
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xfff5d4,
+      emissive: 0xffb338,
+      emissiveIntensity: 3.1,
+      roughness: 0.14,
+    });
 
     // Twin fortified concrete-steel checkpoint gateposts flanking the ascending mountain road mouth
+    const gateVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
     const postZList = [HOME_GATE_POS.z - 1.18, HOME_GATE_POS.z + 1.18];
     for (const pz of postZList) {
-      const plinth = new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.56, 0.62, 2, 0.04), hazardMat);
+      const plinth = new THREE.Mesh(optimizeRoundedBox(0.62, 0.56, 0.62, 1, 0.04), hazardMat);
       plinth.position.set(-13.15, 0.3, pz);
       plinth.castShadow = true;
       plinth.receiveShadow = true;
 
-      const pillar = new THREE.Mesh(new RoundedBoxGeometry(0.48, 2.05, 0.48, 3, 0.04), concreteMat);
+      const pillar = new THREE.Mesh(optimizeRoundedBox(0.48, 2.05, 0.48, 1, 0.04), concreteMat);
       pillar.position.set(-13.15, 1.56, pz);
       pillar.castShadow = true;
       pillar.receiveShadow = true;
 
-      const cap = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.14, 0.56, 2, 0.03), steelDark);
+      const cap = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.56, 0.14, 0.56, 1, 0.03), 0x28313d), gateVCMatte);
       cap.position.set(-13.15, 2.62, pz);
+      cap.receiveShadow = true;
 
-      const beacon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.13, 12, 10),
-        new THREE.MeshStandardMaterial({
-          color: 0xfff5d4,
-          emissive: 0xffb338,
-          emissiveIntensity: 3.1,
-          roughness: 0.14,
-        })
-      );
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), beaconMat);
       beacon.position.set(-13.15, 2.8, pz);
       facadeGroup.add(plinth, pillar, cap, beacon);
     }
 
     // Overhead checkpoint gantry beam + illuminated mountain-road sign facing east toward town!
-    const gantry = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.24, 2.95, 2, 0.03), steelDark);
+    const gantry = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.36, 0.24, 2.95, 1, 0.03), 0x28313d), gateVCMatte);
     gantry.position.set(-13.15, 2.48, HOME_GATE_POS.z);
     gantry.castShadow = true;
+    gantry.receiveShadow = true;
 
     const signTex = getCheckpointSignTexture(this.isApoc);
-    const signBack = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.68, 2.42, 2, 0.03), steelDark);
+    const signBack = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.14, 0.68, 2.42, 1, 0.03), 0x28313d), gateVCMatte);
     signBack.position.set(-12.96, 2.52, HOME_GATE_POS.z);
+    signBack.receiveShadow = true;
     const signFace = new THREE.Mesh(
       new THREE.PlaneGeometry(2.3, 0.56),
       new THREE.MeshStandardMaterial({
@@ -863,18 +894,15 @@ export class NeighborhoodDiorama {
     facadeGroup.add(gantry, signBack, signFace);
 
     // Yellow-black striped raising barrier arm pivoted cleanly at north gatepost
-    const barrierHousing = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.68, 0.3, 2, 0.03), mat(0xd99026, 0.4, 0.35));
+    const barrierHousing = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.34, 0.68, 0.3, 1, 0.03), 0xd99026), gateVCMatte);
     barrierHousing.position.set(-13.02, 0.64, HOME_GATE_POS.z - 0.88);
+    barrierHousing.receiveShadow = true;
     const barrierPivot = new THREE.Group();
     barrierPivot.position.set(-12.98, 0.92, HOME_GATE_POS.z - 0.88);
     barrierPivot.rotation.x = -0.42; // Raised at a welcoming angle above the mountain road!
-    const barrierArm = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.1, 2.15, 2, 0.02), hazardMat);
+    const barrierArm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 2.15), hazardMat);
     barrierArm.position.set(0, 0, 1.02);
-    barrierArm.castShadow = true;
-    const armTip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.06, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0xffd275, emissive: 0xff9b38, emissiveIntensity: 2.5 })
-    );
+    const armTip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), beaconMat);
     armTip.position.set(0, 0, 2.08);
     barrierPivot.add(barrierArm, armTip);
     facadeGroup.add(barrierHousing, barrierPivot);
@@ -885,17 +913,14 @@ export class NeighborhoodDiorama {
     facadeGroup.add(gateLight);
 
     // Yellow-black hazard threshold strip
-    const hazardStep = new THREE.Mesh(
-      new RoundedBoxGeometry(0.42, 0.09, 2.1, 2, 0.02),
-      hazardMat
-    );
+    const hazardStep = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 2.1), hazardMat);
     hazardStep.position.set(-12.92, 0.065, HOME_GATE_POS.z);
     hazardStep.receiveShadow = true;
     facadeGroup.add(hazardStep);
 
     // Glowing emerald/amber return pad centered at HOME_GATE_POS (-12.2, 0, 2.9)
     const padBase = new THREE.Mesh(
-      new RoundedBoxGeometry(1.18, 0.08, 1.72, 3, 0.03),
+      optimizeRoundedBox(1.18, 0.08, 1.72, 1, 0.03),
       new THREE.MeshStandardMaterial({
         color: 0x2da662,
         emissive: 0x35e07d,
@@ -907,7 +932,7 @@ export class NeighborhoodDiorama {
     padBase.receiveShadow = true;
 
     const padTrim = new THREE.Mesh(
-      new RoundedBoxGeometry(1.26, 0.04, 1.8, 2, 0.02),
+      new THREE.BoxGeometry(1.26, 0.04, 1.8),
       new THREE.MeshStandardMaterial({
         color: 0xffd275,
         emissive: 0xffae33,
@@ -919,6 +944,9 @@ export class NeighborhoodDiorama {
     facadeGroup.add(padBase, padTrim);
 
     this.scene.add(facadeGroup);
+    // Batch checkpoint parts sharing materials BEFORE registering home_gate raycast targets!
+    mergeStaticSubtree(facadeGroup, { convertToLambert: true });
+    facadeGroup.userData.noMerge = true;
     const target: DistrictInteractiveTarget = { type: 'home_gate', id: 'home_gate' };
     this.registerInteractive(facadeGroup, target, this.homeGateMeshes);
     this.streetInteractiveMeshes.push(...this.homeGateMeshes);
@@ -931,77 +959,84 @@ export class NeighborhoodDiorama {
    */
   private buildWestCliffAndHilltopVista(): void {
     const cliffGroup = new THREE.Group();
+    cliffGroup.name = 'district_west_cliff_vista';
     this.scene.add(cliffGroup);
+
+    const staticCliffGroup = new THREE.Group();
+    staticCliffGroup.name = 'district_static_cliff';
+    cliffGroup.add(staticCliffGroup);
+
+    const cliffSnowGroup = new THREE.Group();
+    cliffSnowGroup.name = 'district_cliff_snow';
+    cliffGroup.add(cliffSnowGroup);
+    this.cliffSnowGroup = cliffSnowGroup;
+
+    const cliffVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const cliffVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.65 });
 
     // Extend dark diorama base pedestal cleanly beneath the west cliff massif
     const westBase = new THREE.Mesh(
-      new RoundedBoxGeometry(6.3, 0.72, 13.4, 3, 0.09),
-      mat(0x1b232e, 0.86, 0.1)
+      colorizeGeo(optimizeRoundedBox(6.3, 0.72, 13.4, 1, 0.09), 0x1b232e),
+      cliffVCMatte
     );
     westBase.position.set(-16.85, -0.38, -0.1);
     westBase.receiveShadow = true;
     const westTrim = new THREE.Mesh(
-      new RoundedBoxGeometry(6.46, 0.1, 13.56, 2, 0.03),
-      mat(this.isApoc ? 0x263b52 : 0x3a4659, 0.55, 0.35)
+      colorizeGeo(new THREE.BoxGeometry(6.46, 0.1, 13.56), this.isApoc ? 0x263b52 : 0x3a4659),
+      cliffVCMatte
     );
     westTrim.position.set(-16.85, -0.07, -0.1);
-    cliffGroup.add(westBase, westTrim);
+    westTrim.receiveShadow = true;
+    staticCliffGroup.add(westBase, westTrim);
 
-    const rockDark = mat(0x2d3642, 0.88, 0.08);
-    const rockMid = mat(0x3c4756, 0.84, 0.08);
-    const rockLight = mat(0x4b5666, 0.8, 0.06);
-    const mossMat = mat(this.isApoc ? 0x264b3b : 0x386e4c, 0.82, 0.03);
+    const mossHex = this.isApoc ? 0x264b3b : 0x386e4c;
     const snowMat = mat(0xeaf7ff, 0.34, 0.04, { emissive: 0x8cc9f0, emissiveIntensity: 0.25 });
 
-    // 1. Multi-tiered Sculpted Granite Cliff Massif (x ∈ [-19.4, -13.4], z ∈ [-6.4, +5.6], y = 0..+4.7)
-    const rockBlocks: [number, number, number, number, number, number, number, THREE.Material, boolean?][] = [
+    // 1. Multi-tiered Sculpted Granite Cliff Massif (vertex-colored single Lambert batch, castShadow pruned!)
+    const rockBlocks: [number, number, number, number, number, number, number, number, boolean?][] = [
       // Summit core plateau supporting the miniature Hilltop Safe House (top at y = 4.65)
-      [-16.55, 2.32, -1.75, 5.5, 4.65, 6.2, 0, rockMid, false],
-      [-17.15, 2.34, -4.65, 4.4, 4.68, 3.1, 0.04, rockDark, false],
-      [-14.65, 2.3, -4.35, 2.5, 4.6, 3.4, -0.03, rockLight, false],
+      [-16.55, 2.32, -1.75, 5.5, 4.65, 6.2, 0, 0x3c4756, false],
+      [-17.15, 2.34, -4.65, 4.4, 4.68, 3.1, 0.04, 0x2d3642, false],
+      [-14.65, 2.3, -4.35, 2.5, 4.6, 3.4, -0.03, 0x4b5666, false],
       // Jagged cliff strata buttresses facing east toward Supermarket & south toward town street
-      [-13.9, 1.85, -2.55, 1.85, 3.7, 3.8, 0.06, rockDark, true],
-      [-13.55, 1.35, -4.65, 1.75, 2.7, 2.8, -0.08, rockMid, true],
-      [-12.45, 0.72, -3.55, 2.35, 1.44, 4.3, 0.04, rockLight, true],
-      [-11.35, 0.32, -4.15, 2.15, 0.64, 3.4, -0.05, rockMid, false],
-      [-11.65, 0.38, -0.75, 2.25, 0.76, 3.1, 0.06, rockDark, false],
-      [-13.95, 1.4, 0.55, 1.75, 2.8, 2.1, -0.07, rockMid, true],
+      [-13.9, 1.85, -2.55, 1.85, 3.7, 3.8, 0.06, 0x2d3642, true],
+      [-13.55, 1.35, -4.65, 1.75, 2.7, 2.8, -0.08, 0x3c4756, true],
+      [-12.45, 0.72, -3.55, 2.35, 1.44, 4.3, 0.04, 0x4b5666, true],
+      [-11.35, 0.32, -4.15, 2.15, 0.64, 3.4, -0.05, 0x3c4756, false],
+      [-11.65, 0.38, -0.75, 2.25, 0.76, 3.1, 0.06, 0x2d3642, false],
+      [-13.95, 1.4, 0.55, 1.75, 2.8, 2.1, -0.07, 0x3c4756, true],
       // South-west stepped cliff crags cradling the ascending switchback road
-      [-17.7, 1.12, 2.05, 3.3, 2.24, 3.4, 0.03, rockDark, false],
-      [-16.2, 1.42, 3.85, 3.8, 2.84, 2.7, -0.06, rockMid, true],
-      [-18.25, 0.78, 4.45, 2.35, 1.56, 2.3, 0.08, rockLight, true],
-      [-14.9, 0.56, 4.55, 2.1, 1.12, 1.85, -0.05, rockDark, false],
+      [-17.7, 1.12, 2.05, 3.3, 2.24, 3.4, 0.03, 0x2d3642, false],
+      [-16.2, 1.42, 3.85, 3.8, 2.84, 2.7, -0.06, 0x3c4756, true],
+      [-18.25, 0.78, 4.45, 2.35, 1.56, 2.3, 0.08, 0x4b5666, true],
+      [-14.9, 0.56, 4.55, 2.1, 1.12, 1.85, -0.05, 0x2d3642, false],
     ];
 
-    for (const [bx, by, bz, bw, bh, bd, ry, bMat, addSnowCap] of rockBlocks) {
-      const block = new THREE.Mesh(new RoundedBoxGeometry(bw, bh, bd, 2, 0.14), bMat);
+    for (const [bx, by, bz, bw, bh, bd, ry, bHex, addSnowCap] of rockBlocks) {
+      const block = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(bw, bh, bd, 1, 0.14), bHex), cliffVCMatte);
       block.position.set(bx, by, bz);
       block.rotation.y = ry;
-      block.castShadow = true;
       block.receiveShadow = true;
-      cliffGroup.add(block);
+      staticCliffGroup.add(block);
 
       // Subtle mossy alpine cap on exposed ledges
       if (addSnowCap) {
-        const moss = new THREE.Mesh(new RoundedBoxGeometry(bw * 0.88, 0.12, bd * 0.88, 2, 0.04), mossMat);
+        const moss = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(bw * 0.88, 0.12, bd * 0.88, 1, 0.04), mossHex), cliffVCMatte);
         moss.position.set(bx, by + bh / 2 + 0.03, bz);
         moss.rotation.y = ry;
         moss.receiveShadow = true;
-        cliffGroup.add(moss);
+        staticCliffGroup.add(moss);
 
-        const snowCap = new THREE.Mesh(new RoundedBoxGeometry(bw * 0.9, 0.14, bd * 0.9, 2, 0.05), snowMat);
+        const snowCap = new THREE.Mesh(optimizeRoundedBox(bw * 0.9, 0.14, bd * 0.9, 1, 0.05), snowMat);
         snowCap.position.set(bx, by + bh / 2 + 0.07, bz);
         snowCap.rotation.y = ry;
-        snowCap.visible = false;
-        cliffGroup.add(snowCap);
-        this.cliffSnowMeshes.push(snowCap);
+        cliffSnowGroup.add(snowCap);
       }
     }
 
     // 2. Paved Ascending Switchback Mountain Road Ramp (x = -13.0 -> -17.5, y = 0 -> +4.4)
-    const roadAsphaltMat = mat(this.isApoc ? 0x1c2530 : 0x2d3642, this.isApoc ? 0.34 : 0.72, 0.08);
-    const dashMat = mat(this.isApoc ? 0xb59138 : 0xf2c144, 0.55);
-    const railMat = mat(0xc2d0dc, 0.32, 0.72);
+    const roadAsphaltHex = this.isApoc ? 0x1c2530 : 0x2d3642;
+    const dashHex = this.isApoc ? 0xb59138 : 0xf2c144;
     const markerGlowMat = new THREE.MeshStandardMaterial({
       color: 0xfff0cc,
       emissive: 0xffb338,
@@ -1020,39 +1055,41 @@ export class NeighborhoodDiorama {
       segGroup.rotation.y = Math.atan2(delta.x, delta.z);
       segGroup.rotation.x = -Math.atan2(delta.y, Math.max(0.01, horizLen));
 
-      const deck = new THREE.Mesh(new RoundedBoxGeometry(width, 0.16, length + 0.25, 2, 0.03), roadAsphaltMat);
+      const deck = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(width, 0.16, length + 0.25, 1, 0.03), roadAsphaltHex), cliffVCMatte);
       deck.receiveShadow = true;
-      deck.castShadow = true;
       segGroup.add(deck);
 
       // Dashed yellow center road markings
       const dashCount = Math.max(2, Math.floor(length / 0.78));
       for (let i = 0; i < dashCount; i++) {
         const t = (i + 0.5) / dashCount - 0.5;
-        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.34), dashMat);
+        const dash = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.09, 0.02, 0.34), dashHex), cliffVCMatte);
         dash.position.set(0, 0.086, t * length);
+        dash.receiveShadow = true;
         segGroup.add(dash);
       }
 
-      // Silver steel guardrails + glowing amber road marker posts along edges
+      // Silver steel guardrails + glowing amber road marker posts along edges (castShadow pruned)
       for (const side of [-1, 1]) {
-        const rail = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.07, length + 0.1, 2, 0.015), railMat);
+        const rail = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.06, 0.07, length + 0.1), 0xc2d0dc), cliffVCMetal);
         rail.position.set(side * (width / 2 - 0.08), 0.26, 0);
+        rail.receiveShadow = true;
         segGroup.add(rail);
         for (let m = 0; m < markers; m++) {
           const mt = markers === 1 ? 0 : m / (markers - 1) - 0.5;
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 8), railMat);
+          const post = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.03, 0.035, 0.34, 6), 0xc2d0dc), cliffVCMetal);
           post.position.set(side * (width / 2 - 0.08), 0.18, mt * (length - 0.4));
+          post.receiveShadow = true;
           segGroup.add(post);
           if (side === -1) {
-            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), markerGlowMat);
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), markerGlowMat);
             bulb.position.set(side * (width / 2 - 0.08), 0.38, mt * (length - 0.4));
             segGroup.add(bulb);
           }
         }
       }
 
-      cliffGroup.add(segGroup);
+      staticCliffGroup.add(segGroup);
     };
 
     // Lower entry apron directly behind checkpoint gate
@@ -1061,25 +1098,20 @@ export class NeighborhoodDiorama {
     addRoadSegment(new THREE.Vector3(-14.1, 0.2, 2.86), new THREE.Vector3(-17.35, 2.26, 2.42), 1.48, 3);
 
     // Mid-cliff hairpin turnout landing terrace
-    const hairpinPad = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.24, 0.22, 18), roadAsphaltMat);
+    const hairpinPad = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(1.12, 1.24, 0.22, 14), roadAsphaltHex), cliffVCMatte);
     hairpinPad.position.set(-17.72, 2.22, 1.75);
     hairpinPad.receiveShadow = true;
-    hairpinPad.castShadow = true;
-    const hairpinBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), markerGlowMat);
+    const hairpinBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), markerGlowMat);
     hairpinBeacon.position.set(-18.52, 2.68, 1.75);
-    const hairpinPost = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.42, 8), railMat);
+    const hairpinPost = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.42, 6), 0xc2d0dc), cliffVCMetal);
     hairpinPost.position.set(-18.52, 2.46, 1.75);
-    cliffGroup.add(hairpinPad, hairpinPost, hairpinBeacon);
+    hairpinPost.receiveShadow = true;
+    staticCliffGroup.add(hairpinPad, hairpinPost, hairpinBeacon);
 
     // Upper switchback ramp climbing smoothly from hairpin terrace up to the Hilltop Safe House gate!
     addRoadSegment(new THREE.Vector3(-17.48, 2.28, 1.22), new THREE.Vector3(-15.3, 4.52, 0.42), 1.38, 3);
 
-    // 3. 7 Stylized Blind-Box Miniature Pine Trees + Blizzard Snow Caps
-    const trunkMat = mat(0x5c3e29, 0.82);
-    const pineDark = mat(0x1f4f38, 0.72);
-    const pineMid = mat(0x286646, 0.68);
-    const pineTop = mat(0x327a52, 0.65);
-
+    // 3. 7 Stylized Blind-Box Miniature Pine Trees + Blizzard Snow Caps (vertex-colored into single cliff batch!)
     const pineSpecs: [number, number, number, number][] = [
       [-18.85, 4.66, -4.55, 1.08],
       [-14.15, 4.66, -4.35, 0.96],
@@ -1095,79 +1127,114 @@ export class NeighborhoodDiorama {
       tree.position.set(px, py, pz);
       tree.scale.setScalar(scale);
 
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.46, 8), trunkMat);
+      const trunk = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.12, 0.46, 7), 0x5c3e29), cliffVCMatte);
       trunk.position.y = 0.23;
-      const tier1 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.66, 7), pineDark);
+      const tier1 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.46, 0.66, 7), 0x1f4f38), cliffVCMatte);
       tier1.position.y = 0.68;
-      const tier2 = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.58, 7), pineMid);
+      const tier2 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.36, 0.58, 7), 0x286646), cliffVCMatte);
       tier2.position.y = 1.06;
-      const tier3 = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.48, 7), pineTop);
+      const tier3 = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.24, 0.48, 7), 0x327a52), cliffVCMatte);
       tier3.position.y = 1.4;
-
-      // Blizzard snow cap cone overlay
-      const snowCone = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.36, 7), snowMat);
-      snowCone.position.y = 1.5;
-      snowCone.visible = false;
-      this.cliffSnowMeshes.push(snowCone);
-
-      tree.add(trunk, tier1, tier2, tier3, snowCone);
-      // Distant west cliff backdrop pines: skip shadow casting to keep the 2048px shadow map lean
+      tree.add(trunk, tier1, tier2, tier3);
       tree.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           o.castShadow = false;
           o.receiveShadow = true;
         }
       });
-      cliffGroup.add(tree);
+      staticCliffGroup.add(tree);
+
+      // Blizzard snow cap cone overlay placed in merged snow batch group
+      const snowCone = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.36, 7), snowMat);
+      snowCone.position.set(px, py + 1.5 * scale, pz);
+      snowCone.scale.setScalar(scale);
+      snowCone.receiveShadow = true;
+      cliffSnowGroup.add(snowCone);
     }
 
     // 4. Glowing Miniature Hilltop Safe House Vista perched atop the cliff (x = -16.5, y = +4.65, z = -1.6)
-    this.buildHilltopFortressVista(cliffGroup, mossMat, snowMat);
+    this.buildHilltopFortressVista(cliffGroup, staticCliffGroup, cliffSnowGroup, cliffVCMatte, cliffVCMetal, mossHex, snowMat);
+
+    // Batch ALL static cliff granite, switchback road, pines & hilltop static structure (~115 meshes -> ~4 calls!)
+    mergeStaticSubtree(staticCliffGroup, { convertToLambert: true });
+
+    // Batch ALL 16 blizzard snow-cap meshes into 1 SINGLE Draw Call, hidden until blizzard!
+    mergeStaticSubtree(cliffSnowGroup, { convertToLambert: true });
+    cliffSnowGroup.userData.noMerge = true;
+    cliffSnowGroup.visible = false;
   }
 
   private buildHilltopFortressVista(
     parent: THREE.Group,
-    mossMat: THREE.MeshStandardMaterial,
+    staticCliffGroup: THREE.Group,
+    cliffSnowGroup: THREE.Group,
+    cliffVCMatte: THREE.MeshLambertMaterial,
+    cliffVCMetal: THREE.MeshStandardMaterial,
+    mossHex: number,
     snowMat: THREE.MeshStandardMaterial
   ): void {
-    const summit = new THREE.Group();
-    summit.position.set(-16.5, 4.65, -1.6);
-    parent.add(summit);
+    const summitOrigin = new THREE.Vector3(-16.5, 4.65, -1.6);
+
+    const summitStatic = new THREE.Group();
+    summitStatic.position.copy(summitOrigin);
+    staticCliffGroup.add(summitStatic);
+
+    const summitSnowSub = new THREE.Group();
+    summitSnowSub.position.copy(summitOrigin);
+    cliffSnowGroup.add(summitSnowSub);
+
+    const summitDynamic = new THREE.Group();
+    summitDynamic.position.copy(summitOrigin);
+    summitDynamic.userData.noMerge = true;
+    parent.add(summitDynamic);
+
+    // Separate batch group for dynamically mutated emissive materials (convertToLambert: false preserves references!)
+    const hilltopEmissiveGroup = new THREE.Group();
+    hilltopEmissiveGroup.position.copy(summitOrigin);
+    parent.add(hilltopEmissiveGroup);
 
     // Alpine grassy compound plateau + blizzard snow blanket
-    const grassPad = new THREE.Mesh(new RoundedBoxGeometry(4.85, 0.14, 4.55, 2, 0.04), mossMat);
+    const grassPad = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(4.85, 0.14, 4.55, 1, 0.04), mossHex), cliffVCMatte);
     grassPad.position.y = 0.05;
     grassPad.receiveShadow = true;
-    const summitSnow = new THREE.Mesh(new RoundedBoxGeometry(4.78, 0.09, 4.48, 2, 0.03), snowMat);
+    const summitSnow = new THREE.Mesh(optimizeRoundedBox(4.78, 0.09, 4.48, 1, 0.03), snowMat);
     summitSnow.position.y = 0.11;
-    summitSnow.visible = false;
-    this.cliffSnowMeshes.push(summitSnow);
-    summit.add(grassPad, summitSnow);
+    summitStatic.add(grassPad);
+    summitSnowSub.add(summitSnow);
 
     // Compact ~0.42-scale iconic silhouette of YOUR OWN 3A Safe House!
-    const house = new THREE.Group();
-    house.position.set(-0.22, 0.12, -0.22);
-    summit.add(house);
+    const houseStatic = new THREE.Group();
+    houseStatic.position.set(-0.22, 0.12, -0.22);
+    summitStatic.add(houseStatic);
 
-    const concreteBody = mat(0x9ca5b0, 0.72, 0.08);
+    const houseEmissive = new THREE.Group();
+    houseEmissive.position.set(-0.22, 0.12, -0.22);
+    hilltopEmissiveGroup.add(houseEmissive);
+
+    const houseSnowSub = new THREE.Group();
+    houseSnowSub.position.set(-0.22, 0.12, -0.22);
+    summitSnowSub.add(houseSnowSub);
+
     const roofTrim = mat(0x2d3744, 0.48, 0.45);
-    const oakTrim = mat(0x8c5f38, 0.56, 0.05);
 
     // 1F Living Lounge & Armored Bunker Body
-    const mainBody = new THREE.Mesh(new RoundedBoxGeometry(2.85, 1.05, 1.95, 3, 0.06), concreteBody);
+    const mainBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(2.85, 1.05, 1.95, 1, 0.06), 0x9ca5b0), cliffVCMatte);
     mainBody.position.y = 0.52;
     mainBody.castShadow = true;
     mainBody.receiveShadow = true;
-    const roofCap = new THREE.Mesh(new RoundedBoxGeometry(2.96, 0.14, 2.06, 2, 0.03), roofTrim);
+    const roofCap = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.96, 0.14, 2.06), 0x2d3744), cliffVCMetal);
     roofCap.position.y = 1.08;
-    const woodBase = new THREE.Mesh(new RoundedBoxGeometry(2.92, 0.18, 2.02, 2, 0.03), oakTrim);
+    roofCap.receiveShadow = true;
+    const woodBase = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.92, 0.18, 2.02), 0x8c5f38), cliffVCMatte);
     woodBase.position.y = 0.12;
-    house.add(mainBody, roofCap, woodBase);
+    woodBase.receiveShadow = true;
+    houseStatic.add(mainBody, roofCap, woodBase);
 
     // Mini armored entrance door on south-east wing
-    const miniDoor = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.74, 0.08, 2, 0.02), mat(0x3a4757, 0.35, 0.72));
+    const miniDoor = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.46, 0.74, 0.08), 0x3a4757), cliffVCMetal);
     miniDoor.position.set(0.95, 0.44, 0.98);
-    house.add(miniDoor);
+    miniDoor.receiveShadow = true;
+    houseStatic.add(miniDoor);
 
     // Warm Amber Glowing 1F Living Lounge Panoramic Windows (emissive: 0xffba52, blazing in blackout!)
     const warmWindowMat = new THREE.MeshStandardMaterial({
@@ -1176,13 +1243,14 @@ export class NeighborhoodDiorama {
       emissiveIntensity: 2.65,
       roughness: 0.16,
     });
+    warmWindowMat.userData.noDedupe = true;
     this.hilltopWarmMats.push(warmWindowMat);
 
-    const southWin = new THREE.Mesh(new RoundedBoxGeometry(1.42, 0.5, 0.06, 2, 0.02), warmWindowMat);
+    const southWin = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.5, 0.06), warmWindowMat);
     southWin.position.set(-0.32, 0.58, 0.98);
-    const eastWin = new THREE.Mesh(new RoundedBoxGeometry(0.06, 0.52, 1.24, 2, 0.02), warmWindowMat);
+    const eastWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 1.24), warmWindowMat);
     eastWin.position.set(1.43, 0.58, -0.05);
-    house.add(southWin, eastWin);
+    houseEmissive.add(southWin, eastWin);
 
     // Fairy-Light Eaves Rim glowing warmly along the 1F roofline!
     const fairyMat = new THREE.MeshStandardMaterial({
@@ -1190,24 +1258,26 @@ export class NeighborhoodDiorama {
       emissive: 0xffcf66,
       emissiveIntensity: 3.1,
     });
+    fairyMat.userData.noDedupe = true;
     this.hilltopWarmMats.push(fairyMat);
-    const bulbGeo = new THREE.SphereGeometry(0.048, 8, 6);
+    const bulbGeo = new THREE.SphereGeometry(0.048, 6, 5);
     for (let i = 0; i < 6; i++) {
       const fx = -1.25 + i * 0.5;
       const b = new THREE.Mesh(bulbGeo, fairyMat);
       b.position.set(fx, 1.0, 1.06);
-      house.add(b);
+      houseEmissive.add(b);
     }
     for (let i = 0; i < 4; i++) {
       const fz = -0.75 + i * 0.5;
       const b = new THREE.Mesh(bulbGeo, fairyMat);
       b.position.set(1.5, 1.0, fz);
-      house.add(b);
+      houseEmissive.add(b);
     }
 
     // Raised 2F Glowing Magenta-Violet Glass Hydroponic Greenhouse!
-    const greenFrame = new THREE.Mesh(new RoundedBoxGeometry(1.58, 0.68, 1.18, 2, 0.04), mat(0xebf3fa, 0.3, 0.35));
+    const greenFrame = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.58, 0.68, 1.18, 1, 0.04), 0xebf3fa), cliffVCMatte);
     greenFrame.position.set(-0.46, 1.48, -0.22);
+    greenFrame.receiveShadow = true;
     const greenGlassMat = new THREE.MeshStandardMaterial({
       color: 0xf7d4ff,
       emissive: 0xe066ff,
@@ -1216,19 +1286,21 @@ export class NeighborhoodDiorama {
       opacity: 0.78,
       roughness: 0.14,
     });
+    greenGlassMat.userData.noDedupe = true;
     this.hilltopWarmMats.push(greenGlassMat);
-    const greenGlass = new THREE.Mesh(new RoundedBoxGeometry(1.48, 0.56, 1.08, 2, 0.03), greenGlassMat);
+    const greenGlass = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.56, 1.08), greenGlassMat);
     greenGlass.position.set(-0.46, 1.48, -0.22);
-    const greenRidge = new THREE.Mesh(new RoundedBoxGeometry(1.62, 0.1, 0.18, 2, 0.02), mat(0xdde8f2, 0.3, 0.4));
+    const greenRidge = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.62, 0.1, 0.18), 0xdde8f2), cliffVCMatte);
     greenRidge.position.set(-0.46, 1.84, -0.22);
+    greenRidge.receiveShadow = true;
     // Tiny vivid green hydroponic crops visible inside the glowing greenhouse!
     const cropMat = mat(0x5ce86e, 0.45, 0, { emissive: 0x2ab847, emissiveIntensity: 0.8 });
-    const cropBed = new THREE.Mesh(new RoundedBoxGeometry(1.15, 0.16, 0.72, 2, 0.02), cropMat);
+    const cropBed = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.16, 0.72), cropMat);
     cropBed.position.set(-0.46, 1.32, -0.22);
-    house.add(greenFrame, greenGlass, greenRidge, cropBed);
+    houseStatic.add(greenFrame, greenRidge, cropBed);
+    houseEmissive.add(greenGlass);
 
     // Rooftop Tilted Sapphire Solar Panel Array catching the moonlight
-    const pvFrameMat = mat(0xcfdce8, 0.25, 0.78);
     const pvCellMat = new THREE.MeshStandardMaterial({
       color: 0x1a4d8f,
       emissive: 0x2a8cff,
@@ -1240,30 +1312,28 @@ export class NeighborhoodDiorama {
       const panel = new THREE.Group();
       panel.position.set(0.72, 1.24, -0.45 + p * 0.68);
       panel.rotation.x = 0.28;
-      const frame = new THREE.Mesh(new RoundedBoxGeometry(0.78, 0.05, 0.52, 2, 0.015), pvFrameMat);
+      const frame = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.78, 0.05, 0.52), 0xcfdce8), cliffVCMetal);
+      frame.receiveShadow = true;
       const cell = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.058, 0.44), pvCellMat);
       panel.add(frame, cell);
-      house.add(panel);
+      houseStatic.add(panel);
     }
 
     // Snow caps on the miniature hilltop safe house roof & greenhouse ridge (blizzard only!)
-    const houseSnow1 = new THREE.Mesh(new RoundedBoxGeometry(2.92, 0.1, 2.02, 2, 0.03), snowMat);
+    const houseSnow1 = new THREE.Mesh(new THREE.BoxGeometry(2.92, 0.1, 2.02), snowMat);
     houseSnow1.position.set(0, 1.18, 0);
-    houseSnow1.visible = false;
-    const houseSnow2 = new THREE.Mesh(new RoundedBoxGeometry(1.66, 0.12, 1.22, 2, 0.03), snowMat);
+    const houseSnow2 = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.12, 1.22), snowMat);
     houseSnow2.position.set(-0.46, 1.88, -0.22);
-    houseSnow2.visible = false;
-    this.cliffSnowMeshes.push(houseSnow1, houseSnow2);
-    house.add(houseSnow1, houseSnow2);
+    houseSnowSub.add(houseSnow1, houseSnow2);
 
     // 5. Surrounding 360° Glowing Cyan-Blue Electric Perimeter Fence Ring (emissive: 0x4ef2ff)
-    const fencePostMat = mat(0x323d4a, 0.45, 0.68);
     const fenceGlowMat = new THREE.MeshStandardMaterial({
       color: 0xd9fcff,
       emissive: 0x4ef2ff,
       emissiveIntensity: 2.9,
       roughness: 0.14,
     });
+    fenceGlowMat.userData.noDedupe = true;
     this.hilltopFenceMats.push(fenceGlowMat);
 
     const fx = 2.25;
@@ -1283,11 +1353,13 @@ export class NeighborhoodDiorama {
       [0.55, fz],
     ];
     for (const [px, pz] of fencePosts) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 8), fencePostMat);
+      const post = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.7, 6), 0x323d4a), cliffVCMetal);
       post.position.set(px, 0.45, pz);
-      const ins = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), fenceGlowMat);
+      post.receiveShadow = true;
+      const ins = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), fenceGlowMat);
       ins.position.set(px, 0.82, pz);
-      summit.add(post, ins);
+      summitStatic.add(post);
+      hilltopEmissiveGroup.add(ins);
     }
 
     // Twin continuous glowing cyan energized electric wires around all 4 compound sides (gap at summit gate)
@@ -1300,7 +1372,7 @@ export class NeighborhoodDiorama {
       eastWire.position.set(fx, wy, 0);
       const southLeftWire = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.035, 0.035), fenceGlowMat);
       southLeftWire.position.set(-0.85, wy, fz);
-      summit.add(northWire, westWire, eastWire, southLeftWire);
+      hilltopEmissiveGroup.add(northWire, westWire, eastWire, southLeftWire);
     }
 
     // 2 Tiny animated cyan electric pulse orbs zipping smoothly around the hilltop perimeter wire!
@@ -1309,38 +1381,53 @@ export class NeighborhoodDiorama {
       emissive: 0x70f8ff,
       emissiveIntensity: 4.4,
     });
+    pulseMat.userData.noDedupe = true;
     this.hilltopFenceMats.push(pulseMat);
     for (let i = 0; i < 2; i++) {
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), pulseMat);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 6), pulseMat);
       orb.position.set(-fx, 0.78, -fz);
-      summit.add(orb);
+      orb.userData.noMerge = true;
+      summitDynamic.add(orb);
       this.hilltopFencePulses.push({ mesh: orb, t: i * 0.5 });
     }
 
     // 6. Mini Hilltop Guard Watchtower + Gently Sweeping Translucent Amber Searchlight Cone!
-    const tower = new THREE.Group();
-    tower.position.set(1.92, 0.1, 1.62);
-    summit.add(tower);
+    const towerStatic = new THREE.Group();
+    towerStatic.position.set(1.92, 0.1, 1.62);
+    summitStatic.add(towerStatic);
+
+    const towerEmissive = new THREE.Group();
+    towerEmissive.position.set(1.92, 0.1, 1.62);
+    hilltopEmissiveGroup.add(towerEmissive);
 
     for (const lx of [-0.22, 0.22]) {
       for (const lz of [-0.22, 0.22]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 1.38, 6), fencePostMat);
+        const leg = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.025, 0.035, 1.38, 6), 0x323d4a), cliffVCMetal);
         leg.position.set(lx, 0.69, lz);
-        tower.add(leg);
+        leg.receiveShadow = true;
+        towerStatic.add(leg);
       }
     }
-    const booth = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.52, 0.68, 2, 0.04), mat(0x3a4654, 0.52, 0.42));
+    const booth = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.68, 0.52, 0.68, 1, 0.04), 0x3a4654), cliffVCMatte);
     booth.position.y = 1.56;
-    const boothRoof = new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.1, 0.8, 2, 0.03), roofTrim);
+    booth.receiveShadow = true;
+    const boothRoof = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.8, 0.1, 0.8), 0x2d3744), cliffVCMetal);
     boothRoof.position.y = 1.86;
-    const boothGlow = new THREE.Mesh(new RoundedBoxGeometry(0.71, 0.18, 0.71, 2, 0.015), warmWindowMat);
+    boothRoof.receiveShadow = true;
+    const boothGlow = new THREE.Mesh(new THREE.BoxGeometry(0.71, 0.18, 0.71), warmWindowMat);
     boothGlow.position.y = 1.58;
-    tower.add(booth, boothRoof, boothGlow);
+    towerStatic.add(booth, boothRoof);
+    towerEmissive.add(boothGlow);
+
+    // Batch all static hilltop glowing windows, fairy lights & cyan fence wires preserving exact mutated material refs!
+    mergeStaticSubtree(hilltopEmissiveGroup, { convertToLambert: false });
+    hilltopEmissiveGroup.userData.noMerge = true;
 
     // Sweeping Searchlight Pivot mounted under the watchtower eaves, angled down-east over the cliff & road!
     const pivot = new THREE.Group();
-    pivot.position.set(0.18, 1.46, 0.22);
-    tower.add(pivot);
+    pivot.position.set(1.92 + 0.18, 0.1 + 1.46, 1.62 + 0.22);
+    pivot.userData.noMerge = true;
+    summitDynamic.add(pivot);
     this.hilltopSearchlightPivot = pivot;
 
     const headGroup = new THREE.Group();
@@ -1349,10 +1436,10 @@ export class NeighborhoodDiorama {
     headGroup.rotation.x = 0.58; // Angled downward toward the switchback road & cliff slope!
     pivot.add(headGroup);
 
-    const lampHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.22, 10), roofTrim);
+    const lampHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.22, 8), roofTrim);
     lampHousing.rotation.x = Math.PI / 2;
     const lampLens = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 10, 8),
+      new THREE.SphereGeometry(0.1, 8, 6),
       new THREE.MeshStandardMaterial({
         color: 0xfff8dc,
         emissive: 0xffcc66,
@@ -1375,7 +1462,7 @@ export class NeighborhoodDiorama {
     });
 
     const coneLen = 4.8;
-    const coneGeo = new THREE.ConeGeometry(1.12, coneLen, 20, 1, true);
+    const coneGeo = new THREE.ConeGeometry(1.12, coneLen, 16, 1, true);
     coneGeo.translate(0, -coneLen / 2, 0);
     coneGeo.rotateX(-Math.PI / 2);
     const coneMat = new THREE.MeshBasicMaterial({
@@ -1387,6 +1474,7 @@ export class NeighborhoodDiorama {
       depthWrite: false,
       side: THREE.FrontSide,
     });
+    coneMat.userData.noDedupe = true;
     this.hilltopSearchlightConeMat = coneMat;
     const coneMesh = new THREE.Mesh(coneGeo, coneMat);
     coneMesh.position.set(0, 0, 0.11);
@@ -1396,10 +1484,9 @@ export class NeighborhoodDiorama {
   private syncHilltopVistaWeather(mode: WeatherVisualMode): void {
     this.lastHilltopWeatherMode = mode;
 
-    // 1. Blizzard snow caps across west cliff ledges, 7 pine trees & hilltop roof!
-    const isBlizzard = mode === 'blizzard';
-    for (const m of this.cliffSnowMeshes) {
-      m.visible = isBlizzard;
+    // 1. Single merged blizzard snow-cap batch across west cliff ledges, 7 pine trees & hilltop roof!
+    if (this.cliffSnowGroup) {
+      this.cliffSnowGroup.visible = mode === 'blizzard';
     }
 
     // 2. Blackout dramatic contrast: valley streetlamps go dark while Hilltop Safe House & Cyan Fence blaze!
@@ -1417,25 +1504,34 @@ export class NeighborhoodDiorama {
     }
   }
 
-  private buildStreetLampsAndProps(): void {
+  private buildStreetLampsAndProps(staticStreetGroup: THREE.Group): void {
     // 4 Glowing Retro Streetlamps along the sidewalk curb (z = 3.28)
+    // Static poles/hoods batch into staticStreetGroup; dynamic glowing globes + PointLights stay unmerged!
     const lampXs = [-10.2, -1.5, 5.9, 13.35];
     const poleMat = mat(0x28323e, 0.42, 0.68);
     const lampHex = this.isApoc ? 0x62d0ff : 0xffca75;
     const globeColor = this.isApoc ? 0xd9f6ff : 0xfff5db;
 
     lampXs.forEach((lx) => {
-      const lamp = new THREE.Group();
-      lamp.position.set(lx, 0.05, 3.28);
+      const lampStatic = new THREE.Group();
+      lampStatic.position.set(lx, 0.05, 3.28);
 
-      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.38, 10), poleMat);
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.38, 8), poleMat);
       pedestal.position.y = 0.19;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 3.15, 10), poleMat);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 3.15, 8), poleMat);
       post.position.y = 1.85;
-      const arm = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.1, 0.62, 2, 0.02), poleMat);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.62), poleMat);
       arm.position.set(0, 3.4, 0.24);
-      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 12), poleMat);
+      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 10), poleMat);
       hood.position.set(0, 3.36, 0.46);
+      lampStatic.add(pedestal, post, arm, hood);
+      lampStatic.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = false;
+          o.receiveShadow = true;
+        }
+      });
+      staticStreetGroup.add(lampStatic);
 
       const bulbMat = new THREE.MeshStandardMaterial({
         color: globeColor,
@@ -1443,30 +1539,24 @@ export class NeighborhoodDiorama {
         emissiveIntensity: this.isApoc ? 2.5 : 2.9,
         roughness: 0.14,
       });
-      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 12), bulbMat);
-      globe.position.set(0, 3.22, 0.46);
+      bulbMat.userData.noDedupe = true;
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), bulbMat);
+      globe.position.set(lx, 3.27, 3.74);
+      globe.userData.noMerge = true;
 
       const pt = new THREE.PointLight(lampHex, this.isApoc ? 1.85 : 2.35, 9.8, 1.5);
-      pt.position.set(0, 3.05, 0.52);
+      pt.position.set(lx, 3.1, 3.8);
 
       this.streetLights.push(pt);
       this.streetBulbMats.push(bulbMat);
-
-      lamp.add(pedestal, post, arm, hood, globe, pt);
-      lamp.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
-          o.receiveShadow = true;
-        }
-      });
-      this.scene.add(lamp);
+      this.scene.add(globe, pt);
     });
 
-    // Cozy Street Props tucked neatly against storefront edges (zero doorway blockage!)
+    // Cozy Street Props tucked neatly against storefront edges (vertex-colored into single matte street batch!)
+    const propVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+
     // 1. Curb planters with rounded stylized bushes
-    const planterMat = mat(0x7c5439, 0.72);
-    const bushMat = mat(this.isApoc ? 0x2d694c : 0x45a856, 0.62);
-    const flowerMat = mat(0xffc94d, 0.4);
+    const bushHex = this.isApoc ? 0x2d694c : 0x45a856;
     for (const [px, pz] of [
       [-9.35, 1.66],
       [-2.32, 1.66],
@@ -1475,33 +1565,33 @@ export class NeighborhoodDiorama {
     ]) {
       const p = new THREE.Group();
       p.position.set(px, 0.06, pz);
-      const box = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.34, 0.42, 3, 0.04), planterMat);
+      const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.56, 0.34, 0.42, 1, 0.04), 0x7c5439), propVCMatte);
       box.position.y = 0.17;
-      const bush = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), bushMat);
+      const bush = new THREE.Mesh(colorizeGeo(new THREE.SphereGeometry(0.24, 10, 8), bushHex), propVCMatte);
       bush.scale.set(1.15, 0.9, 0.95);
       bush.position.y = 0.42;
       p.add(box, bush);
       if (!this.isApoc) {
-        const fl = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), flowerMat);
+        const fl = new THREE.Mesh(colorizeGeo(new THREE.SphereGeometry(0.055, 6, 5), 0xffc94d), propVCMatte);
         fl.position.set(0.08, 0.56, 0.12);
         p.add(fl);
       }
       p.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
+          o.castShadow = false;
           o.receiveShadow = true;
         }
       });
-      this.scene.add(p);
+      staticStreetGroup.add(p);
     }
 
     // 2. Retro Glowing Drink Vending Machine outside Supermarket west storefront (x = -8.35, z = 1.68)
     const vend = new THREE.Group();
     vend.position.set(-8.35, 0.06, 1.68);
-    const vendBody = new THREE.Mesh(new RoundedBoxGeometry(0.84, 1.48, 0.52, 3, 0.05), mat(0xd43838, 0.34, 0.24));
+    const vendBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.84, 1.48, 0.52, 1, 0.05), 0xd43838), propVCMatte);
     vendBody.position.y = 0.74;
     const vendGlass = new THREE.Mesh(
-      new RoundedBoxGeometry(0.62, 0.78, 0.06, 2, 0.02),
+      new THREE.BoxGeometry(0.62, 0.78, 0.06),
       new THREE.MeshStandardMaterial({
         color: 0xe6f8ff,
         emissive: this.isApoc ? 0x52c8ff : 0xffdf99,
@@ -1510,57 +1600,55 @@ export class NeighborhoodDiorama {
       })
     );
     vendGlass.position.set(0, 0.95, 0.25);
-    const vendSlot = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.22, 0.06, 2, 0.02), mat(0x222933, 0.4, 0.5));
+    const vendSlot = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.56, 0.22, 0.06), 0x222933), propVCMatte);
     vendSlot.position.set(0, 0.28, 0.25);
     vend.add(vendBody, vendGlass, vendSlot);
     vend.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = false;
         o.receiveShadow = true;
       }
     });
-    this.scene.add(vend);
+    staticStreetGroup.add(vend);
 
     // 3. Cozy Street Bench outside Pharmacy east wall (x = 4.18, z = 1.72)
     const bench = new THREE.Group();
     bench.position.set(4.18, 0.06, 1.72);
-    const wood = mat(0x9b6b42, 0.58);
-    const iron = mat(0x2d3640, 0.45, 0.65);
-    const seat = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.09, 0.38, 2, 0.02), wood);
+    const seat = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.12, 0.09, 0.38), 0x9b6b42), propVCMatte);
     seat.position.y = 0.34;
-    const back = new THREE.Mesh(new RoundedBoxGeometry(1.12, 0.34, 0.07, 2, 0.02), wood);
+    const back = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.12, 0.34, 0.07), 0x9b6b42), propVCMatte);
     back.position.set(0, 0.56, -0.16);
     for (const bx of [-0.46, 0.46]) {
-      const leg = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.34, 0.34, 2, 0.02), iron);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.34), poleMat);
       leg.position.set(bx, 0.17, 0);
       bench.add(leg);
     }
     bench.add(seat, back);
     bench.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = false;
         o.receiveShadow = true;
       }
     });
-    this.scene.add(bench);
+    staticStreetGroup.add(bench);
 
-    // 4. Stacked Paint Drums & Timber Pallet outside Hardware Store (x = 12.6, z = 1.74)
+    // 4. Stacked Paint Drums outside Hardware Store (x = 12.6, z = 1.74)
     const drumGroup = new THREE.Group();
     drumGroup.position.set(12.6, 0.06, 1.74);
-    const drum1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.52, 14), mat(0xe87b2c, 0.36, 0.32));
+    const drum1 = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.52, 10), 0xe87b2c), propVCMatte);
     drum1.position.set(-0.22, 0.26, 0);
-    const drum2 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.52, 14), mat(0x3a7bc8, 0.36, 0.32));
+    const drum2 = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.22, 0.22, 0.52, 10), 0x3a7bc8), propVCMatte);
     drum2.position.set(0.22, 0.26, 0.06);
-    const drumTop = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.36, 14), mat(0xf2c23a, 0.34, 0.28));
+    const drumTop = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.36, 10), 0xf2c23a), propVCMatte);
     drumTop.position.set(0, 0.68, 0.02);
     drumGroup.add(drum1, drum2, drumTop);
     drumGroup.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = false;
         o.receiveShadow = true;
       }
     });
-    this.scene.add(drumGroup);
+    staticStreetGroup.add(drumGroup);
 
     // 5. Boulevard Weather Puddles (managed live by WeatherController across all 7 modes!)
     for (const [px, pz, rx, rz] of [
@@ -1576,37 +1664,43 @@ export class NeighborhoodDiorama {
         transparent: true,
         opacity: 0.62,
       });
-      const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 20), puddleMat);
+      puddleMat.userData.noDedupe = true;
+      const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 16), puddleMat);
       puddle.rotation.x = -Math.PI / 2;
       puddle.scale.set(rx, rz, 1);
       puddle.position.set(px, 0.028, pz);
       puddle.visible = this.isApoc;
+      puddle.userData.noMerge = true;
       this.scene.add(puddle);
       this.puddleMeshes.push(puddle);
     }
 
-    // 6. Apocalypse Street Storytelling: overturned cart & glowing hazard cones
+    // 6. Apocalypse Street Storytelling: overturned cart & glowing hazard cones (batched into staticStreetGroup!)
     if (this.isApoc) {
-      // Overturned miniature shopping cart on the boulevard
       const { group: overturnedCart } = createToyShoppingCart();
       overturnedCart.position.set(-0.85, 0.24, 5.35);
       overturnedCart.rotation.set(0.25, 0.8, 1.45);
-      this.scene.add(overturnedCart);
+      overturnedCart.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = false;
+          o.receiveShadow = true;
+        }
+      });
+      staticStreetGroup.add(overturnedCart);
 
       // Orange traffic cones along far boulevard curb
-      const coneMat = mat(0xff6b26, 0.42);
       const bandMat = mat(0xfff6e0, 0.3, 0, { emissive: 0xffd27d, emissiveIntensity: 0.6 });
       for (const [cx, cz] of [
         [-12.2, 5.7],
         [2.6, 5.8],
         [12.8, 5.6],
       ]) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.44, 10), coneMat);
+        const cone = new THREE.Mesh(colorizeGeo(new THREE.ConeGeometry(0.16, 0.44, 8), 0xff6b26), propVCMatte);
         cone.position.set(cx, 0.24, cz);
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.115, 0.1, 10), bandMat);
+        cone.receiveShadow = true;
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.115, 0.1, 8), bandMat);
         band.position.set(cx, 0.26, cz);
-        cone.castShadow = true;
-        this.scene.add(cone, band);
+        staticStreetGroup.add(cone, band);
       }
     }
   }
@@ -1619,8 +1713,22 @@ export class NeighborhoodDiorama {
 
   private buildShopBuilding(def: ShopBuildingDef): void {
     const root = new THREE.Group();
+    root.name = `shop_${def.id}`;
     root.position.set(def.centerX, 0, def.centerZ);
     this.scene.add(root);
+
+    // Always-visible exterior shell (outer walls, floor visible through doorway, glowing welcome step)
+    const shopShellGroup = new THREE.Group();
+    shopShellGroup.name = `shop_shell_${def.id}`;
+    root.add(shopShellGroup);
+
+    // Interior-only details (hidden while roof is opaque & closed to eliminate ~90 occluded Draw Calls!)
+    const interiorGroup = new THREE.Group();
+    interiorGroup.name = `shop_interior_${def.id}`;
+    root.add(interiorGroup);
+
+    const interiorStaticGroup = new THREE.Group();
+    interiorGroup.add(interiorStaticGroup);
 
     const halfW = def.width / 2;
     const halfD = def.depth / 2;
@@ -1636,7 +1744,7 @@ export class NeighborhoodDiorama {
           ? getPharmacyFloorTexture(this.isApoc)
           : getHardwareFloorTexture(this.isApoc);
     const floorMesh = new THREE.Mesh(
-      new RoundedBoxGeometry(def.width - 0.1, 0.1, def.depth - 0.1, 2, 0.02),
+      new THREE.BoxGeometry(def.width - 0.1, 0.1, def.depth - 0.1),
       new THREE.MeshStandardMaterial({
         map: floorTex,
         roughness: this.isApoc ? 0.35 : 0.45,
@@ -1644,11 +1752,11 @@ export class NeighborhoodDiorama {
     );
     floorMesh.position.y = 0.0;
     floorMesh.receiveShadow = true;
-    root.add(floorMesh);
+    shopShellGroup.add(floorMesh);
 
     // Glowing threshold welcome strip at the open front doorway (stays visible even when roof lifts!)
     const doorStep = new THREE.Mesh(
-      new RoundedBoxGeometry(def.doorWidth - 0.08, 0.04, 0.44, 2, 0.015),
+      new THREE.BoxGeometry(def.doorWidth - 0.08, 0.04, 0.44),
       new THREE.MeshStandardMaterial({
         color: def.accentColor,
         emissive: def.accentColor,
@@ -1657,20 +1765,20 @@ export class NeighborhoodDiorama {
       })
     );
     doorStep.position.set(def.doorLocalX, 0.055, halfD - 0.05);
-    root.add(doorStep);
+    shopShellGroup.add(doorStep);
 
     // 2. Permanent Back Wall (North) + Side Walls (West & East)
-    const backWall = new THREE.Mesh(new RoundedBoxGeometry(def.width, wallH, 0.24, 2, 0.03), wallMat);
+    const backWall = new THREE.Mesh(optimizeRoundedBox(def.width, wallH, 0.24, 1, 0.03), wallMat);
     backWall.position.set(0, wallH / 2, -halfD + 0.12);
     backWall.castShadow = true;
     backWall.receiveShadow = true;
 
-    const leftWall = new THREE.Mesh(new RoundedBoxGeometry(0.22, wallH, def.depth, 2, 0.03), wallMat);
+    const leftWall = new THREE.Mesh(optimizeRoundedBox(0.22, wallH, def.depth, 1, 0.03), wallMat);
     leftWall.position.set(-halfW + 0.11, wallH / 2, 0);
     leftWall.castShadow = true;
     leftWall.receiveShadow = true;
 
-    const rightWall = new THREE.Mesh(new RoundedBoxGeometry(0.22, wallH, def.depth, 2, 0.03), wallMat);
+    const rightWall = new THREE.Mesh(optimizeRoundedBox(0.22, wallH, def.depth, 1, 0.03), wallMat);
     rightWall.position.set(halfW - 0.11, wallH / 2, 0);
     rightWall.castShadow = true;
     rightWall.receiveShadow = true;
@@ -1679,7 +1787,9 @@ export class NeighborhoodDiorama {
     const accentBand = new THREE.Mesh(new THREE.BoxGeometry(def.width - 0.48, 0.14, 0.05), innerTrimMat);
     accentBand.position.set(0, 2.75, -halfD + 0.26);
 
-    root.add(backWall, leftWall, rightWall, accentBand);
+    shopShellGroup.add(backWall, leftWall, rightWall);
+    interiorStaticGroup.add(accentBand);
+    mergeStaticSubtree(shopShellGroup, { convertToLambert: true });
 
     // 3. Internal Backroom Partition (grouped so it smoothly cuts down to a low 0.65m dwarf wall when shop roof opens!)
     const backroomPartitionGroup = new THREE.Group();
@@ -1688,25 +1798,26 @@ export class NeighborhoodDiorama {
     const partSegW = (def.width - 0.44 - backDoorW) / 2;
     const partMat = mat(def.wallColor, 0.68, 0.08);
 
-    const partLeft = new THREE.Mesh(new RoundedBoxGeometry(partSegW, 2.68, 0.18, 2, 0.02), partMat);
+    const partLeft = new THREE.Mesh(new THREE.BoxGeometry(partSegW, 2.68, 0.18), partMat);
     partLeft.position.set(-backDoorW / 2 - partSegW / 2, 1.34, partLocalZ);
     partLeft.castShadow = false;
     partLeft.receiveShadow = true;
 
-    const partRight = new THREE.Mesh(new RoundedBoxGeometry(partSegW, 2.68, 0.18, 2, 0.02), partMat);
+    const partRight = new THREE.Mesh(new THREE.BoxGeometry(partSegW, 2.68, 0.18), partMat);
     partRight.position.set(backDoorW / 2 + partSegW / 2, 1.34, partLocalZ);
     partRight.castShadow = false;
     partRight.receiveShadow = true;
 
-    const partHeader = new THREE.Mesh(new RoundedBoxGeometry(backDoorW + 0.16, 0.56, 0.2, 2, 0.02), partMat);
+    const partHeader = new THREE.Mesh(new THREE.BoxGeometry(backDoorW + 0.16, 0.56, 0.2), partMat);
     partHeader.position.set(0, 2.4, partLocalZ);
     partHeader.castShadow = false;
+    partHeader.receiveShadow = true;
 
     // Glowing backroom neon header tube
     const backNeonColor =
       def.id === 'supermarket' ? 0x52ccff : def.id === 'pharmacy' ? 0x4df0a0 : 0xff9442;
     const backNeon = new THREE.Mesh(
-      new RoundedBoxGeometry(backDoorW - 0.16, 0.075, 0.09, 2, 0.015),
+      new THREE.BoxGeometry(backDoorW - 0.16, 0.075, 0.09),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         emissive: backNeonColor,
@@ -1716,29 +1827,29 @@ export class NeighborhoodDiorama {
     backNeon.position.set(0, 2.18, partLocalZ + 0.12);
     backroomPartitionGroup.add(partLeft, partRight, partHeader, backNeon);
 
-    // Backroom Security Gate / Shutter (closed pre-apoc, swung open into backroom in apoc!)
+    // Backroom Security Gate / Shutter (closed pre-apoc, swung open into backroom in apoc; preserved unmerged!)
     const gatePivot = new THREE.Group();
     gatePivot.position.set(-backDoorW / 2 + 0.05, 0.05, partLocalZ);
+    gatePivot.userData.noMerge = true;
     const gateFrameMat = mat(0x3a4654, 0.4, 0.68);
-    const gateBar = new THREE.Mesh(new RoundedBoxGeometry(backDoorW - 0.1, 2.02, 0.07, 2, 0.015), gateFrameMat);
+    gateFrameMat.userData.noDedupe = true;
+    const gateBar = new THREE.Mesh(new THREE.BoxGeometry(backDoorW - 0.1, 2.02, 0.07), gateFrameMat);
     gateBar.position.set((backDoorW - 0.1) / 2, 1.01, 0);
 
-    const gateGlass = new THREE.Mesh(
-      new RoundedBoxGeometry(backDoorW - 0.24, 1.82, 0.085, 2, 0.01),
-      new THREE.MeshStandardMaterial({
-        color: this.isApoc ? 0x7effbf : 0xffb36b,
-        transparent: true,
-        opacity: this.isApoc ? 0.26 : 0.48,
-        roughness: 0.2,
-        metalness: 0.08,
-      })
-    );
+    const gateGlassMat = new THREE.MeshStandardMaterial({
+      color: this.isApoc ? 0x7effbf : 0xffb36b,
+      transparent: true,
+      opacity: this.isApoc ? 0.26 : 0.48,
+      roughness: 0.2,
+      metalness: 0.08,
+    });
+    gateGlassMat.userData.noDedupe = true;
+    const gateGlass = new THREE.Mesh(new THREE.BoxGeometry(backDoorW - 0.24, 1.82, 0.085), gateGlassMat);
     gateGlass.position.set((backDoorW - 0.1) / 2, 1.01, 0);
 
-    const gateHazard = new THREE.Mesh(
-      new THREE.BoxGeometry(backDoorW - 0.2, 0.16, 0.095),
-      new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.45 })
-    );
+    const gateHazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.45 });
+    gateHazardMat.userData.noDedupe = true;
+    const gateHazard = new THREE.Mesh(new THREE.BoxGeometry(backDoorW - 0.2, 0.16, 0.095), gateHazardMat);
     gateHazard.position.set((backDoorW - 0.1) / 2, 1.02, 0);
 
     gatePivot.add(gateBar, gateGlass, gateHazard);
@@ -1747,14 +1858,15 @@ export class NeighborhoodDiorama {
       gatePivot.rotation.y = Math.PI * 0.62;
     }
     backroomPartitionGroup.add(gatePivot);
-    root.add(backroomPartitionGroup);
+    interiorGroup.add(backroomPartitionGroup);
+    mergeStaticSubtree(backroomPartitionGroup, { convertToLambert: true });
 
     const doorInteractiveMeshes: THREE.Object3D[] = [];
     const interiorInteractiveMeshes: THREE.Object3D[] = [];
 
     // Backroom Floor Accent Glow Plate
     const backroomZone = new THREE.Mesh(
-      new RoundedBoxGeometry(def.width - 0.68, 0.03, def.depth / 2 - 0.72, 2, 0.015),
+      new THREE.BoxGeometry(def.width - 0.68, 0.03, def.depth / 2 - 0.72),
       new THREE.MeshStandardMaterial({
         color: this.isApoc ? backNeonColor : 0x3b424d,
         emissive: this.isApoc ? backNeonColor : 0x000000,
@@ -1763,10 +1875,12 @@ export class NeighborhoodDiorama {
       })
     );
     backroomZone.position.set(0, 0.052, (partLocalZ - halfD) / 2);
-    root.add(backroomZone);
+    interiorStaticGroup.add(backroomZone);
 
-    // 4. Themed Interior Centerpiece Props per Shop
-    this.buildShopInteriorCenterpiece(def, root, interiorInteractiveMeshes);
+    // 4. Themed Interior Centerpiece Props per Shop (static counters batched into interiorStaticGroup!)
+    this.buildShopInteriorCenterpiece(def, interiorGroup, interiorStaticGroup, interiorInteractiveMeshes);
+    mergeStaticSubtree(interiorStaticGroup, { convertToLambert: true });
+    interiorGroup.visible = false;
 
     // 5. Shop Interior Light Palette (driven by 2 shared scene-level PointLights — ZERO shader recompilations!)
     const frontLightHex =
@@ -1789,7 +1903,10 @@ export class NeighborhoodDiorama {
     });
     root.add(cutawayRoofGroup);
 
-    // Collect every material inside cutawayRoofGroup so reveal animation smoothly fades all parts!
+    // Merge static roof deck, parapet, ribs, facade walls & windows BEFORE collecting cutawayMats & door targets!
+    mergeStaticSubtree(cutawayRoofGroup, { convertToLambert: false });
+
+    // Collect every material inside cutawayRoofGroup AFTER batching so opacity fade animates every merged roof mesh!
     const seenMats = new Set<THREE.Material>();
     const cutawayMats: CutawayMatEntry[] = [];
     cutawayRoofGroup.traverse((child) => {
@@ -1798,6 +1915,7 @@ export class NeighborhoodDiorama {
         for (const m of mats) {
           if (!seenMats.has(m)) {
             seenMats.add(m);
+            m.userData.noDedupe = true;
             const castMat = m as THREE.Material & {
               opacity: number;
               transparent: boolean;
@@ -1813,7 +1931,7 @@ export class NeighborhoodDiorama {
       }
     });
 
-    // Register clickable shop_door on the cutaway facade & signboard
+    // Register clickable shop_door on the batched cutaway facade & signboard
     this.registerInteractive(
       cutawayRoofGroup,
       { type: 'shop_door', id: `door_${def.id}`, shopId: def.id },
@@ -1839,6 +1957,7 @@ export class NeighborhoodDiorama {
       def,
       root,
       cutawayRoofGroup,
+      interiorGroup,
       backroomPartitionGroup,
       cutawayMats,
       interiorLightColors: [frontLightHex, backLightHex],
@@ -1857,21 +1976,24 @@ export class NeighborhoodDiorama {
   private buildShopInteriorCenterpiece(
     def: ShopBuildingDef,
     root: THREE.Group,
+    shopStaticGroup: THREE.Group,
     interiorBucket: THREE.Object3D[]
   ): void {
+    const counterVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+
     if (def.id === 'supermarket') {
-      // Compact Supermarket Checkout Counter tucked against east front wall (localX = +3.1, localZ = +2.85)
+      // Compact Supermarket Checkout Counter tucked against east front wall (batched into shopStaticGroup!)
       const g = new THREE.Group();
       g.position.set(3.05, 0.05, 2.9);
 
-      const counter = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.84, 1.18, 3, 0.04), mat(0x3a4a5e, 0.45, 0.25));
+      const counter = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.76, 0.84, 1.18, 1, 0.04), 0x3a4a5e), counterVCMatte);
       counter.position.y = 0.42;
-      const belt = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.05, 0.94, 2, 0.015), mat(0x20262e, 0.65));
+      const belt = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.46, 0.05, 0.94), 0x20262e), counterVCMatte);
       belt.position.set(-0.08, 0.86, 0);
-      const register = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.28, 0.34, 2, 0.03), mat(0xdde6ee, 0.3, 0.4));
+      const register = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.32, 0.28, 0.34, 1, 0.03), 0xdde6ee), counterVCMatte);
       register.position.set(0.14, 0.98, 0.26);
       const screen = new THREE.Mesh(
-        new RoundedBoxGeometry(0.04, 0.16, 0.24, 2, 0.01),
+        new THREE.BoxGeometry(0.04, 0.16, 0.24),
         new THREE.MeshStandardMaterial({
           color: 0xd8fff0,
           emissive: 0x4df0a0,
@@ -1882,22 +2004,22 @@ export class NeighborhoodDiorama {
       g.add(counter, belt, register, screen);
       g.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
+          o.castShadow = false;
           o.receiveShadow = true;
         }
       });
-      root.add(g);
+      shopStaticGroup.add(g);
     } else if (def.id === 'pharmacy') {
-      // Glass Rx Pharmacist Counter with Glowing Desk Lamp at Front Hall North-Right (localX = +1.65, localZ = +0.45)
+      // Glass Rx Pharmacist Counter with Glowing Desk Lamp (batched into shopStaticGroup!)
       const g = new THREE.Group();
       g.position.set(1.65, 0.05, 0.45);
 
-      const base = new THREE.Mesh(new RoundedBoxGeometry(1.74, 0.94, 0.78, 3, 0.05), mat(0xf0faf6, 0.35, 0.08));
+      const base = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.74, 0.94, 0.78, 1, 0.05), 0xf0faf6), counterVCMatte);
       base.position.y = 0.47;
-      const mintTrim = new THREE.Mesh(new RoundedBoxGeometry(1.78, 0.16, 0.82, 2, 0.02), mat(0x34c78a, 0.32));
+      const mintTrim = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.78, 0.16, 0.82), 0x34c78a), counterVCMatte);
       mintTrim.position.y = 0.96;
       const glassShield = new THREE.Mesh(
-        new RoundedBoxGeometry(1.62, 0.56, 0.06, 2, 0.015),
+        new THREE.BoxGeometry(1.62, 0.56, 0.06),
         new THREE.MeshStandardMaterial({
           color: 0xd9fff0,
           transparent: true,
@@ -1910,7 +2032,7 @@ export class NeighborhoodDiorama {
 
       // Glowing emerald Rx backlit badge on front of counter
       const rxBadge = new THREE.Mesh(
-        new RoundedBoxGeometry(0.68, 0.34, 0.05, 2, 0.02),
+        new THREE.BoxGeometry(0.68, 0.34, 0.05),
         new THREE.MeshStandardMaterial({
           color: 0xe6fff5,
           emissive: 0x4df0a0,
@@ -1920,12 +2042,12 @@ export class NeighborhoodDiorama {
       rxBadge.position.set(0, 0.52, 0.4);
 
       // Warm glowing banker's pharmacy desk lamp on top of counter
-      const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.06, 12), mat(0xd4a442, 0.3, 0.75));
+      const lampBase = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.1, 0.12, 0.06, 10), 0xd4a442), counterVCMatte);
       lampBase.position.set(0.52, 1.07, -0.08);
-      const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.32, 8), mat(0xd4a442, 0.3, 0.75));
+      const lampStem = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.32, 6), 0xd4a442), counterVCMatte);
       lampStem.position.set(0.52, 1.24, -0.08);
       const lampShade = new THREE.Mesh(
-        new RoundedBoxGeometry(0.28, 0.14, 0.18, 2, 0.04),
+        optimizeRoundedBox(0.28, 0.14, 0.18, 1, 0.04),
         new THREE.MeshStandardMaterial({
           color: 0x35d68a,
           emissive: 0x26b874,
@@ -1937,8 +2059,8 @@ export class NeighborhoodDiorama {
       // Tiny pill bottles lined up on counter
       for (let i = 0; i < 3; i++) {
         const bottle = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.055, 0.055, 0.18, 10),
-          mat(i === 1 ? 0xff9442 : 0xffffff, 0.25)
+          colorizeGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.18, 8), i === 1 ? 0xff9442 : 0xffffff),
+          counterVCMatte
         );
         bottle.position.set(-0.55 + i * 0.18, 1.13, -0.05);
         g.add(bottle);
@@ -1947,61 +2069,58 @@ export class NeighborhoodDiorama {
       g.add(base, mintTrim, glassShield, rxBadge, lampBase, lampStem, lampShade);
       g.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
+          o.castShadow = false;
           o.receiveShadow = true;
         }
       });
-      root.add(g);
+      shopStaticGroup.add(g);
     } else {
-      // Hardware Store Wall Tool Pegboard & Heavy Workbench Counter at Front Hall North-Right (localX = +1.8, localZ = +0.45)
+      // Hardware Store Wall Tool Pegboard & Heavy Workbench Counter at Front Hall North-Right (interactive gear_counter!)
       const g = new THREE.Group();
       g.position.set(1.8, 0.05, 0.45);
+      const gearVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.65 });
 
-      const steel = mat(0x323b46, 0.46, 0.65);
-      const oak = mat(0x9a693d, 0.46, 0.06);
-      const chrome = mat(0xdce6f0, 0.2, 0.86);
-
-      const benchBody = new THREE.Mesh(new RoundedBoxGeometry(1.76, 0.84, 0.78, 3, 0.04), steel);
+      const benchBody = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.76, 0.84, 0.78, 1, 0.04), 0x323b46), gearVCMetal);
       benchBody.position.y = 0.42;
-      const top = new THREE.Mesh(new RoundedBoxGeometry(1.86, 0.12, 0.84, 3, 0.03), oak);
+      const top = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.86, 0.12, 0.84, 1, 0.03), 0x9a693d), counterVCMatte);
       top.position.y = 0.88;
 
       // Industrial perforated tool pegboard standing at rear of bench
-      const pegboard = new THREE.Mesh(new RoundedBoxGeometry(1.72, 0.92, 0.07, 2, 0.02), mat(0x4a5562, 0.55, 0.45));
+      const pegboard = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.72, 0.92, 0.07), 0x4a5562), gearVCMetal);
       pegboard.position.set(0, 1.38, -0.34);
 
       // Hanging wrench, saw & hammer silhouettes
-      const wrench = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.42, 0.03, 2, 0.01), chrome);
+      const wrench = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.09, 0.42, 0.03), 0xdce6f0), gearVCMetal);
       wrench.position.set(-0.48, 1.4, -0.28);
       wrench.rotation.z = 0.15;
-      const hammerHead = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.09, 0.06, 2, 0.02), steel);
+      const hammerHead = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.24, 0.09, 0.06), 0x323b46), gearVCMetal);
       hammerHead.position.set(0.02, 1.56, -0.28);
-      const hammerHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.38, 8), mat(0xe87b2c, 0.45));
+      const hammerHandle = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.026, 0.03, 0.38, 6), 0xe87b2c), counterVCMatte);
       hammerHandle.position.set(0.02, 1.36, -0.28);
-      const sawBlade = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.14, 0.02, 2, 0.01), chrome);
+      const sawBlade = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.54, 0.14, 0.02), 0xdce6f0), gearVCMetal);
       sawBlade.position.set(0.46, 1.42, -0.28);
       sawBlade.rotation.z = -0.1;
 
       // Tabletop glowing amber industrial cage lamp + DIY melee & armor display props!
-      const tb = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.24, 0.28, 3, 0.03), mat(0xd1382d, 0.34, 0.28));
+      const tb = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(0.46, 0.24, 0.28, 1, 0.03), 0xd1382d), counterVCMatte);
       tb.position.set(-0.48, 1.06, 0.06);
-      const displayBat = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.028, 0.62, 10), mat(0xe3b272, 0.4));
+      const displayBat = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.052, 0.028, 0.62, 8), 0xe3b272), counterVCMatte);
       displayBat.rotation.z = Math.PI / 2 - 0.14;
       displayBat.position.set(0.05, 1.0, 0.14);
       const displayBaton = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.034, 0.034, 0.44, 10),
+        new THREE.CylinderGeometry(0.034, 0.034, 0.44, 8),
         new THREE.MeshStandardMaterial({ color: 0x304154, emissive: 0x4ef2ff, emissiveIntensity: 1.4, roughness: 0.25 })
       );
       displayBaton.rotation.z = Math.PI / 2 + 0.1;
       displayBaton.position.set(0.08, 1.01, -0.08);
       const displayHelmet = new THREE.Mesh(
-        new THREE.SphereGeometry(0.16, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-        mat(0x3a4c62, 0.32, 0.7)
+        colorizeGeo(new THREE.SphereGeometry(0.16, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), 0x3a4c62),
+        gearVCMetal
       );
       displayHelmet.position.set(0.56, 0.96, 0.14);
 
       const lamp = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 12, 10),
+        new THREE.SphereGeometry(0.11, 10, 8),
         new THREE.MeshStandardMaterial({
           color: 0xfff2cc,
           emissive: 0xff9b38,
@@ -2012,7 +2131,7 @@ export class NeighborhoodDiorama {
 
       // Glowing golden-amber interactive floor ring flagging the DIY Self-Defense Gear Counter!
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.95, 1.16, 32),
+        new THREE.RingGeometry(0.95, 1.16, 24),
         new THREE.MeshBasicMaterial({
           color: 0xffc857,
           transparent: true,
@@ -2023,6 +2142,7 @@ export class NeighborhoodDiorama {
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(0, 0.04, 0.35);
+      ring.userData.noMerge = true;
       this.gearCounterRing = ring;
 
       // Invisible generous click hitbox around the gear counter
@@ -2031,6 +2151,7 @@ export class NeighborhoodDiorama {
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
       );
       gearHitbox.position.set(0, 0.95, 0.1);
+      gearHitbox.userData.noMerge = true;
 
       g.add(
         benchBody,
@@ -2055,6 +2176,8 @@ export class NeighborhoodDiorama {
         }
       });
       root.add(g);
+      mergeStaticSubtree(g);
+      g.userData.noMerge = true;
       this.gearCounterPos.set(def.centerX + 1.8, 0, def.centerZ + 0.45);
       this.registerInteractive(
         g,
@@ -2076,11 +2199,11 @@ export class NeighborhoodDiorama {
     const doorH = 2.12;
     const facadeZ = halfD - 0.11;
 
-    const facadeMat = mat(def.wallColor, 0.68, 0.06);
-    const roofMat = mat(def.roofColor, 0.62, 0.18);
-    const trimMat = mat(def.accentColor, 0.36, 0.25);
+    // Per-shop vertex-colored matte & metallic materials (each shop fades opacity independently!)
+    const shopVCMatte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.64, metalness: 0.12 });
+    const shopVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.56 });
 
-    // 1. Front Facade Flanking Walls + Translucent Glowing Display Windows
+    // 1. Front Facade Flanking Walls + Translucent Glowing Display Windows (shared glassMat per shop!)
     const doorLeftEdge = def.doorLocalX - def.doorWidth / 2;
     const doorRightEdge = def.doorLocalX + def.doorWidth / 2;
     const leftSpan = doorLeftEdge - -halfW;
@@ -2095,33 +2218,37 @@ export class NeighborhoodDiorama {
       roughness: 0.12,
       metalness: 0.1,
     });
-    const frameMat = mat(0x2b3440, 0.42, 0.55);
 
     const buildWindowBay = (centerX: number, spanW: number) => {
       if (spanW < 0.4) return;
       // Lower wainscot wall below window
-      const lower = new THREE.Mesh(new RoundedBoxGeometry(spanW, 0.84, 0.22, 2, 0.025), facadeMat);
+      const lower = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(spanW, 0.84, 0.22, 1, 0.025), def.wallColor), shopVCMatte);
       lower.position.set(centerX, 0.42, facadeZ);
       lower.castShadow = true;
       lower.receiveShadow = true;
 
       // Upper header above window
-      const upper = new THREE.Mesh(new RoundedBoxGeometry(spanW, wallH - doorH, 0.22, 2, 0.025), facadeMat);
+      const upper = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(spanW, wallH - doorH, 0.22, 1, 0.025), def.wallColor), shopVCMatte);
       upper.position.set(centerX, doorH + (wallH - doorH) / 2, facadeZ);
       upper.castShadow = true;
+      upper.receiveShadow = true;
 
       // Side pilasters framing the storefront glass
       const pillarW = 0.24;
-      const pilLeft = new THREE.Mesh(new RoundedBoxGeometry(pillarW, doorH - 0.84, 0.22, 2, 0.02), facadeMat);
+      const pilLeft = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(pillarW, doorH - 0.84, 0.22), def.wallColor), shopVCMatte);
       pilLeft.position.set(centerX - spanW / 2 + pillarW / 2, 0.84 + (doorH - 0.84) / 2, facadeZ);
-      const pilRight = new THREE.Mesh(new RoundedBoxGeometry(pillarW, doorH - 0.84, 0.22, 2, 0.02), facadeMat);
+      pilLeft.castShadow = true;
+      pilLeft.receiveShadow = true;
+      const pilRight = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(pillarW, doorH - 0.84, 0.22), def.wallColor), shopVCMatte);
       pilRight.position.set(centerX + spanW / 2 - pillarW / 2, 0.84 + (doorH - 0.84) / 2, facadeZ);
+      pilRight.castShadow = true;
+      pilRight.receiveShadow = true;
 
       // Glowing storefront glass pane + windowsill
       const winW = Math.max(0.4, spanW - pillarW * 2 - 0.04);
-      const glass = new THREE.Mesh(new RoundedBoxGeometry(winW, doorH - 0.92, 0.06, 2, 0.01), glassMat.clone());
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(winW, doorH - 0.92, 0.06), glassMat);
       glass.position.set(centerX, 0.86 + (doorH - 0.92) / 2, facadeZ);
-      const sill = new THREE.Mesh(new RoundedBoxGeometry(winW + 0.16, 0.09, 0.3, 2, 0.02), frameMat);
+      const sill = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(winW + 0.16, 0.09, 0.3), 0x2b3440), shopVCMetal);
       sill.position.set(centerX, 0.84, facadeZ + 0.04);
 
       cutawayGroup.add(lower, upper, pilLeft, pilRight, glass, sill);
@@ -2132,22 +2259,24 @@ export class NeighborhoodDiorama {
 
     // Transom wall above open front doorway + crisp doorframe trim
     const transom = new THREE.Mesh(
-      new RoundedBoxGeometry(def.doorWidth + 0.08, wallH - doorH, 0.22, 2, 0.02),
-      facadeMat
+      colorizeGeo(new THREE.BoxGeometry(def.doorWidth + 0.08, wallH - doorH, 0.22), def.wallColor),
+      shopVCMatte
     );
     transom.position.set(def.doorLocalX, doorH + (wallH - doorH) / 2, facadeZ);
     transom.castShadow = true;
+    transom.receiveShadow = true;
 
-    const doorHeaderTrim = new THREE.Mesh(new RoundedBoxGeometry(def.doorWidth + 0.22, 0.12, 0.28, 2, 0.02), frameMat);
+    const doorHeaderTrim = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(def.doorWidth + 0.22, 0.12, 0.28), 0x2b3440), shopVCMetal);
     doorHeaderTrim.position.set(def.doorLocalX, doorH, facadeZ + 0.02);
     cutawayGroup.add(transom, doorHeaderTrim);
 
     // 2. Storefront Marquee Signboard (Crisp High-Res CanvasTexture!)
     const signW = def.width - 1.05;
     const signTex = getSignboardTexture(def, this.isApoc);
-    const signBack = new THREE.Mesh(new RoundedBoxGeometry(signW + 0.16, 0.96, 0.22, 3, 0.04), mat(0x1f2733, 0.45, 0.4));
+    const signBack = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(signW + 0.16, 0.96, 0.22, 1, 0.04), 0x1f2733), shopVCMatte);
     signBack.position.set(0, wallH + 0.36, halfD + 0.06);
     signBack.castShadow = true;
+    signBack.receiveShadow = true;
 
     const signFace = new THREE.Mesh(
       new THREE.PlaneGeometry(signW, 0.82),
@@ -2165,7 +2294,7 @@ export class NeighborhoodDiorama {
     // 3. Shop-Specific Storefront Awning / Roller Header
     if (def.id === 'supermarket') {
       const awning = new THREE.Mesh(
-        new RoundedBoxGeometry(def.width - 0.55, 0.12, 0.88, 3, 0.03),
+        optimizeRoundedBox(def.width - 0.55, 0.12, 0.88, 1, 0.03),
         new THREE.MeshStandardMaterial({
           map: getAwningStripeTexture('#e88a2e', '#fff4e0', 'supermarket'),
           roughness: 0.62,
@@ -2177,13 +2306,14 @@ export class NeighborhoodDiorama {
       cutawayGroup.add(awning);
     } else if (def.id === 'pharmacy') {
       const canopy = new THREE.Mesh(
-        new RoundedBoxGeometry(def.width - 0.48, 0.14, 0.78, 3, 0.04),
-        mat(0xf2fff9, 0.28, 0.2)
+        colorizeGeo(optimizeRoundedBox(def.width - 0.48, 0.14, 0.78, 1, 0.04), 0xf2fff9),
+        shopVCMatte
       );
       canopy.position.set(0, 2.38, halfD + 0.34);
       canopy.castShadow = true;
+      canopy.receiveShadow = true;
       const ledStrip = new THREE.Mesh(
-        new RoundedBoxGeometry(def.width - 0.66, 0.055, 0.08, 2, 0.015),
+        new THREE.BoxGeometry(def.width - 0.66, 0.055, 0.08),
         new THREE.MeshStandardMaterial({
           color: 0xd9ffef,
           emissive: 0x4df0a0,
@@ -2195,8 +2325,8 @@ export class NeighborhoodDiorama {
     } else {
       // Hardware Store heavy industrial roller shutter header + hazard stripe + twin amber sconces!
       const rollerBox = new THREE.Mesh(
-        new RoundedBoxGeometry(def.doorWidth + 0.6, 0.46, 0.48, 3, 0.04),
-        mat(0x3a434f, 0.45, 0.6)
+        colorizeGeo(optimizeRoundedBox(def.doorWidth + 0.6, 0.46, 0.48, 1, 0.04), 0x3a434f),
+        shopVCMetal
       );
       rollerBox.position.set(0, 2.32, halfD + 0.18);
       rollerBox.castShadow = true;
@@ -2206,25 +2336,23 @@ export class NeighborhoodDiorama {
       );
       hazardBand.position.set(0, 2.18, halfD + 0.43);
 
+      const sconceMat = new THREE.MeshStandardMaterial({
+        color: 0xfff0cc,
+        emissive: 0xff8a3d,
+        emissiveIntensity: 2.8,
+      });
       for (const sx of [-def.doorWidth / 2 - 0.42, def.doorWidth / 2 + 0.42]) {
-        const sconce = new THREE.Mesh(
-          new THREE.SphereGeometry(0.1, 10, 8),
-          new THREE.MeshStandardMaterial({
-            color: 0xfff0cc,
-            emissive: 0xff8a3d,
-            emissiveIntensity: 2.8,
-          })
-        );
+        const sconce = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), sconceMat);
         sconce.position.set(sx, 2.1, halfD + 0.12);
         cutawayGroup.add(sconce);
       }
       cutawayGroup.add(rollerBox, hazardBand);
     }
 
-    // 4. Physical Roof Deck + Parapet Walls
+    // 4. Physical Roof Deck + Parapet Walls (batched into shopVCMatte!)
     const roofDeck = new THREE.Mesh(
-      new RoundedBoxGeometry(def.width + 0.16, 0.24, def.depth + 0.16, 3, 0.04),
-      roofMat
+      colorizeGeo(optimizeRoundedBox(def.width + 0.16, 0.24, def.depth + 0.16, 1, 0.04), def.roofColor),
+      shopVCMatte
     );
     roofDeck.position.set(0, wallH + 0.04, 0);
     roofDeck.castShadow = true;
@@ -2233,57 +2361,63 @@ export class NeighborhoodDiorama {
 
     // Raised parapet walls along west, east, north, and accent cap trim
     const parH = 0.34;
-    const parBack = new THREE.Mesh(new RoundedBoxGeometry(def.width + 0.16, parH, 0.22, 2, 0.03), roofMat);
+    const parBack = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(def.width + 0.16, parH, 0.22), def.roofColor), shopVCMatte);
     parBack.position.set(0, wallH + 0.24, -halfD);
-    const parLeft = new THREE.Mesh(new RoundedBoxGeometry(0.22, parH, def.depth + 0.16, 2, 0.03), roofMat);
+    parBack.receiveShadow = true;
+    const parLeft = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.22, parH, def.depth + 0.16), def.roofColor), shopVCMatte);
     parLeft.position.set(-halfW, wallH + 0.24, 0);
-    const parRight = new THREE.Mesh(new RoundedBoxGeometry(0.22, parH, def.depth + 0.16, 2, 0.03), roofMat);
+    parLeft.receiveShadow = true;
+    const parRight = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.22, parH, def.depth + 0.16), def.roofColor), shopVCMatte);
     parRight.position.set(halfW, wallH + 0.24, 0);
-    const parAccent = new THREE.Mesh(new RoundedBoxGeometry(def.width + 0.22, 0.09, 0.24, 2, 0.02), trimMat);
+    parRight.receiveShadow = true;
+    const parAccent = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(def.width + 0.22, 0.09, 0.24), def.accentColor), shopVCMatte);
     parAccent.position.set(0, wallH + 0.18, halfD + 0.04);
+    parAccent.receiveShadow = true;
     cutawayGroup.add(parBack, parLeft, parRight, parAccent);
 
     // 5. Iconic Shop-Specific Rooftop Architectural Details
     if (def.id === 'supermarket') {
       // Twin industrial HVAC units with spinning fan rotors + rooftop ducting!
-      const hvacMat = mat(0x95a4b5, 0.44, 0.48);
-      const darkFanMat = mat(0x28323d, 0.38, 0.65);
+      const bladeMat = mat(0xdce6f0, 0.3, 0.7);
       for (const [hx, hz] of [
         [-1.85, -1.35],
         [1.55, -1.65],
       ]) {
-        const box = new THREE.Mesh(new RoundedBoxGeometry(1.45, 0.62, 1.15, 3, 0.05), hvacMat);
+        const box = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.45, 0.62, 1.15, 1, 0.05), 0x95a4b5), shopVCMetal);
         box.position.set(hx, wallH + 0.45, hz);
-        box.castShadow = true;
-        const fanRing = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.1, 14), darkFanMat);
+        const fanRing = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.1, 10), 0x28323d), shopVCMetal);
         fanRing.position.set(hx, wallH + 0.78, hz);
 
         const rotor = new THREE.Group();
         rotor.position.set(hx, wallH + 0.84, hz);
-        const blade1 = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.03, 0.12), mat(0xdce6f0, 0.3, 0.7));
-        const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.58), mat(0xdce6f0, 0.3, 0.7));
+        const blade1 = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.03, 0.12), bladeMat);
+        const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.58), bladeMat);
         rotor.add(blade1, blade2);
+        mergeStaticSubtree(rotor);
+        rotor.userData.noMerge = true;
         hvacFans.push(rotor);
 
         cutawayGroup.add(box, fanRing, rotor);
       }
 
       // Metallic vent duct connecting the units
-      const duct = new THREE.Mesh(new RoundedBoxGeometry(2.5, 0.26, 0.28, 2, 0.03), mat(0xb2c0cf, 0.34, 0.62));
+      const duct = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(2.5, 0.26, 0.28), 0xb2c0cf), shopVCMetal);
       duct.position.set(-0.15, wallH + 0.34, -1.5);
       // Mini yellow rooftop water tower / signage block
-      const roofCrate = new THREE.Mesh(new RoundedBoxGeometry(1.25, 0.44, 0.85, 2, 0.04), mat(0xd99b38, 0.46, 0.15));
+      const roofCrate = new THREE.Mesh(colorizeGeo(optimizeRoundedBox(1.25, 0.44, 0.85, 1, 0.04), 0xd99b38), shopVCMatte);
       roofCrate.position.set(0.2, wallH + 0.36, 1.2);
+      roofCrate.receiveShadow = true;
       cutawayGroup.add(duct, roofCrate);
     } else if (def.id === 'pharmacy') {
       // Glowing Emerald Skylight + Iconic 3D Blooming Neon Green Cross `+`!
       const skylightFrame = new THREE.Mesh(
-        new RoundedBoxGeometry(2.8, 0.28, 2.2, 3, 0.04),
-        mat(0xdff5ec, 0.36, 0.25)
+        colorizeGeo(optimizeRoundedBox(2.8, 0.28, 2.2, 1, 0.04), 0xdff5ec),
+        shopVCMatte
       );
       skylightFrame.position.set(0, wallH + 0.26, -0.75);
+      skylightFrame.receiveShadow = true;
       const skylightGlass = new THREE.Mesh(
-        new RoundedBoxGeometry(2.48, 0.18, 1.88, 2, 0.03),
+        new THREE.BoxGeometry(2.48, 0.18, 1.88),
         new THREE.MeshStandardMaterial({
           color: 0xbaffde,
           emissive: 0x38e094,
@@ -2294,11 +2428,11 @@ export class NeighborhoodDiorama {
       skylightGlass.position.set(0, wallH + 0.38, -0.75);
       cutawayGroup.add(skylightFrame, skylightGlass);
 
-      // Iconic 3D Blooming Neon Green Cross `+` standing proudly above the roof front (tuned Bloom intensity!)
+      // Iconic 3D Blooming Neon Green Cross `+` standing proudly above the roof front (swaying intact!)
       const crossGroup = new THREE.Group();
       crossGroup.position.set(0, wallH + 1.48, halfD - 0.65);
 
-      const crossStand = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.72, 10), mat(0x28473f, 0.4, 0.6));
+      const crossStand = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.72, 8), 0x28473f), shopVCMetal);
       crossStand.position.y = -0.82;
       const neonCrossMat = new THREE.MeshStandardMaterial({
         color: 0xe6fff5,
@@ -2306,30 +2440,30 @@ export class NeighborhoodDiorama {
         emissiveIntensity: 2.05,
         roughness: 0.12,
       });
-      const vBar = new THREE.Mesh(new RoundedBoxGeometry(0.36, 1.18, 0.24, 3, 0.05), neonCrossMat);
-      const hBar = new THREE.Mesh(new RoundedBoxGeometry(1.18, 0.36, 0.24, 3, 0.05), neonCrossMat);
-      const rimV = new THREE.Mesh(new RoundedBoxGeometry(0.44, 1.26, 0.16, 2, 0.04), mat(0x1b4d3f, 0.4, 0.3));
-      const rimH = new THREE.Mesh(new RoundedBoxGeometry(1.26, 0.44, 0.16, 2, 0.04), mat(0x1b4d3f, 0.4, 0.3));
+      const vBar = new THREE.Mesh(optimizeRoundedBox(0.36, 1.18, 0.24, 1, 0.05), neonCrossMat);
+      const hBar = new THREE.Mesh(optimizeRoundedBox(1.18, 0.36, 0.24, 1, 0.05), neonCrossMat);
+      const rimV = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.44, 1.26, 0.16), 0x1b4d3f), shopVCMetal);
+      const rimH = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(1.26, 0.44, 0.16), 0x1b4d3f), shopVCMetal);
       crossGroup.add(crossStand, rimV, rimH, vBar, hBar);
+      mergeStaticSubtree(crossGroup);
+      crossGroup.userData.noMerge = true;
 
       cutawayGroup.add(crossGroup);
       onNeonCross(crossGroup);
     } else {
       // Hardware & DIY Store: Corrugated Sloped Tin Roof + Galvanized Exhaust Turbine Vents!
-      const tinMat = mat(0x6d584b, 0.46, 0.48);
-      const ridgeMat = mat(0x8c705e, 0.4, 0.56);
       const slopedDeck = new THREE.Mesh(
-        new RoundedBoxGeometry(def.width - 0.18, 0.16, def.depth - 0.4, 2, 0.03),
-        tinMat
+        colorizeGeo(new THREE.BoxGeometry(def.width - 0.18, 0.16, def.depth - 0.4), 0x6d584b),
+        shopVCMetal
       );
       slopedDeck.position.set(0, wallH + 0.46, -0.1);
       slopedDeck.rotation.x = 0.075;
       slopedDeck.castShadow = true;
       cutawayGroup.add(slopedDeck);
 
-      // Corrugated metal ribs running front-to-back along the sloped roof
+      // Corrugated metal ribs running front-to-back along the sloped roof (all 13 batch into shopVCMetal!)
       for (let rx = -def.width / 2 + 0.45; rx <= def.width / 2 - 0.45; rx += 0.52) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, def.depth - 0.52), ridgeMat);
+        const rib = new THREE.Mesh(colorizeGeo(new THREE.BoxGeometry(0.11, 0.08, def.depth - 0.52), 0x8c705e), shopVCMetal);
         rib.position.set(rx, wallH + 0.56, -0.1);
         rib.rotation.x = 0.075;
         cutawayGroup.add(rib);
@@ -2341,18 +2475,19 @@ export class NeighborhoodDiorama {
         [-1.65, -1.4],
         [1.65, -1.4],
       ]) {
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.42, 12), galvMat);
+        const base = new THREE.Mesh(colorizeGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.42, 10), 0xc2cfd9), shopVCMetal);
         base.position.set(vx, wallH + 0.72, vz);
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), galvMat);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), galvMat);
         cap.scale.set(1, 0.78, 1);
         cap.position.set(vx, wallH + 1.02, vz);
+        cap.userData.noMerge = true;
         hvacFans.push(cap);
         cutawayGroup.add(base, cap);
       }
 
       // Iconic glowing orange Hardware Rooftop Emblem Beam
       const emblemBar = new THREE.Mesh(
-        new RoundedBoxGeometry(2.6, 0.14, 0.14, 2, 0.03),
+        new THREE.BoxGeometry(2.6, 0.14, 0.14),
         new THREE.MeshStandardMaterial({
           color: 0xffe8cc,
           emissive: 0xff8a3d,
@@ -2387,7 +2522,7 @@ export class NeighborhoodDiorama {
     const group = new THREE.Group();
     group.position.copy(worldPos);
 
-    // Base shelf cabinet frame with distinct shop-tinted finish
+    // Base shelf cabinet frame + midLedge batched via vertex colors into 1 Draw Call per aisle!
     const frameColor = locked
       ? 0x39424d
       : shop.id === 'pharmacy'
@@ -2395,22 +2530,23 @@ export class NeighborhoodDiorama {
         : shop.id === 'hardware'
           ? 0x454c56
           : 0x5c6a7a;
+    const aisleVCMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     const frame = new THREE.Mesh(
-      new RoundedBoxGeometry(shelfW, 1.38, shelfD, 3, 0.05),
-      mat(frameColor, 0.42, shop.id === 'hardware' ? 0.48 : 0.25)
+      colorizeGeo(optimizeRoundedBox(shelfW, 1.38, shelfD, 1, 0.05), frameColor),
+      aisleVCMat
     );
     frame.position.y = 0.72;
 
     // Shelf divider ledge for crisp blind-box detail
     const midLedge = new THREE.Mesh(
-      new RoundedBoxGeometry(shelfW + 0.04, 0.08, shelfD + 0.06, 2, 0.02),
-      mat(locked ? 0x2c333d : 0x2e3744, 0.5, 0.4)
+      colorizeGeo(new THREE.BoxGeometry(shelfW + 0.04, 0.08, shelfD + 0.06), locked ? 0x2c333d : 0x2e3744),
+      aisleVCMat
     );
     midLedge.position.y = 0.76;
 
     // Glowing colored category top banner
     const banner = new THREE.Mesh(
-      new RoundedBoxGeometry(shelfW + 0.04, 0.18, shelfD + 0.04, 2, 0.03),
+      optimizeRoundedBox(shelfW + 0.04, 0.18, shelfD + 0.04, 1, 0.03),
       new THREE.MeshStandardMaterial({
         color: locked ? 0x525b66 : headerColors[aDef.kind],
         emissive: locked ? 0x000000 : headerColors[aDef.kind],
@@ -2421,6 +2557,7 @@ export class NeighborhoodDiorama {
     banner.position.y = 1.44;
 
     const goodsGroup = new THREE.Group();
+    goodsGroup.userData.noMerge = true;
     group.add(frame, midLedge, banner, goodsGroup);
 
     // Interior shop shelves sit under roofs; skip shadow-casting to save ~100 shadow-pass meshes while keeping receiveShadow
@@ -2430,6 +2567,10 @@ export class NeighborhoodDiorama {
         o.receiveShadow = true;
       }
     });
+    mergeStaticSubtree(group);
+
+    // Occluded behind closed opaque shop roof until player steps inside (~90 saved Draw Calls!)
+    group.visible = false;
 
     const aisle: Aisle3D = {
       id: aDef.id,
@@ -2448,13 +2589,14 @@ export class NeighborhoodDiorama {
       bouncePhase: 0,
     };
 
-    this.refreshAisle3DGoods(aisle);
     this.scene.add(group);
+    // Register permanent shelf frame/ledge/banner BEFORE populating goodsGroup so sweeps never leave stale mesh refs!
     this.registerInteractive(
       group,
       { type: 'aisle', id: aDef.id, shopId: shop.id },
       interiorBucket
     );
+    this.refreshAisle3DGoods(aisle);
     return aisle;
   }
 
@@ -2472,6 +2614,40 @@ export class NeighborhoodDiorama {
       m.position.set(t * spread * 0.65, 1.54, 0);
       aisle.goodsGroup.add(m);
     }
+    // Bake solid-color sub-meshes across all 4 display items into 1-2 vertex-colored batches!
+    // (Clones geometry safely without ever mutating shared itemModels prototypes; keeps textured/emissive parts intact.)
+    const goodsVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const goodsVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.65 });
+    const tempMeshes: THREE.Mesh[] = [];
+    aisle.goodsGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.geometry instanceof THREE.BufferGeometry) {
+        tempMeshes.push(o);
+      }
+    });
+    for (const m of tempMeshes) {
+      const srcMat = m.material;
+      if (
+        srcMat instanceof THREE.MeshStandardMaterial &&
+        !srcMat.map &&
+        !srcMat.emissiveMap &&
+        !srcMat.transparent &&
+        (srcMat.emissive.getHex() === 0 || srcMat.emissiveIntensity === 0)
+      ) {
+        const clonedGeo = m.geometry.clone();
+        delete clonedGeo.userData.shared;
+        colorizeGeo(clonedGeo, srcMat.color.getHex());
+        m.geometry = clonedGeo;
+        m.material = srcMat.metalness > 0.35 ? goodsVCMetal : goodsVCMatte;
+      }
+    }
+
+    const wasVisible = aisle.group.visible;
+    const wasNoMerge = aisle.goodsGroup.userData.noMerge;
+    aisle.group.visible = true;
+    aisle.goodsGroup.userData.noMerge = false;
+    mergeStaticSubtree(aisle.goodsGroup);
+    aisle.goodsGroup.userData.noMerge = wasNoMerge;
+    aisle.group.visible = wasVisible;
   }
 
   private buildBlueprintCrate(
@@ -2492,17 +2668,18 @@ export class NeighborhoodDiorama {
       metalness: 0.76,
     });
 
-    const base = new THREE.Mesh(new RoundedBoxGeometry(0.96, 0.54, 0.72, 3, 0.05), oakMat);
+    const base = new THREE.Mesh(optimizeRoundedBox(0.96, 0.54, 0.72, 1, 0.05), oakMat);
     base.position.y = 0.29;
-    const strap1 = new THREE.Mesh(new RoundedBoxGeometry(0.12, 0.58, 0.76, 2, 0.02), goldMat);
+    const strap1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.58, 0.76), goldMat);
     strap1.position.set(-0.28, 0.29, 0);
     const strap2 = strap1.clone();
     strap2.position.x = 0.28;
-    const clasp = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.16, 0.08, 2, 0.02), goldMat);
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.08), goldMat);
     clasp.position.set(0, 0.44, 0.37);
 
-    const lid = new THREE.Mesh(new RoundedBoxGeometry(1.0, 0.14, 0.76, 3, 0.04), oakMat);
+    const lid = new THREE.Mesh(optimizeRoundedBox(1.0, 0.14, 0.76, 1, 0.04), oakMat);
     lid.position.set(0, 0.6, 0);
+    lid.userData.noMerge = true;
     if (claimed) {
       lid.position.set(0, 0.74, -0.24);
       lid.rotation.x = -0.82;
@@ -2511,8 +2688,9 @@ export class NeighborhoodDiorama {
     // Floating glowing blueprint scroll + golden diamond beacon when ready to claim!
     const beacon = new THREE.Group();
     beacon.position.set(0, 1.15, 0);
+    beacon.userData.noMerge = true;
     const scroll = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.08, 0.54, 14),
+      new THREE.CylinderGeometry(0.08, 0.08, 0.54, 10),
       new THREE.MeshStandardMaterial({
         color: 0xb5f3ff,
         emissive: 0x3ec8ff,
@@ -2522,7 +2700,7 @@ export class NeighborhoodDiorama {
     );
     scroll.rotation.z = Math.PI / 2;
     const ribbon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.095, 0.095, 0.08, 14),
+      new THREE.CylinderGeometry(0.095, 0.095, 0.08, 10),
       new THREE.MeshStandardMaterial({
         color: 0xffe680,
         emissive: 0xffb326,
@@ -2549,6 +2727,9 @@ export class NeighborhoodDiorama {
         o.receiveShadow = true;
       }
     });
+    mergeStaticSubtree(group);
+    // Occluded behind closed shop roof & backroom partition until player enters the shop!
+    group.visible = false;
 
     this.scene.add(group);
     const id = `blueprint_${shopId}`;
@@ -3550,6 +3731,18 @@ export class NeighborhoodDiorama {
 
         // Smoothly cut down internal 2.68m backroom partition to a low 0.64m dwarf wall so backroom shelves & crates are 100% visible!
         shop.backroomPartitionGroup.scale.y = THREE.MathUtils.lerp(1.0, 0.24, ease);
+
+        // Toggle occluded interior details, aisles & blueprint crates (0 visual change, ~120+ saved Draw Calls!)
+        const interiorOpen = r > 0.01;
+        shop.interiorGroup.visible = interiorOpen;
+        for (const a of this.aisles) {
+          if (a.shopId !== shop.def.id) continue;
+          a.group.visible = interiorOpen;
+        }
+        for (const c of this.blueprintCrates) {
+          if (c.shopId !== shop.def.id) continue;
+          c.group.visible = interiorOpen;
+        }
 
         for (const entry of shop.cutawayMats) {
           const alpha = entry.baseOpacity * (1 - ease);

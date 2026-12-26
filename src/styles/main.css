@@ -72,8 +72,7 @@ img.thumb-3d {
   gap: 8px;
   height: 46px;
   padding: 0 12px;
-  background: linear-gradient(180deg, rgba(24, 32, 44, 0.9) 0%, rgba(15, 21, 30, 0.82) 100%);
-  backdrop-filter: blur(14px);
+  background: linear-gradient(180deg, rgba(22, 30, 44, 0.96) 0%, rgba(14, 20, 32, 0.94) 100%);
   border-bottom: 1px solid rgba(255, 220, 168, 0.16);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
   z-index: 20;
@@ -647,8 +646,7 @@ kbd {
   gap: 5px;
   padding: 5px 8px;
   border-radius: 18px;
-  background: linear-gradient(155deg, rgba(22, 31, 45, 0.84) 0%, rgba(12, 18, 28, 0.88) 100%);
-  backdrop-filter: blur(14px);
+  background: linear-gradient(155deg, rgba(20, 29, 44, 0.93) 0%, rgba(12, 18, 30, 0.94) 100%);
   border: 1px solid rgba(255, 228, 186, 0.22);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -803,11 +801,10 @@ kbd {
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
-  background: rgba(16, 22, 32, 0.78);
-  backdrop-filter: blur(6px);
-  border: 1px solid rgba(255, 226, 176, 0.32);
+  background: rgba(12, 18, 28, 0.9);
+  border: 1px solid rgba(255, 226, 176, 0.34);
   color: #fff3da;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
   transition:
     opacity 0.2s ease,
     border-color 0.18s ease,
@@ -985,9 +982,8 @@ kbd {
   gap: 7px;
   padding: 11px 12px;
   border-radius: 22px;
-  background: linear-gradient(155deg, rgba(38, 52, 72, 0.72) 0%, rgba(19, 27, 39, 0.84) 100%);
-  backdrop-filter: blur(20px);
-  border: 1.5px solid rgba(192, 232, 255, 0.28);
+  background: linear-gradient(155deg, rgba(32, 44, 64, 0.94) 0%, rgba(16, 23, 36, 0.95) 100%);
+  border: 1.5px solid rgba(192, 232, 255, 0.3);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.35),
     inset -4px -4px 18px rgba(105, 198, 255, 0.14),
@@ -1560,7 +1556,7 @@ kbd {
 
 /* ==================== Right-Side Frosted-Glass 3D Decoration Studio ==================== */
 .decor-frame {
-  background: linear-gradient(155deg, rgba(48, 38, 56, 0.78) 0%, rgba(19, 24, 38, 0.88) 100%);
+  background: linear-gradient(155deg, rgba(44, 34, 54, 0.94) 0%, rgba(18, 23, 36, 0.95) 100%);
   border: 1.5px solid rgba(255, 212, 148, 0.36);
   box-shadow:
     inset 0 1px 1px rgba(255, 246, 224, 0.32),
@@ -1921,8 +1917,7 @@ kbd {
   justify-content: space-between;
   gap: 10px;
   padding: 7px 14px;
-  background: rgba(15, 21, 31, 0.84);
-  backdrop-filter: blur(12px);
+  background: rgba(14, 20, 32, 0.93);
   border-top: 1px solid rgba(255, 224, 174, 0.14);
   font-size: 12px;
   z-index: 20;
@@ -1974,8 +1969,7 @@ kbd {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(7, 11, 18, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(7, 11, 18, 0.78);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3015,7 +3009,6 @@ body.modal-open .toast-stack {
   max-width: 100%;
   padding: 8px 14px;
   background: rgba(18, 26, 40, 0.95);
-  backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 204, 102, 0.68);
   border-radius: 10px;
   font-size: 12px;
@@ -3074,8 +3067,7 @@ body.modal-open .toast-stack {
 .day-banner {
   position: fixed;
   inset: 0;
-  background: rgba(8, 12, 20, 0.76);
-  backdrop-filter: blur(8px);
+  background: rgba(8, 12, 20, 0.82);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3168,10 +3160,100 @@ body.modal-open .toast-stack {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 48%, rgba(18, 28, 44, 0.88) 0%, rgba(7, 11, 18, 0.97) 100%);
-  backdrop-filter: blur(10px);
+  background: radial-gradient(circle at 50% 48%, rgba(18, 28, 44, 0.93) 0%, rgba(7, 11, 18, 0.98) 100%);
   opacity: 0;
   transition: opacity 0.15s ease-out;
+}
+
+/* ==================== Graphics Quality Toggle & F3 Live Perf Overlay ==================== */
+#btn-quality {
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+#btn-quality.q-low {
+  background: linear-gradient(135deg, rgba(28, 92, 62, 0.92) 0%, rgba(18, 56, 40, 0.95) 100%);
+  border-color: rgba(114, 240, 166, 0.62);
+  color: #d6ffe6;
+}
+
+#btn-quality.q-low:hover {
+  border-color: rgba(146, 252, 188, 0.88);
+  box-shadow: 0 0 14px rgba(102, 236, 156, 0.34);
+}
+
+#btn-quality.q-balanced {
+  background: linear-gradient(135deg, rgba(36, 72, 108, 0.92) 0%, rgba(24, 46, 74, 0.95) 100%);
+  border-color: rgba(146, 220, 255, 0.56);
+  color: #e4f6ff;
+}
+
+#btn-quality.q-balanced:hover {
+  border-color: rgba(255, 214, 122, 0.78);
+  box-shadow: 0 0 14px rgba(132, 212, 255, 0.34);
+}
+
+#btn-quality.q-ultra {
+  background: linear-gradient(135deg, rgba(96, 54, 138, 0.92) 0%, rgba(56, 32, 86, 0.96) 100%);
+  border-color: rgba(232, 188, 255, 0.68);
+  color: #f8ecff;
+  box-shadow: 0 0 14px rgba(196, 138, 255, 0.28);
+}
+
+#btn-quality.q-ultra:hover {
+  border-color: rgba(255, 224, 152, 0.88);
+  box-shadow: 0 0 18px rgba(210, 154, 255, 0.44);
+}
+
+.perf-overlay {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 16;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(8, 12, 20, 0.88);
+  border: 1px solid rgba(154, 218, 255, 0.32);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: #dbe8f8;
+  white-space: nowrap;
+}
+
+.perf-overlay.hidden {
+  display: none;
+}
+
+.perf-fps {
+  font-weight: 900;
+}
+
+.perf-fps-good {
+  color: #7ef2a6;
+}
+
+.perf-fps-mid {
+  color: #ffd66b;
+}
+
+.perf-fps-low {
+  color: #ff7a7a;
+}
+
+.perf-sep {
+  opacity: 0.45;
+}
+
+.perf-meta {
+  color: #bdd1e8;
 }
 
 .scene-transition-curtain.visible {

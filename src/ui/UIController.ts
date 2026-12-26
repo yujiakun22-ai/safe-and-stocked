@@ -21,7 +21,13 @@ import { DISASTERS, DISASTER_MAP } from '../data/disasters';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
 import { getRoomsByFloor, ROOM_MAP, type RoomId, type SafeHouseFloor } from '../data/rooms';
-import { gameEvents, type CombatHudState, type DayAdvancePayload } from '../events/gameEvents';
+import {
+  gameEvents,
+  type CombatHudState,
+  type DayAdvancePayload,
+  type GraphicsQuality,
+  type PerfStats,
+} from '../events/gameEvents';
 import { gameStore, type CameraMode, type DerivedMetrics, type GameState, type SceneKey } from '../state/gameStore';
 
 type RoomEventSource = 'peephole' | 'radio';
@@ -85,6 +91,20 @@ const INTERACT_LABELS: Record<DecorInteractionKind, string> = {
   telescope: '🔭 露台观景',
 };
 
+const QUALITY_CYCLE: GraphicsQuality[] = ['balanced', 'low', 'ultra'];
+
+const QUALITY_LABELS: Record<GraphicsQuality, string> = {
+  low: '流畅',
+  balanced: '均衡',
+  ultra: '极致',
+};
+
+const QUALITY_TOAST_LABELS: Record<GraphicsQuality, string> = {
+  low: '流畅 60帧优先',
+  balanced: '均衡推荐',
+  ultra: '极致光影',
+};
+
 export class UIController {
   private activeContainerId: string | null = null;
   private selectedInspectorItemId: ItemId | null = null;
@@ -113,6 +133,8 @@ export class UIController {
 
   private decorMode = false;
   private selectedDecorSlotId: string | null = null;
+  private currentQuality: GraphicsQuality = 'balanced';
+  private perfHudVisible = false;
 
   private lastSafeDays = -1;
   private lastCozyScore = -1;
@@ -223,8 +245,10 @@ export class UIController {
   private elCombatAlarmLabel = document.getElementById('combat-alarm-label')!;
   private elBtnPhone = document.getElementById('btn-phone') as HTMLButtonElement;
   private elBtnNextDay = document.getElementById('btn-next-day') as HTMLButtonElement;
+  private elBtnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
   private elBtnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 
+  private elPerfOverlay = document.getElementById('perf-overlay')!;
   private elToastStack = document.getElementById('toast-stack')!;
   private elTransitionCurtain = document.getElementById('scene-transition-curtain')!;
   private elTransitionIcon = document.getElementById('transition-icon')!;
@@ -375,6 +399,16 @@ export class UIController {
 
     gameEvents.on('open-room-event', ({ source }) => this.openRoomEventModal(source));
     gameEvents.on('open-weather-modal', () => this.openWeatherModal());
+    gameEvents.on('quality-changed', (quality) => this.syncQualityButton(quality));
+    gameEvents.on('toggle-perf-hud', (explicit) => {
+      const next = explicit === undefined ? !this.perfHudVisible : explicit;
+      this.perfHudVisible = next;
+      this.elPerfOverlay.classList.toggle('hidden', !this.perfHudVisible);
+      if (this.perfHudVisible && !this.elPerfOverlay.textContent) {
+        this.elPerfOverlay.innerHTML = `<span class="perf-fps perf-fps-good">FPS --</span><span class="perf-sep">·</span><span class="perf-meta">采样中… [${QUALITY_LABELS[this.currentQuality]}]</span>`;
+      }
+    });
+    gameEvents.on('perf-stats', (stats) => this.renderPerfOverlay(stats));
     gameEvents.on('context-hint', (text) => {
       this.elContextHint.textContent = text;
     });
@@ -612,6 +646,16 @@ export class UIController {
       gameEvents.emit('travel-scene', target);
     });
 
+    this.elBtnQuality.addEventListener('click', () => {
+      this.elBtnQuality.blur();
+      const idx = QUALITY_CYCLE.indexOf(this.currentQuality);
+      const next = QUALITY_CYCLE[(idx + 1) % QUALITY_CYCLE.length];
+      sfx.playPop(3);
+      this.syncQualityButton(next);
+      gameEvents.emit('set-quality', next);
+      this.showToast(`⚡ 画质已切换为【${QUALITY_TOAST_LABELS[next]}】`);
+    });
+
     this.elBtnSound.addEventListener('click', () => {
       const muted = sfx.toggleMute();
       this.elBtnSound.textContent = muted ? '🔇' : '🔊';
@@ -763,6 +807,26 @@ export class UIController {
           : '🏘️ 山下小镇商业街（超市·药房·五金）';
         break;
     }
+  }
+
+  private syncQualityButton(quality: GraphicsQuality): void {
+    this.currentQuality = quality;
+    this.elBtnQuality.textContent = `⚡ ${QUALITY_LABELS[quality]}`;
+    this.elBtnQuality.classList.toggle('q-low', quality === 'low');
+    this.elBtnQuality.classList.toggle('q-balanced', quality === 'balanced');
+    this.elBtnQuality.classList.toggle('q-ultra', quality === 'ultra');
+  }
+
+  private renderPerfOverlay(stats: PerfStats): void {
+    if (!this.perfHudVisible) return;
+    const fps = Math.round(stats.fps);
+    const fpsClass = fps >= 50 ? 'perf-fps-good' : fps >= 30 ? 'perf-fps-mid' : 'perf-fps-low';
+    const trisK = (stats.triangles / 1000).toFixed(1);
+    const qualityLabel = QUALITY_LABELS[stats.quality] ?? QUALITY_LABELS[this.currentQuality];
+    this.elPerfOverlay.innerHTML =
+      `<span class="perf-fps ${fpsClass}">FPS ${fps} (${stats.frameMs.toFixed(1)}ms)</span>` +
+      `<span class="perf-sep">·</span>` +
+      `<span class="perf-meta">Calls ${stats.calls} · Tris ${trisK}k · Lights ${stats.activePointLights} · [${qualityLabel}]</span>`;
   }
 
   private renderCombatSkillCooldowns(): void {

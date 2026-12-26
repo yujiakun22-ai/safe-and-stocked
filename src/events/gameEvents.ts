@@ -23,6 +23,19 @@ export interface CombatHudState {
   nearbyDroppedCount: number;
 }
 
+export type GraphicsQuality = 'low' | 'balanced' | 'ultra';
+
+export interface PerfStats {
+  fps: number;
+  frameMs: number;
+  calls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  activePointLights: number;
+  quality: GraphicsQuality;
+}
+
 type EventMap = {
   'open-inspector': string;
   'close-inspector': void;
@@ -50,6 +63,10 @@ type EventMap = {
   'combat-hud-state': CombatHudState;
   'trigger-combat-action': 'attack' | 'block' | 'alarm';
   'world-chip-click': string;
+  'set-quality': GraphicsQuality;
+  'quality-changed': GraphicsQuality;
+  'toggle-perf-hud': boolean | undefined;
+  'perf-stats': PerfStats;
 };
 
 type Handler<T> = (payload: T) => void;

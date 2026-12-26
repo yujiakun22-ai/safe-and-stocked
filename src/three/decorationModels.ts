@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { DecorationId } from '../data/decorations';
+import { mergeStaticSubtree } from './batching';
 import { markShared } from './dispose';
 
 const decorTexCache = new Map<string, THREE.CanvasTexture>();
@@ -36,13 +37,47 @@ function makeDecorTex(
   return tex;
 }
 
+const decorMatCache = new Map<string, THREE.MeshStandardMaterial>();
+
+function serializeDecorExtraKey(extra: Partial<THREE.MeshStandardMaterialParameters>): string {
+  const keys = Object.keys(extra) as (keyof THREE.MeshStandardMaterialParameters)[];
+  if (keys.length === 0) return '';
+  keys.sort();
+  const parts: string[] = [];
+  for (const k of keys) {
+    const v = extra[k];
+    if (v === undefined) continue;
+    if (v instanceof THREE.Texture) {
+      parts.push(`${k}:tex:${v.uuid}`);
+    } else if (v instanceof THREE.Color) {
+      parts.push(`${k}:col:${v.getHexString()}`);
+    } else if (typeof v === 'object' && v !== null) {
+      return '__nocache__';
+    } else {
+      parts.push(`${k}:${String(v)}`);
+    }
+  }
+  return parts.join(',');
+}
+
 function mat(
   color: number,
   roughness = 0.46,
   metalness = 0.05,
   extra: Partial<THREE.MeshStandardMaterialParameters> = {}
 ): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  const extraKey = serializeDecorExtraKey(extra);
+  if (extraKey === '__nocache__') {
+    return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  }
+  const key = `${color}|${roughness}|${metalness}|${extraKey}`;
+  const cached = decorMatCache.get(key);
+  if (cached) return cached;
+
+  const created = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  markShared(created);
+  decorMatCache.set(key, created);
+  return created;
 }
 
 // ==================== Procedural Canvas Textures ====================
@@ -1104,7 +1139,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       g.add(rod);
 
       // Soft translucent ivory sheer drape panels behind the copper strands
-      const gauzeMat = new THREE.MeshPhysicalMaterial({
+      const gauzeMat = new THREE.MeshStandardMaterial({
         color: 0xfff5e4,
         transparent: true,
         opacity: 0.22,
@@ -1120,6 +1155,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       const wireMat = mat(0xb87a4a, 0.4, 0.65);
       const fairyGroup = new THREE.Group();
       fairyGroup.name = 'decor_fairy_lights';
+      fairyGroup.userData.noMerge = true;
 
       const bulbGeo = new THREE.SphereGeometry(0.026, 8, 8);
       const starGeo = new THREE.OctahedronGeometry(0.046, 0);
@@ -1154,7 +1190,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Smoky dark acrylic backing panel flush at z = 0
       const acrylic = new THREE.Mesh(
         new RoundedBoxGeometry(1.86, 0.98, 0.04, 2, 0.02),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0x101524,
           transparent: true,
           opacity: 0.84,
@@ -1178,6 +1214,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
 
       const neonGroup = new THREE.Group();
       neonGroup.name = 'decor_neon_glow';
+      neonGroup.userData.noMerge = true;
 
       // Crisp glowing "FULL STOCK" neon lettering face
       const neonTex = getNeonStockedTexture();
@@ -1342,7 +1379,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       capRing.position.set(0.32, 1.03, 0.1);
       const capDome = new THREE.Mesh(
         new THREE.SphereGeometry(0.22, 18, 12, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xe6f7ff,
           transparent: true,
           opacity: 0.48,
@@ -1368,6 +1405,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Dangling spring pom-pom toy (animated!)
       const pomPivot = new THREE.Group();
       pomPivot.name = 'decor_cat_pompom';
+      pomPivot.userData.noMerge = true;
       pomPivot.position.set(0.14, 1.44, 0.04);
       const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.28, 6), mat(0xd8c4a6, 0.8));
       cord.position.y = -0.14;
@@ -1442,6 +1480,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Spinning vinyl record disc (named for DecorationRenderer!)
       const discGroup = new THREE.Group();
       discGroup.name = 'decor_vinyl_disc';
+      discGroup.userData.noMerge = true;
       discGroup.position.set(-0.18, 0.914, 0);
       const vinyl = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.012, 26), mat(0x14171c, 0.16, 0.32));
       const label = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.015, 18), mat(0xf2763b, 0.36));
@@ -1463,7 +1502,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Propped translucent acrylic dust lid
       const lid = new THREE.Mesh(
         new RoundedBoxGeometry(0.75, 0.025, 0.46, 2, 0.01),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xdff2ff,
           transparent: true,
           opacity: 0.26,
@@ -1668,6 +1707,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Animated sculpted flame group named 'decor_flame' (hidden when !isActive)
       const flameGroup = new THREE.Group();
       flameGroup.name = 'decor_flame';
+      flameGroup.userData.noMerge = true;
       flameGroup.position.set(0, 0.28, 0.1);
       flameGroup.visible = isActive;
 
@@ -1756,6 +1796,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
         })
       );
       screen.name = 'decor_arcade_screen';
+      screen.userData.noMerge = true;
       screen.position.set(0, 1.18, 0.268);
       screen.rotation.x = -0.18;
 
@@ -1925,6 +1966,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Animated waving right paw named 'decor_lucky_paw'
       const pawPivot = new THREE.Group();
       pawPivot.name = 'decor_lucky_paw';
+      pawPivot.userData.noMerge = true;
       pawPivot.position.set(0.18, 0.42, 0.06);
       const pawArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.13, 8, 12), ceramicCream);
       pawArm.position.set(0.02, 0.11, 0.02);
@@ -1963,7 +2005,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
 
       const amberShade = new THREE.Mesh(
         new THREE.SphereGeometry(0.185, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xffb347,
           emissive: 0xff881c,
           emissiveIntensity: 1.85,
@@ -1985,7 +2027,7 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       // Scented frosted glass jar candle resting below on marble base
       const jar = new THREE.Mesh(
         new THREE.CylinderGeometry(0.115, 0.11, 0.19, 18),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           color: 0xffe4d4,
           transparent: true,
           opacity: 0.72,
@@ -2067,6 +2109,9 @@ export function createDecorationModel(id: DecorationId, isActive = true): THREE.
       }
     }
   });
+
+  // Batch static sub-meshes per decoration while preserving all animated named children (noMerge)
+  mergeStaticSubtree(g);
 
   return g;
 }

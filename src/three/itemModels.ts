@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { ItemId } from '../data/items';
+import { mergeStaticSubtree } from './batching';
 import { markShared, markSubtreeShared } from './dispose';
 import {
   getAntibioticsLabelTexture,
@@ -287,8 +288,57 @@ function getSolarCellTexture(): THREE.CanvasTexture {
   });
 }
 
-function mat(color: number, roughness = 0.42, metalness = 0.06, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+const itemMatCache = new Map<string, THREE.MeshStandardMaterial>();
+
+function serializeExtraMatKey(extra: Partial<THREE.MeshStandardMaterialParameters>): string {
+  const keys = Object.keys(extra) as (keyof THREE.MeshStandardMaterialParameters)[];
+  if (keys.length === 0) return '';
+  keys.sort();
+  const parts: string[] = [];
+  for (const k of keys) {
+    const v = extra[k];
+    if (v === undefined) continue;
+    if (v instanceof THREE.Texture) {
+      parts.push(`${k}:tex:${v.uuid}`);
+    } else if (v instanceof THREE.Color) {
+      parts.push(`${k}:col:${v.getHexString()}`);
+    } else if (typeof v === 'object' && v !== null) {
+      return '__nocache__';
+    } else {
+      parts.push(`${k}:${String(v)}`);
+    }
+  }
+  return parts.join(',');
+}
+
+function mat(
+  color: number,
+  roughness = 0.42,
+  metalness = 0.06,
+  extra: Partial<THREE.MeshStandardMaterialParameters> = {}
+): THREE.MeshStandardMaterial {
+  const extraKey = serializeExtraMatKey(extra);
+  if (extraKey === '__nocache__') {
+    return new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  }
+  const key = `${color}|${roughness}|${metalness}|${extraKey}`;
+  const cached = itemMatCache.get(key);
+  if (cached) return cached;
+
+  const created = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+  markShared(created);
+  itemMatCache.set(key, created);
+  return created;
+}
+
+function pruneEmptySubgroups(root: THREE.Object3D): void {
+  for (let i = root.children.length - 1; i >= 0; i--) {
+    const child = root.children[i];
+    pruneEmptySubgroups(child);
+    if (child.type === 'Group' && child.children.length === 0 && !child.name) {
+      root.remove(child);
+    }
+  }
 }
 
 const itemPrototypeCache = new Map<ItemId, THREE.Group>();
@@ -301,6 +351,8 @@ export function createItemModel(id: ItemId): THREE.Group {
   let proto = itemPrototypeCache.get(id);
   if (!proto) {
     proto = buildItemPrototype(id);
+    mergeStaticSubtree(proto, { markAsShared: true });
+    pruneEmptySubgroups(proto);
     markSubtreeShared(proto);
     itemPrototypeCache.set(id, proto);
   }

@@ -6,7 +6,7 @@ import { DECORATION_MAP, DECOR_SLOT_MAP } from '../data/decorations';
 import type { WeatherVisualMode } from '../data/disasters';
 import { ITEM_MAP, type ItemId } from '../data/items';
 import { ROOM_MAP, getRoomAtPosition, type RoomId, type SafeHouseFloor } from '../data/rooms';
-import { gameEvents } from '../events/gameEvents';
+import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type StockTransfer } from '../state/gameStore';
 import {
   attachSurvivorGear,
@@ -23,6 +23,7 @@ import {
   createWorkshopStation,
   type SurvivorGearRig,
 } from './actors';
+import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { DecorationRenderer, type DecorHitTarget } from './DecorationRenderer';
 import { disposeObject3D, disposeSceneChildren } from './dispose';
 import { HilltopEnvironment } from './HilltopEnvironment';
@@ -257,6 +258,7 @@ export class SafeHouseDiorama {
   private loungeLight!: THREE.PointLight;
   private airlockLight!: THREE.PointLight;
   private vaultLight!: THREE.PointLight;
+  private coldStorageLight!: THREE.PointLight;
   private b1UtilityLights: THREE.PointLight[] = [];
   private ambientHemi!: THREE.HemisphereLight;
   private sunDir!: THREE.DirectionalLight;
@@ -330,7 +332,7 @@ export class SafeHouseDiorama {
     this.groundFloorGroup.add(this.porchGroup);
 
     // Attach DecorationRenderer groups into their respective floor root groups
-    // Both Ground (1F+2F) and Basement (B1) maintain exactly 6 active PointLights so floor switches trigger ZERO shader recompilations!
+    // Ground maintains 6 PointLights (5 room lights + 1 streetLight); Basement maintains 4 PointLights!
     this.groundFloorGroup.add(this.decorRenderer.groundGroup);
     this.basementFloorGroup.add(this.decorRenderer.basementGroup);
 
@@ -351,6 +353,16 @@ export class SafeHouseDiorama {
 
   public getActiveFloor(): SafeHouseFloor {
     return this.activeFloor;
+  }
+
+  public applyQuality(quality: GraphicsQuality): void {
+    const sz = quality === 'low' ? 512 : quality === 'balanced' ? 1024 : 2048;
+    this.sunDir.castShadow = true;
+    if (this.sunDir.shadow.mapSize.x !== sz || this.sunDir.shadow.mapSize.y !== sz) {
+      this.sunDir.shadow.mapSize.set(sz, sz);
+      this.sunDir.shadow.map?.dispose();
+      this.sunDir.shadow.map = null;
+    }
   }
 
   public resetContextHint(): void {
@@ -729,7 +741,7 @@ export class SafeHouseDiorama {
     parent.add(wire);
   }
 
-  private createCargoElevator(direction: 'down' | 'up', withLight = true): { group: THREE.Group; pad: THREE.Mesh } {
+  private createCargoElevator(direction: 'down' | 'up', _withLight = false): { group: THREE.Group; pad: THREE.Mesh } {
     const g = new THREE.Group();
     const steelDark = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.44, metalness: 0.68 });
     const steelMid = new THREE.MeshStandardMaterial({ color: 0x4c5a6b, roughness: 0.34, metalness: 0.72 });
@@ -820,12 +832,6 @@ export class SafeHouseDiorama {
     );
     beacon.position.set(0, 2.75, -0.92);
 
-    if (withLight) {
-      const elevLight = new THREE.PointLight(direction === 'down' ? 0x62e5ff : 0xffc86b, 2.0, 6.2, 1.5);
-      elevLight.position.set(0, 2.15, 0.1);
-      g.add(elevLight);
-    }
-
     // Invisible generous click volume so clicking anywhere in the elevator shaft triggers cleanly
     const clickBox = new THREE.Mesh(
       new THREE.BoxGeometry(2.05, 2.4, 2.05),
@@ -833,6 +839,8 @@ export class SafeHouseDiorama {
     );
     clickBox.position.set(0, 1.2, 0);
 
+    pad.userData.noMerge = true;
+    clickBox.userData.noMerge = true;
     g.add(gantry, signFace, beacon, clickBox);
     g.traverse((o) => {
       if (o instanceof THREE.Mesh && o !== clickBox) {
@@ -841,12 +849,17 @@ export class SafeHouseDiorama {
         o.receiveShadow = true;
       }
     });
+    mergeStaticSubtree(g);
 
     return { group: g, pad };
   }
 
   private buildGroundFloorArchitecture(): void {
     const root = this.groundFloorGroup;
+    const staticArchGroup = new THREE.Group();
+    staticArchGroup.name = 'ground_static_arch';
+    root.add(staticArchGroup);
+
     const concreteTex = getConcreteWallTexture();
     const concreteMat = new THREE.MeshStandardMaterial({ map: concreteTex, roughness: 0.8, metalness: 0.06 });
     const partitionMat = new THREE.MeshStandardMaterial({
@@ -861,23 +874,23 @@ export class SafeHouseDiorama {
     const floors = this.createFloorMaterials();
 
     // ==================== 1. Floating Cutaway Pedestal (20.8 × 0.72 × 11.4) ====================
-    const mainBase = new THREE.Mesh(new RoundedBoxGeometry(20.8, 0.72, 11.4, 3, 0.09), darkBaseMat);
+    const mainBase = new THREE.Mesh(optimizeRoundedBox(20.8, 0.72, 11.4, 2, 0.09), darkBaseMat);
     mainBase.position.set(0, -0.4, 0);
     mainBase.receiveShadow = true;
-    root.add(mainBase);
+    staticArchGroup.add(mainBase);
 
     const plinthLip = new THREE.Mesh(
-      new RoundedBoxGeometry(20.92, 0.12, 11.52, 2, 0.03),
+      optimizeRoundedBox(20.92, 0.12, 11.52, 1, 0.03),
       new THREE.MeshStandardMaterial({ color: 0x374457, roughness: 0.42, metalness: 0.55 })
     );
     plinthLip.position.set(0, -0.7, 0);
-    root.add(plinthLip);
+    staticArchGroup.add(plinthLip);
 
     const addFloorZone = (cx: number, cz: number, w: number, d: number, mat: THREE.Material, yTop = 0) => {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mat);
       tile.position.set(cx, yTop - 0.04, cz);
       tile.receiveShadow = true;
-      root.add(tile);
+      staticArchGroup.add(tile);
     };
 
     // ==================== 2. 1F Thematic Room Floors (y = 0) ====================
@@ -900,7 +913,7 @@ export class SafeHouseDiorama {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.016, d), thresholdMat);
       strip.position.set(x, 0.008, z);
       strip.receiveShadow = true;
-      root.add(strip);
+      staticArchGroup.add(strip);
     };
     addTrim(-7.6, -0.4, 4.8, 0.07);
     addTrim(0.0, -0.4, 4.5, 0.07);
@@ -909,20 +922,20 @@ export class SafeHouseDiorama {
     // ==================== 3. 2F Split-Level Raised Loft Plinth & Floor (y = 2.05) ====================
     // Solid architectural bunker-concrete plinth underneath 2F greenhouse (x ∈ [2.4, 9.85], z ∈ [-5.4, -0.4])
     // Zero occlusion between 1F and 2F because player cannot walk under 2F!
-    const loftPlinth = new THREE.Mesh(new RoundedBoxGeometry(7.46, this.loftElevation, 5.04, 3, 0.05), concreteMat);
+    const loftPlinth = new THREE.Mesh(optimizeRoundedBox(7.46, this.loftElevation, 5.04, 2, 0.05), concreteMat);
     loftPlinth.position.set(6.13, this.loftElevation / 2, -2.92);
     loftPlinth.castShadow = true;
     loftPlinth.receiveShadow = true;
-    root.add(loftPlinth);
+    staticArchGroup.add(loftPlinth);
 
     // Warm architectural recessed cove light along south fascia of 2F plinth (facing 1F lounge & spa!)
     const coveRecess = new THREE.Mesh(
-      new RoundedBoxGeometry(6.8, 0.14, 0.1, 2, 0.02),
+      optimizeRoundedBox(6.8, 0.14, 0.1, 1, 0.02),
       new THREE.MeshStandardMaterial({ color: 0x262e39, roughness: 0.55, metalness: 0.4 })
     );
     coveRecess.position.set(6.1, 1.88, -0.39);
     const coveGlow = new THREE.Mesh(
-      new RoundedBoxGeometry(6.5, 0.06, 0.06, 2, 0.015),
+      optimizeRoundedBox(6.5, 0.06, 0.06, 1, 0.015),
       new THREE.MeshStandardMaterial({
         color: 0xfff4d8,
         emissive: 0xffba5c,
@@ -931,11 +944,11 @@ export class SafeHouseDiorama {
       })
     );
     coveGlow.position.set(6.1, 1.88, -0.36);
-    root.add(coveRecess, coveGlow);
+    staticArchGroup.add(coveRecess, coveGlow);
 
     // Sleek Glass Solar-Inverter Telemetry Observation Fascia inlaid on south face of 2F plinth
     const fasciaFrame = new THREE.Mesh(
-      new RoundedBoxGeometry(3.4, 1.02, 0.12, 2, 0.03),
+      optimizeRoundedBox(3.4, 1.02, 0.12, 1, 0.03),
       new THREE.MeshStandardMaterial({ color: 0x2d3846, roughness: 0.36, metalness: 0.68 })
     );
     fasciaFrame.position.set(6.15, 1.02, -0.39);
@@ -945,7 +958,7 @@ export class SafeHouseDiorama {
     );
     fasciaBack.position.set(6.15, 1.02, -0.35);
     const fasciaGlass = new THREE.Mesh(
-      new RoundedBoxGeometry(3.18, 0.84, 0.03, 2, 0.01),
+      optimizeRoundedBox(3.18, 0.84, 0.03, 1, 0.01),
       new THREE.MeshStandardMaterial({
         color: 0xa6ecff,
         transparent: true,
@@ -955,7 +968,7 @@ export class SafeHouseDiorama {
       })
     );
     fasciaGlass.position.set(6.15, 1.02, -0.31);
-    root.add(fasciaFrame, fasciaBack, fasciaGlass);
+    staticArchGroup.add(fasciaFrame, fasciaBack, fasciaGlass);
 
     // Glowing solar battery bars inside telemetry observation fascia
     const inverterBarMat = new THREE.MeshStandardMaterial({
@@ -966,16 +979,16 @@ export class SafeHouseDiorama {
     });
     for (let i = 0; i < 6; i++) {
       const h = 0.24 + (i % 3) * 0.14;
-      const bar = new THREE.Mesh(new RoundedBoxGeometry(0.18, h, 0.04, 1, 0.01), inverterBarMat);
+      const bar = new THREE.Mesh(optimizeRoundedBox(0.18, h, 0.04, 1, 0.01), inverterBarMat);
       bar.position.set(4.95 + i * 0.32, 0.76 + h / 2, -0.34);
-      root.add(bar);
+      staticArchGroup.add(bar);
     }
     const solarStatusStrip = new THREE.Mesh(
-      new RoundedBoxGeometry(0.75, 0.1, 0.04, 1, 0.01),
+      optimizeRoundedBox(0.75, 0.1, 0.04, 1, 0.01),
       new THREE.MeshStandardMaterial({ color: 0xffe6a3, emissive: 0xffb338, emissiveIntensity: 2.5 })
     );
     solarStatusStrip.position.set(7.15, 1.15, -0.34);
-    root.add(solarStatusStrip);
+    staticArchGroup.add(solarStatusStrip);
 
     // 2F Sage Greenhouse Tile Floor (y = 2.05)
     addFloorZone(6.1, -2.9, 7.4, 5.0, floors.greenhouse, this.loftElevation);
@@ -1013,7 +1026,7 @@ export class SafeHouseDiorama {
       pane.position.set(cx, this.loftElevation + railH / 2, cz);
 
       const topBar = new THREE.Mesh(
-        new RoundedBoxGeometry(isAlongX ? len + 0.06 : 0.08, 0.055, isAlongX ? 0.08 : len + 0.06, 2, 0.015),
+        optimizeRoundedBox(isAlongX ? len + 0.06 : 0.08, 0.055, isAlongX ? 0.08 : len + 0.06, 1, 0.015),
         steelPostMat
       );
       topBar.position.set(cx, this.loftElevation + railH, cz);
@@ -1024,14 +1037,14 @@ export class SafeHouseDiorama {
       );
       glowTrim.position.set(cx, this.loftElevation + 0.04, cz);
 
-      root.add(pane, topBar, glowTrim);
+      staticArchGroup.add(pane, topBar, glowTrim);
 
       const posts = Math.max(2, Math.round(len / 1.8) + 1);
       for (let i = 0; i < posts; i++) {
         const t = i / (posts - 1);
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, railH, 8), steelPostMat);
         post.position.set(THREE.MathUtils.lerp(x1, x2, t), this.loftElevation + railH / 2, THREE.MathUtils.lerp(z1, z2, t));
-        root.add(post);
+        staticArchGroup.add(post);
       }
     };
 
@@ -1063,7 +1076,7 @@ export class SafeHouseDiorama {
       const sx = this.stairMinX + (i + 0.5) * treadRun;
       const sy = (i + 1) * riserH;
       const tread = new THREE.Mesh(
-        new RoundedBoxGeometry(treadRun + 0.05, 0.085, stairWidth - 0.08, 2, 0.015),
+        optimizeRoundedBox(treadRun + 0.05, 0.085, stairWidth - 0.08, 1, 0.015),
         treadOakMat
       );
       tread.position.set(sx, sy - 0.042, stairCenterZ);
@@ -1091,12 +1104,12 @@ export class SafeHouseDiorama {
     const slopeLen = Math.hypot(stairRun, this.loftElevation);
     const slopeAngle = Math.atan2(this.loftElevation, stairRun);
     for (const railZ of [this.stairMinZ, this.stairMaxZ]) {
-      const stringer = new THREE.Mesh(new RoundedBoxGeometry(slopeLen + 0.12, 0.18, 0.075, 2, 0.015), stringerSteelMat);
+      const stringer = new THREE.Mesh(optimizeRoundedBox(slopeLen + 0.12, 0.18, 0.075, 1, 0.015), stringerSteelMat);
       stringer.position.set((this.stairMinX + this.stairMaxX) / 2, this.loftElevation / 2 - 0.06, railZ);
       stringer.rotation.z = slopeAngle;
       stairGroup.add(stringer);
 
-      const handrail = new THREE.Mesh(new RoundedBoxGeometry(slopeLen + 0.16, 0.055, 0.065, 2, 0.015), steelPostMat);
+      const handrail = new THREE.Mesh(optimizeRoundedBox(slopeLen + 0.16, 0.055, 0.065, 1, 0.015), steelPostMat);
       handrail.position.set((this.stairMinX + this.stairMaxX) / 2, this.loftElevation / 2 + 0.78, railZ);
       handrail.rotation.z = slopeAngle;
       stairGroup.add(handrail);
@@ -1115,48 +1128,48 @@ export class SafeHouseDiorama {
         stairGroup.add(post);
       }
     }
-    root.add(stairGroup);
+    staticArchGroup.add(stairGroup);
 
     // ==================== 5. Perimeter Cutaway Walls ====================
     // Tall North Back Wall at z = -5.45 (thickness 0.42 -> south face at -5.24, flush with slot_workshop_wall at -5.18!)
     // West section behind medbay & central hub (x ∈ [-10.05, 2.45], h = 3.9)
-    const backWallWest = new THREE.Mesh(new RoundedBoxGeometry(12.5, 3.9, 0.42, 3, 0.05), concreteMat);
+    const backWallWest = new THREE.Mesh(optimizeRoundedBox(12.5, 3.9, 0.42, 2, 0.05), concreteMat);
     backWallWest.position.set(-3.8, 1.95, -5.45);
     backWallWest.castShadow = true;
     backWallWest.receiveShadow = true;
-    const backCapWest = new THREE.Mesh(new RoundedBoxGeometry(12.56, 0.1, 0.48, 2, 0.02), capTrimMat);
+    const backCapWest = new THREE.Mesh(optimizeRoundedBox(12.56, 0.1, 0.48, 1, 0.02), capTrimMat);
     backCapWest.position.set(-3.8, 3.93, -5.45);
-    root.add(backWallWest, backCapWest);
+    staticArchGroup.add(backWallWest, backCapWest);
 
     // East tall loft North Wall behind 2F greenhouse (x ∈ [2.45, 10.05], rises to y = 5.45!)
-    const backWallLoft = new THREE.Mesh(new RoundedBoxGeometry(7.82, 5.45, 0.42, 3, 0.05), concreteMat);
+    const backWallLoft = new THREE.Mesh(optimizeRoundedBox(7.82, 5.45, 0.42, 2, 0.05), concreteMat);
     backWallLoft.position.set(6.35, 2.725, -5.45);
     backWallLoft.castShadow = true;
     backWallLoft.receiveShadow = true;
-    const backCapLoft = new THREE.Mesh(new RoundedBoxGeometry(7.9, 0.1, 0.48, 2, 0.02), capTrimMat);
+    const backCapLoft = new THREE.Mesh(optimizeRoundedBox(7.9, 0.1, 0.48, 1, 0.02), capTrimMat);
     backCapLoft.position.set(6.35, 5.48, -5.45);
-    root.add(backWallLoft, backCapLoft);
+    staticArchGroup.add(backWallLoft, backCapLoft);
 
     // Tall East Right Wall at x = +10.05
     // South section behind 1F spa_bathroom (z ∈ [-0.4, +5.45], h = 3.9)
-    const rightWallSouth = new THREE.Mesh(new RoundedBoxGeometry(0.42, 3.9, 5.88, 3, 0.05), concreteMat);
+    const rightWallSouth = new THREE.Mesh(optimizeRoundedBox(0.42, 3.9, 5.88, 2, 0.05), concreteMat);
     rightWallSouth.position.set(10.05, 1.95, 2.52);
     rightWallSouth.castShadow = true;
     rightWallSouth.receiveShadow = true;
-    const rightCapSouth = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.1, 5.92, 2, 0.02), capTrimMat);
+    const rightCapSouth = new THREE.Mesh(optimizeRoundedBox(0.48, 0.1, 5.92, 1, 0.02), capTrimMat);
     rightCapSouth.position.set(10.05, 3.93, 2.52);
-    root.add(rightWallSouth, rightCapSouth);
+    staticArchGroup.add(rightWallSouth, rightCapSouth);
 
     // North tall loft East Wall behind 2F greenhouse (z ∈ [-5.45, -0.4], h = 5.45) with sunlit skylight mullion window!
-    const rightWallLoft = new THREE.Mesh(new RoundedBoxGeometry(0.42, 5.45, 5.1, 3, 0.05), concreteMat);
+    const rightWallLoft = new THREE.Mesh(optimizeRoundedBox(0.42, 5.45, 5.1, 2, 0.05), concreteMat);
     rightWallLoft.position.set(10.05, 2.725, -2.92);
     rightWallLoft.castShadow = true;
     rightWallLoft.receiveShadow = true;
-    const rightCapLoft = new THREE.Mesh(new RoundedBoxGeometry(0.48, 0.1, 5.16, 2, 0.02), capTrimMat);
+    const rightCapLoft = new THREE.Mesh(optimizeRoundedBox(0.48, 0.1, 5.16, 1, 0.02), capTrimMat);
     rightCapLoft.position.set(10.05, 5.48, -2.92);
     // Decorative warm backlit loft greenhouse window panel on east wall
     const loftWindow = new THREE.Mesh(
-      new RoundedBoxGeometry(0.08, 1.65, 2.6, 2, 0.02),
+      optimizeRoundedBox(0.08, 1.65, 2.6, 1, 0.02),
       new THREE.MeshStandardMaterial({
         color: 0xdff5ff,
         emissive: 0x62b8e8,
@@ -1165,33 +1178,33 @@ export class SafeHouseDiorama {
       })
     );
     loftWindow.position.set(9.84, 3.72, -2.9);
-    root.add(rightWallLoft, rightCapLoft, loftWindow);
+    staticArchGroup.add(rightWallLoft, rightCapLoft, loftWindow);
 
     // Left Exterior Bunker Wall (x = -10.05) flanking Armored Vault Door at z = 2.9 (opening z ∈ [2.01, 3.79])
-    const leftWallBack = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.7, 7.5, 3, 0.05), concreteMat);
+    const leftWallBack = new THREE.Mesh(optimizeRoundedBox(0.46, 3.7, 7.5, 2, 0.05), concreteMat);
     leftWallBack.position.set(-10.05, 1.85, -1.72);
     leftWallBack.castShadow = true;
     leftWallBack.receiveShadow = true;
-    const leftWallBackCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 7.54, 2, 0.02), capTrimMat);
+    const leftWallBackCap = new THREE.Mesh(optimizeRoundedBox(0.52, 0.1, 7.54, 1, 0.02), capTrimMat);
     leftWallBackCap.position.set(-10.05, 3.73, -1.72);
-    root.add(leftWallBack, leftWallBackCap);
+    staticArchGroup.add(leftWallBack, leftWallBackCap);
 
-    const leftWallFront = new THREE.Mesh(new RoundedBoxGeometry(0.46, 1.05, 1.7, 3, 0.05), concreteMat);
+    const leftWallFront = new THREE.Mesh(optimizeRoundedBox(0.46, 1.05, 1.7, 2, 0.05), concreteMat);
     leftWallFront.position.set(-10.05, 0.525, 4.62);
     leftWallFront.castShadow = true;
     leftWallFront.receiveShadow = true;
-    const leftWallFrontCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.08, 1.74, 2, 0.02), capTrimMat);
+    const leftWallFrontCap = new THREE.Mesh(optimizeRoundedBox(0.52, 0.08, 1.74, 1, 0.02), capTrimMat);
     leftWallFrontCap.position.set(-10.05, 1.08, 4.62);
-    root.add(leftWallFront, leftWallFrontCap);
+    staticArchGroup.add(leftWallFront, leftWallFrontCap);
 
     // Slim Perimeter Front Cutaway Lip (z = +5.45, h = 0.42)
-    const frontLip = new THREE.Mesh(new RoundedBoxGeometry(20.52, 0.42, 0.24, 2, 0.03), partitionMat);
+    const frontLip = new THREE.Mesh(optimizeRoundedBox(20.52, 0.42, 0.24, 1, 0.03), partitionMat);
     frontLip.position.set(0, 0.21, 5.45);
     frontLip.castShadow = true;
     frontLip.receiveShadow = true;
-    const frontLipCap = new THREE.Mesh(new RoundedBoxGeometry(20.58, 0.06, 0.28, 2, 0.015), capTrimMat);
+    const frontLipCap = new THREE.Mesh(optimizeRoundedBox(20.58, 0.06, 0.28, 1, 0.015), capTrimMat);
     frontLipCap.position.set(0, 0.44, 5.45);
-    root.add(frontLip, frontLipCap);
+    staticArchGroup.add(frontLip, frontLipCap);
 
     // ==================== 6. 1F Interior Dynamic Cutaway Partition & Feature Walls ====================
     // A. Living Lounge North Feature Accent Wall (x ∈ [-5.2, -2.2], z = -0.4, height = 2.65)
@@ -1282,27 +1295,27 @@ export class SafeHouseDiorama {
     const pipeSteel = new THREE.MeshStandardMaterial({ color: 0x4b5666, roughness: 0.36, metalness: 0.72 });
     const pipeCopper = new THREE.MeshStandardMaterial({ color: 0xa66942, roughness: 0.34, metalness: 0.65 });
 
-    const pipeBack1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 12.1, 10), pipeSteel);
+    const pipeBack1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 12.1, 8), pipeSteel);
     pipeBack1.rotation.z = Math.PI / 2;
     pipeBack1.position.set(-3.8, 3.52, -5.16);
-    const pipeBack2 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 11.9, 10), pipeCopper);
+    const pipeBack2 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 11.9, 8), pipeCopper);
     pipeBack2.rotation.z = Math.PI / 2;
     pipeBack2.position.set(-3.8, 3.3, -5.18);
-    const pipeRightSpa = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 5.4, 10), pipeCopper);
+    const pipeRightSpa = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 5.4, 8), pipeCopper);
     pipeRightSpa.rotation.x = Math.PI / 2;
     pipeRightSpa.position.set(9.78, 3.45, 2.5);
-    root.add(pipeBack1, pipeBack2, pipeRightSpa);
+    staticArchGroup.add(pipeBack1, pipeBack2, pipeRightSpa);
 
     // Signature room LED accent tubes
     // Medbay emerald LED accent
-    this.addAccentTube(root, -6.6, 3.06, -5.18, 5.4, 0.08, 0x63f59b, 2.7);
+    this.addAccentTube(staticArchGroup, -6.6, 3.06, -5.18, 5.4, 0.08, 0x63f59b, 2.7);
     // 2F Greenhouse magenta-violet grow crown strip
-    this.addAccentTube(root, 5.55, 4.92, -5.18, 5.6, 0.08, 0xe066ff, 3.1);
+    this.addAccentTube(staticArchGroup, 5.55, 4.92, -5.18, 5.6, 0.08, 0xe066ff, 3.1);
     // 1F Spa warm peach wall halo strip
-    this.addAccentTube(root, 9.78, 2.82, 2.9, 0.08, 4.1, 0xffcfb0, 2.6);
+    this.addAccentTube(staticArchGroup, 9.78, 2.82, 2.9, 0.08, 4.1, 0xffcfb0, 2.6);
 
-    // Warm fairy lights + twin brass pendant lamps in Living Lounge!
-    const bulbGeo = new THREE.SphereGeometry(0.078, 10, 10);
+    // Warm fairy lights + twin brass pendant lamps in Living Lounge (batched in staticArchGroup!)
+    const bulbGeo = new THREE.SphereGeometry(0.078, 8, 8);
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xfff7da,
       emissive: 0xffbc52,
@@ -1312,8 +1325,8 @@ export class SafeHouseDiorama {
     const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
 
     // Draped warm festoon strand across Living Lounge ceiling arch & Medbay back wall
-    this.addFairyStrand(root, -4.9, 1.85, 0.25, 3.06, 9, bulbGeo, bulbMat, wireMat);
-    this.addFairyStrand(root, -9.5, -3.6, -5.14, 3.24, 7, bulbGeo, bulbMat, wireMat);
+    this.addFairyStrand(staticArchGroup, -4.9, 1.85, 0.25, 3.06, 9, bulbGeo, bulbMat, wireMat);
+    this.addFairyStrand(staticArchGroup, -9.5, -3.6, -5.14, 3.24, 7, bulbGeo, bulbMat, wireMat);
 
     // Twin warm brass pendant lamps over Living Lounge hotpot!
     for (const [lx, lz] of [
@@ -1326,15 +1339,19 @@ export class SafeHouseDiorama {
       );
       cord.position.set(lx, 4.14, lz);
       const shade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.34, 0.25, 18, 1, true),
+        new THREE.ConeGeometry(0.34, 0.25, 14, 1, true),
         new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.3, metalness: 0.45, side: THREE.DoubleSide })
       );
       shade.position.set(lx, 3.36, lz);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), bulbMat);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), bulbMat);
       bulb.position.set(lx, 3.25, lz);
-      root.add(cord, shade, bulb);
+      staticArchGroup.add(cord, shade, bulb);
     }
-    const loungeLight = new THREE.PointLight(0xffbc61, 4.1, 11.8, 1.35);
+
+    // Batch all static 1F+2F architecture meshes to dramatically cut draw calls!
+    mergeStaticSubtree(staticArchGroup);
+
+    const loungeLight = new THREE.PointLight(0xffbc61, 4.3, 12.2, 1.35);
     loungeLight.position.set(-1.8, 3.05, 2.65);
     this.loungeLight = loungeLight;
     root.add(loungeLight);
@@ -1406,12 +1423,21 @@ export class SafeHouseDiorama {
         o.receiveShadow = true;
       }
     });
+    mergeStaticSubtree(this.doorGroup);
     root.add(this.doorGroup);
     this.registerInteractive('ground', this.doorGroup, { type: 'door', id: 'door', object: this.doorGroup });
   }
 
   private buildBasementFloorArchitecture(): void {
     const root = this.basementFloorGroup;
+    const b1StaticArchGroup = new THREE.Group();
+    b1StaticArchGroup.name = 'b1_static_arch';
+    root.add(b1StaticArchGroup);
+
+    const b1RocksGroup = new THREE.Group();
+    b1RocksGroup.name = 'b1_bedrock_rocks';
+    root.add(b1RocksGroup);
+
     const concreteTex = getConcreteWallTexture();
     const bunkerConcreteMat = new THREE.MeshStandardMaterial({
       map: concreteTex,
@@ -1430,27 +1456,27 @@ export class SafeHouseDiorama {
     const floors = this.createFloorMaterials();
 
     // ==================== 1. Heavy Ribbed Reinforced-Concrete Bunker Slab (20.0 × 0.72 × 10.6) ====================
-    const mainBase = new THREE.Mesh(new RoundedBoxGeometry(20.0, 0.72, 10.6, 3, 0.08), darkBaseMat);
+    const mainBase = new THREE.Mesh(optimizeRoundedBox(20.0, 0.72, 10.6, 2, 0.08), darkBaseMat);
     mainBase.position.set(0, -0.4, 0);
     mainBase.receiveShadow = true;
-    root.add(mainBase);
+    b1StaticArchGroup.add(mainBase);
 
     const foundationLip = new THREE.Mesh(
-      new RoundedBoxGeometry(20.16, 0.14, 10.76, 2, 0.03),
+      optimizeRoundedBox(20.16, 0.14, 10.76, 1, 0.03),
       new THREE.MeshStandardMaterial({ color: 0x354252, roughness: 0.4, metalness: 0.6 })
     );
     foundationLip.position.set(0, -0.71, 0);
-    root.add(foundationLip);
+    b1StaticArchGroup.add(foundationLip);
 
     // Structural concrete buttress ribs along south slab edge for unmistakable B1 mega-bunker identity
     const ribMat = new THREE.MeshStandardMaterial({ color: 0x2a3442, roughness: 0.65, metalness: 0.35 });
     for (let rx = -8.4; rx <= 8.4; rx += 2.8) {
-      const rib = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.7, 0.24, 2, 0.03), ribMat);
+      const rib = new THREE.Mesh(optimizeRoundedBox(0.42, 0.7, 0.24, 1, 0.03), ribMat);
       rib.position.set(rx, -0.36, 5.26);
-      root.add(rib);
+      b1StaticArchGroup.add(rib);
     }
 
-    // ==================== 1B. Mountain Bedrock Cavern Framing (carved deep inside granite mountain core!) ====================
+    // ==================== 1B. Mountain Bedrock Cavern Framing (batched Lambert, castShadow = false!) ====================
     const bedrockDarkMat = new THREE.MeshStandardMaterial({
       color: 0x262d38,
       roughness: 0.9,
@@ -1478,9 +1504,9 @@ export class SafeHouseDiorama {
       rock.position.set(x, y, z);
       rock.scale.set(sx, sy, sz);
       rock.rotation.set(0.18 * (alt ? 1 : -1), rotY, 0.12 * (alt ? -1 : 1));
-      rock.castShadow = true;
+      rock.castShadow = false;
       rock.receiveShadow = true;
-      root.add(rock);
+      b1RocksGroup.add(rock);
     };
 
     // North exterior granite strata behind z = -5.45
@@ -1510,11 +1536,14 @@ export class SafeHouseDiorama {
       addRockOutcrop(bx, -1.02, 5.15, 1.65, 0.58, 0.72, bx * 0.35, Math.abs(Math.round(bx)) % 2 === 0);
     }
 
+    // Batch all 23 exterior granite bedrock rocks into 2 lightweight Lambert draw calls!
+    mergeStaticSubtree(b1RocksGroup, { convertToLambert: true });
+
     const addFloorZone = (cx: number, cz: number, w: number, d: number, mat: THREE.Material) => {
       const tile = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mat);
       tile.position.set(cx, -0.04, cz);
       tile.receiveShadow = true;
-      root.add(tile);
+      b1StaticArchGroup.add(tile);
     };
 
     // ==================== 2. B1 Room Floor Zones (y = 0) ====================
@@ -1537,52 +1566,52 @@ export class SafeHouseDiorama {
     aisleNorth.position.set(0, 0.008, 0.2);
     const aisleSouth = aisleNorth.clone();
     aisleSouth.position.z = 0.8;
-    root.add(aisleNorth, aisleSouth);
+    b1StaticArchGroup.add(aisleNorth, aisleSouth);
 
     // ==================== 3. B1 Reinforced Concrete Bunker Walls ====================
     // Tall North Back Wall at z = -4.95, h = 3.9, depth = 0.46 (south face = -4.72, flush with slot_b1_dry_wall at -4.62!)
-    const backWall = new THREE.Mesh(new RoundedBoxGeometry(19.72, 3.9, 0.46, 3, 0.05), bunkerConcreteMat);
+    const backWall = new THREE.Mesh(optimizeRoundedBox(19.72, 3.9, 0.46, 2, 0.05), bunkerConcreteMat);
     backWall.position.set(0, 1.95, -4.95);
     backWall.castShadow = true;
     backWall.receiveShadow = true;
-    const backCap = new THREE.Mesh(new RoundedBoxGeometry(19.8, 0.1, 0.52, 2, 0.02), capTrimMat);
+    const backCap = new THREE.Mesh(optimizeRoundedBox(19.8, 0.1, 0.52, 1, 0.02), capTrimMat);
     backCap.position.set(0, 3.93, -4.95);
-    root.add(backWall, backCap);
+    b1StaticArchGroup.add(backWall, backCap);
 
     // Tall East Right Wall at x = +9.60, h = 3.9, thickness = 0.46 (west face = +9.37, flush with slot_b1_bunker_wall at +9.28!)
-    const rightWall = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.9, 10.22, 3, 0.05), bunkerConcreteMat);
+    const rightWall = new THREE.Mesh(optimizeRoundedBox(0.46, 3.9, 10.22, 2, 0.05), bunkerConcreteMat);
     rightWall.position.set(9.6, 1.95, 0.04);
     rightWall.castShadow = true;
     rightWall.receiveShadow = true;
-    const rightCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 10.3, 2, 0.02), capTrimMat);
+    const rightCap = new THREE.Mesh(optimizeRoundedBox(0.52, 0.1, 10.3, 1, 0.02), capTrimMat);
     rightCap.position.set(9.6, 3.93, 0.04);
-    root.add(rightWall, rightCap);
+    b1StaticArchGroup.add(rightWall, rightCap);
 
     // Tall West Left Bunker Wall at x = -9.65, h = 3.6
-    const leftWall = new THREE.Mesh(new RoundedBoxGeometry(0.46, 3.6, 10.22, 3, 0.05), bunkerConcreteMat);
+    const leftWall = new THREE.Mesh(optimizeRoundedBox(0.46, 3.6, 10.22, 2, 0.05), bunkerConcreteMat);
     leftWall.position.set(-9.65, 1.8, 0.04);
     leftWall.castShadow = true;
     leftWall.receiveShadow = true;
-    const leftCap = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.1, 10.3, 2, 0.02), capTrimMat);
+    const leftCap = new THREE.Mesh(optimizeRoundedBox(0.52, 0.1, 10.3, 1, 0.02), capTrimMat);
     leftCap.position.set(-9.65, 3.63, 0.04);
-    root.add(leftWall, leftCap);
+    b1StaticArchGroup.add(leftWall, leftCap);
 
     // Low Cutaway Front Curb at z = +5.0, h = 0.42
-    const frontCurb = new THREE.Mesh(new RoundedBoxGeometry(19.72, 0.42, 0.26, 2, 0.03), bunkerPartitionMat);
+    const frontCurb = new THREE.Mesh(optimizeRoundedBox(19.72, 0.42, 0.26, 1, 0.03), bunkerPartitionMat);
     frontCurb.position.set(0, 0.21, 5.0);
     frontCurb.castShadow = true;
     frontCurb.receiveShadow = true;
-    const frontCurbCap = new THREE.Mesh(new RoundedBoxGeometry(19.8, 0.06, 0.3, 2, 0.015), capTrimMat);
+    const frontCurbCap = new THREE.Mesh(optimizeRoundedBox(19.8, 0.06, 0.3, 1, 0.015), capTrimMat);
     frontCurbCap.position.set(0, 0.44, 5.0);
-    root.add(frontCurb, frontCurbCap);
+    b1StaticArchGroup.add(frontCurb, frontCurbCap);
 
     // Reinforced structural concrete beam pilasters along north back wall (clear of slot_b1_dry_wall at x = -6.4)
     for (const px of [-9.2, -2.8, 3.6, 9.2]) {
-      const pilaster = new THREE.Mesh(new RoundedBoxGeometry(0.32, 3.88, 0.26, 2, 0.03), ribMat);
+      const pilaster = new THREE.Mesh(optimizeRoundedBox(0.32, 3.88, 0.26, 1, 0.03), ribMat);
       pilaster.position.set(px, 1.94, -4.66);
       pilaster.castShadow = true;
       pilaster.receiveShadow = true;
-      root.add(pilaster);
+      b1StaticArchGroup.add(pilaster);
     }
 
     // ==================== 4. B1 Dynamic Cutaway Interior Dividers ====================
@@ -1638,19 +1667,19 @@ export class SafeHouseDiorama {
     const pipeSteel = new THREE.MeshStandardMaterial({ color: 0x4b5868, roughness: 0.34, metalness: 0.74 });
     const pipeCopper = new THREE.MeshStandardMaterial({ color: 0xa66942, roughness: 0.34, metalness: 0.65 });
 
-    const pipeN1 = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 18.9, 10), pipeSteel);
+    const pipeN1 = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 18.9, 8), pipeSteel);
     pipeN1.rotation.z = Math.PI / 2;
     pipeN1.position.set(0, 3.54, -4.65);
-    const pipeN2 = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 18.7, 10), pipeCopper);
+    const pipeN2 = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 18.7, 8), pipeCopper);
     pipeN2.rotation.z = Math.PI / 2;
     pipeN2.position.set(0, 3.28, -4.67);
-    const pipeE1 = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 9.6, 10), pipeSteel);
+    const pipeE1 = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 9.6, 8), pipeSteel);
     pipeE1.rotation.x = Math.PI / 2;
     pipeE1.position.set(9.3, 3.52, 0);
-    const pipeW1 = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 9.5, 10), pipeCopper);
+    const pipeW1 = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 9.5, 8), pipeCopper);
     pipeW1.rotation.x = Math.PI / 2;
     pipeW1.position.set(-9.34, 3.24, 0);
-    root.add(pipeN1, pipeN2, pipeE1, pipeW1);
+    b1StaticArchGroup.add(pipeN1, pipeN2, pipeE1, pipeW1);
 
     // Glowing bunker bulkhead wall lights along north & west concrete walls
     const bulkheadMat = new THREE.MeshStandardMaterial({
@@ -1660,37 +1689,45 @@ export class SafeHouseDiorama {
       roughness: 0.16,
     });
     for (const bx of [-6.4, 0.4, 6.6]) {
-      const cage = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.16, 0.18, 2, 0.03), capTrimMat);
+      const cage = new THREE.Mesh(optimizeRoundedBox(0.46, 0.16, 0.18, 1, 0.03), capTrimMat);
       cage.position.set(bx, 3.12, -4.68);
-      const lens = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.09, 0.12, 2, 0.02), bulkheadMat);
+      const lens = new THREE.Mesh(optimizeRoundedBox(0.36, 0.09, 0.12, 1, 0.02), bulkheadMat);
       lens.position.set(bx, 3.11, -4.62);
-      root.add(cage, lens);
+      b1StaticArchGroup.add(cage, lens);
     }
 
     // Room-specific signature LED accent tubes in B1
     // dry_vault warm amber warehouse strip
-    this.addAccentTube(root, -6.4, 2.94, -4.66, 4.8, 0.08, 0xffe099, 2.5);
+    this.addAccentTube(b1StaticArchGroup, -6.4, 2.94, -4.66, 4.8, 0.08, 0xffe099, 2.5);
     // cold_storage icy-cyan strip
-    this.addAccentTube(root, 0.4, 2.94, -4.66, 5.2, 0.08, 0x72e3ff, 2.9);
+    this.addAccentTube(b1StaticArchGroup, 0.4, 2.94, -4.66, 5.2, 0.08, 0x72e3ff, 2.9);
     // utility_room electric teal strip
-    this.addAccentTube(root, 6.6, 2.94, -4.66, 4.8, 0.08, 0x4ef0ff, 2.8);
+    this.addAccentTube(b1StaticArchGroup, 6.6, 2.94, -4.66, 4.8, 0.08, 0x4ef0ff, 2.8);
     // vault_lounge cozy violet-amber sanctuary crown accent along east wall
-    this.addAccentTube(root, 9.3, 3.16, 2.8, 0.08, 3.6, 0xc78cff, 2.8);
+    this.addAccentTube(b1StaticArchGroup, 9.3, 3.16, 2.8, 0.08, 3.6, 0xc78cff, 2.8);
 
     // Dry vault warm hanging warehouse lamp (#ffe099)
     const dryShade = new THREE.Mesh(
-      new THREE.ConeGeometry(0.38, 0.24, 16, 1, true),
+      new THREE.ConeGeometry(0.38, 0.24, 14, 1, true),
       new THREE.MeshStandardMaterial({ color: 0x525d6b, roughness: 0.4, metalness: 0.55, side: THREE.DoubleSide })
     );
     dryShade.position.set(-6.4, 3.25, -2.5);
-    const dryBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), bulkheadMat);
+    const dryBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), bulkheadMat);
     dryBulb.position.set(-6.4, 3.14, -2.5);
+    b1StaticArchGroup.add(dryShade, dryBulb);
+
     const dryLight = new THREE.PointLight(0xffe099, 4.0, 10.6, 1.38);
     dryLight.position.set(-6.4, 2.92, -2.4);
-    root.add(dryShade, dryBulb, dryLight);
+    root.add(dryLight);
+
+    // Single shared icy-cyan PointLight illuminating both B1 commercial double-door freezers (keeps B1 total <= 4 PointLights!)
+    const coldStorageLight = new THREE.PointLight(0x72e3ff, 3.3, 9.8, 1.4);
+    coldStorageLight.position.set(0.35, 1.85, -2.55);
+    this.coldStorageLight = coldStorageLight;
+    root.add(coldStorageLight);
 
     // Vault Lounge cozy violet-amber sanctuary light + warm fairy light strand!
-    const bulbGeo = new THREE.SphereGeometry(0.075, 10, 10);
+    const bulbGeo = new THREE.SphereGeometry(0.075, 8, 8);
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xffeffa,
       emissive: 0xffb36b,
@@ -1698,9 +1735,12 @@ export class SafeHouseDiorama {
       roughness: 0.15,
     });
     const wireMat = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.7 });
-    this.addFairyStrand(root, -2.4, 8.8, 1.05, 3.18, 10, bulbGeo, bulbMat, wireMat);
+    this.addFairyStrand(b1StaticArchGroup, -2.4, 8.8, 1.05, 3.18, 10, bulbGeo, bulbMat, wireMat);
 
-    const vaultLight = new THREE.PointLight(0xd9a8ff, 3.1, 11.8, 1.38);
+    // Batch all static B1 bunker architecture meshes to slash draw calls!
+    mergeStaticSubtree(b1StaticArchGroup);
+
+    const vaultLight = new THREE.PointLight(0xd9a8ff, 3.4, 12.2, 1.38);
     vaultLight.position.set(3.4, 3.05, 2.8);
     this.vaultLight = vaultLight;
     root.add(vaultLight);
@@ -1790,9 +1830,8 @@ export class SafeHouseDiorama {
           group.add(pl);
         }
 
-        light = new THREE.PointLight(0x72e3ff, 2.5, 7.2, 1.45);
-        light.position.set(0, 1.5, 1.15);
-        group.add(backPlate, sideL, sideR, topCap, botBase, cavity, ledBar, light);
+        // Illuminated by shared B1 coldStorageLight + glowing icy-cyan LED bar!
+        group.add(backPlate, sideL, sideR, topCap, botBase, cavity, ledBar);
       } else if (def.kind === 'med') {
         const pearl = new THREE.MeshStandardMaterial({ color: 0xf2f8f5, roughness: 0.26, metalness: 0.12 });
         const innerMint = new THREE.MeshStandardMaterial({
@@ -1920,6 +1959,7 @@ export class SafeHouseDiorama {
         group.add(base);
       }
 
+      itemsGroup.userData.noMerge = true;
       group.add(itemsGroup);
       group.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -1929,6 +1969,8 @@ export class SafeHouseDiorama {
           o.receiveShadow = true;
         }
       });
+      mergeStaticSubtree(group);
+      itemsGroup.userData.noMerge = false;
 
       const hostGroup = pos.floor === 'ground' ? this.groundFloorGroup : this.basementFloorGroup;
       hostGroup.add(group);
@@ -2038,7 +2080,7 @@ export class SafeHouseDiorama {
     root.add(this.workshopGroup);
 
     // Consolidated warm-balanced PointLight serving 1F Medbay, Workshop & Central Elevator Hub
-    const medbayLight = new THREE.PointLight(0xffe6bd, 3.2, 10.8, 1.38);
+    const medbayLight = new THREE.PointLight(0xffe6bd, 3.5, 11.4, 1.38);
     medbayLight.position.set(-5.2, 2.85, -3.25);
     root.add(medbayLight);
 
@@ -2049,7 +2091,7 @@ export class SafeHouseDiorama {
     this.registerInteractive('ground', this.spaGroup, { type: 'bath', id: 'bath', object: this.spaGroup });
 
     // Consolidated cozy warm spa peach PointLight serving Bathtub, Vanity & Bath Shelf
-    const spaLight = new THREE.PointLight(0xffd8b8, 3.0, 9.2, 1.4);
+    const spaLight = new THREE.PointLight(0xffd8b8, 3.3, 9.6, 1.38);
     spaLight.position.set(6.85, 2.6, 2.85);
     root.add(spaLight);
 
@@ -2079,7 +2121,7 @@ export class SafeHouseDiorama {
     }
 
     // Single lush magenta-violet grow PointLight centered across both 2F hydroponic racks
-    const greenhouseLight = new THREE.PointLight(0xe370ff, 3.1, 9.6, 1.4);
+    const greenhouseLight = new THREE.PointLight(0xe370ff, 3.4, 10.0, 1.38);
     greenhouseLight.position.set(5.4, this.loftElevation + 1.65, -3.55);
     root.add(greenhouseLight);
 
@@ -2124,10 +2166,11 @@ export class SafeHouseDiorama {
 
     solarGroup.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = o === panelFrame;
         o.receiveShadow = true;
       }
     });
+    mergeStaticSubtree(solarGroup);
     root.add(solarGroup);
   }
 
@@ -2135,19 +2178,19 @@ export class SafeHouseDiorama {
     const root = this.basementFloorGroup;
 
     // ==================== B1 Utility Room: IBC Water Tank + Silent Generator + LED Battery Wall ====================
-    const utility = createUtilityMachinery();
+    const utility = createUtilityMachinery(true);
     utility.position.set(6.6, 0, -3.85);
     utility.traverse((o) => {
       if (o instanceof THREE.PointLight) {
-        o.intensity = 2.6;
-        o.distance = 8.6;
+        o.intensity = 2.7;
+        o.distance = 9.0;
         this.b1UtilityLights.push(o);
       }
     });
     root.add(utility);
 
     // ==================== B1 Upward Hydraulic Cargo Elevator at (-6.8, 0, 2.8) ====================
-    const { group: bElevGroup, pad: bElevPad } = this.createCargoElevator('up');
+    const { group: bElevGroup, pad: bElevPad } = this.createCargoElevator('up', false);
     bElevGroup.position.copy(this.basementElevatorPos);
     this.basementElevatorGroup = bElevGroup;
     this.basementElevatorPad = bElevPad;
@@ -2329,8 +2372,10 @@ export class SafeHouseDiorama {
           m.position.set(-0.56 + idx * 0.38, rowYs[r], 0.14);
           c3d.itemsGroup.add(m);
         }
-        if (c3d.light) {
-          c3d.light.intensity = entries.length > 0 ? 2.7 : 1.45;
+        if (this.coldStorageLight) {
+          const freezerHasStock =
+            gameStore.getContainerCount('freezer_1') > 0 || gameStore.getContainerCount('freezer_2') > 0;
+          this.coldStorageLight.intensity = freezerHasStock ? 3.4 : 2.1;
         }
       } else if (c3d.def.kind === 'water') {
         visualList.slice(0, 8).forEach((v, idx) => {
@@ -2394,6 +2439,9 @@ export class SafeHouseDiorama {
           c3d.itemsGroup.add(m);
         }
       }
+
+      // Batch all stocked 3D items on this shelf into merged draw calls per material (rebuilt only on stock signature change!)
+      mergeStaticSubtree(c3d.itemsGroup);
     }
 
     // 2. Cart cargo visual tier + survivor 3D weapon / armor / scrape band-aid sync
