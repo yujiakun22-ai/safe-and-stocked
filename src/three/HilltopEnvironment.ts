@@ -702,8 +702,8 @@ export class HilltopEnvironment {
       [-13.92, -0.1, 0.65, 0.86],
       // Lower Slope Corners & Valley Foothills (4 trees, zero storefront obstruction!)
       [10.05, -0.62, 6.68, 0.82],
-      [8.35, -4.2, 8.55, 0.92],
-      [7.15, -4.2, 11.45, 0.78],
+      [8.48, -4.2, 8.55, 0.88],
+      [8.42, -4.2, 13.55, 0.78],
       [-13.72, -4.2, 9.25, 0.84],
     ];
 
@@ -1287,7 +1287,7 @@ export class HilltopEnvironment {
       map: getMiniAwningTexture(),
     });
 
-    // Shared dynamic emissive valley light materials (3 distinct palettes -> 3 draw calls total!)
+    // Shared dynamic emissive valley light materials (6 distinct palettes -> 6 batched draw calls total, all blackout-synced!)
     const valleyWarmAmberMat = this.registerValleyLight(
       new THREE.MeshLambertMaterial({
         color: 0xfff2d2,
@@ -1307,6 +1307,27 @@ export class HilltopEnvironment {
         color: 0xd6fff6,
         emissive: 0x45ebb8,
         emissiveIntensity: 2.3,
+      })
+    );
+    const valleyCyanMat = this.registerValleyLight(
+      new THREE.MeshLambertMaterial({
+        color: 0xd8faff,
+        emissive: 0x45dcff,
+        emissiveIntensity: 2.35,
+      })
+    );
+    const valleyCrimsonMat = this.registerValleyLight(
+      new THREE.MeshLambertMaterial({
+        color: 0xffe0e0,
+        emissive: 0xff5454,
+        emissiveIntensity: 2.4,
+      })
+    );
+    const valleyLavenderMat = this.registerValleyLight(
+      new THREE.MeshLambertMaterial({
+        color: 0xf4e3ff,
+        emissive: 0xcc7aff,
+        emissiveIntensity: 2.25,
       })
     );
 
@@ -1428,80 +1449,200 @@ export class HilltopEnvironment {
       worldGroup.add(lamp);
     }
 
-    // --- B. Miniature Valley Town Terrace Plinth (y = -4.2, x ∈ [-14.2, +7.6], z ∈ [+7.2, +12.6]) ---
+    // --- B. Expanded Miniature Crossroads Valley Terrace Plinth (y = -4.2, x ∈ [-14.3, +9.1], z ∈ [+7.1, +14.7]) ---
     const valleyY = -4.2;
 
-    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(22.0, 0.64, 5.6, 1, 0.08), 0x202936), this.matteVertexMat);
-    valleyPlinth.position.set(-3.3, valleyY - 0.32, 9.9);
-    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(22.18, 0.12, 5.78, 1, 0.03), 0x364457), this.matteVertexMat);
-    valleyLip.position.set(-3.3, valleyY - 0.6, 9.9);
-    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(21.7, 0.06, 5.3), 0x7c9487), this.mossVertexMat);
-    valleyGrassBed.position.set(-3.3, valleyY + 0.01, 9.9);
+    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(23.4, 0.64, 7.6, 1, 0.08), 0x202936), this.matteVertexMat);
+    valleyPlinth.position.set(-2.6, valleyY - 0.32, 10.9);
+    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(23.58, 0.12, 7.78, 1, 0.03), 0x364457), this.matteVertexMat);
+    valleyLip.position.set(-2.6, valleyY - 0.6, 10.9);
+    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(23.1, 0.06, 7.3), 0x7c9487), this.mossVertexMat);
+    valleyGrassBed.position.set(-2.6, valleyY + 0.01, 10.9);
     worldGroup.add(valleyPlinth, valleyLip, valleyGrassBed);
 
-    // Valley grass snow blanket in blizzard
-    const valleyGroundSnow = new THREE.Mesh(new THREE.BoxGeometry(21.5, 0.035, 2.2), this.snowMat);
-    valleyGroundSnow.position.set(-3.3, valleyY + 0.045, 8.35);
-    valleyGroundSnow.userData.noMerge = true;
-    pendingSnowMeshes.push(valleyGroundSnow);
-    worldGroup.add(valleyGroundSnow);
+    // Valley grass snow blankets in blizzard (sit cleanly below asphalt/sidewalks/plaza tops!)
+    const valleyNorthSnow = new THREE.Mesh(new THREE.BoxGeometry(22.9, 0.035, 2.2), this.snowMat);
+    valleyNorthSnow.position.set(-2.6, valleyY + 0.045, 8.35);
+    valleyNorthSnow.userData.noMerge = true;
+    const valleySouthSnow = new THREE.Mesh(new THREE.BoxGeometry(22.9, 0.035, 2.55), this.snowMat);
+    valleySouthSnow.position.set(-2.6, valleyY + 0.045, 13.22);
+    valleySouthSnow.userData.noMerge = true;
+    pendingSnowMeshes.push(valleyNorthSnow, valleySouthSnow);
+    worldGroup.add(valleyNorthSnow, valleySouthSnow);
 
-    // Wet Dark Asphalt Valley Main Street (z = +10.6)
-    const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(21.3, 0.07, 1.36), valleyRoadMat);
-    mainStreet.position.set(-3.3, valleyY + 0.035, 10.6);
+    // Wet Dark Asphalt Valley Main Boulevard (z = +10.60, aligned with switchback mouth!)
+    const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(22.7, 0.07, 1.26), valleyRoadMat);
+    mainStreet.position.set(-2.6, valleyY + 0.035, 10.6);
+    worldGroup.add(mainStreet);
 
-    // Raised North & South Town Sidewalks
-    const northWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(21.3, 0.11, 0.56), 0x3b4858), this.matteVertexMat);
-    northWalk.position.set(-3.3, valleyY + 0.055, 9.68);
-    const southWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(21.3, 0.11, 0.42), 0x3b4858), this.matteVertexMat);
-    southWalk.position.set(-3.3, valleyY + 0.055, 11.46);
-    worldGroup.add(mainStreet, northWalk, southWalk);
+    // Raised North & South Town Sidewalks (segmented cleanly around Central Cross-Street & East Side Street!)
+    const sidewalkSpans: [number, number][] = [
+      [-9.2, 9.5], // West block: x ∈ [-13.95, -4.45]
+      [-1.05, 3.0], // Mid-East block: x ∈ [-2.55, +0.45]
+      [5.15, 7.2], // East block: x ∈ [+1.55, +8.75]
+    ];
+    for (const [sx, sw] of sidewalkSpans) {
+      const nWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0x3b4858), this.matteVertexMat);
+      nWalk.position.set(sx, valleyY + 0.055, 9.72);
+      const sWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0x3b4858), this.matteVertexMat);
+      sWalk.position.set(sx, valleyY + 0.055, 11.48);
+      worldGroup.add(nWalk, sWalk);
+    }
 
-    // Crisp Zebra Crosswalks along Main Street!
-    const zebraGeo = paintGeometry(new THREE.BoxGeometry(0.54, 0.014, 0.16), 0xdce4ee);
-    for (const cx of [-11.2, -3.6, 0.85]) {
+    // Central North-South Cross-Street (十字步行街, x = -3.50, cutting cleanly across Main Street!)
+    const addCrossRoadArm = (cx: number, width: number, zMin: number, zMax: number, paverHex: number) => {
+      const len = zMax - zMin;
+      const cz = (zMin + zMax) * 0.5;
+      const base = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(width, 0.076, len), 0x263140), this.matteVertexMat);
+      base.position.set(cx, valleyY + 0.038, cz);
+      const centerPaver = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(width * 0.56, 0.014, len - 0.12), paverHex),
+        this.matteVertexMat
+      );
+      centerPaver.position.set(cx, valleyY + 0.078, cz);
+      worldGroup.add(base, centerPaver);
+    };
+    // Central Cross-Street (x = -3.50, width = 1.90; south arm butts cleanly into southPromenade at z = 14.02)
+    addCrossRoadArm(-3.5, 1.9, 7.45, 9.97, 0x4b5868);
+    addCrossRoadArm(-3.5, 1.9, 11.23, 14.02, 0x4b5868);
+    // Crossroads Intersection Pad (sits crisp on Main Street with zero Z-fighting)
+    const crossHub = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.94, 0.014, 1.24), 0x242e3b), this.matteVertexMat);
+    crossHub.position.set(-3.5, valleyY + 0.073, 10.6);
+    worldGroup.add(crossHub);
+
+    // East Side Street (东侧商业辅道, x = +1.00, width = 1.10; south arm butts cleanly into southPromenade)
+    addCrossRoadArm(1.0, 1.1, 7.55, 9.97, 0x3b4757);
+    addCrossRoadArm(1.0, 1.1, 11.23, 14.02, 0x3b4757);
+
+    // West Shortcut Alley (西侧小巷, x = -7.50, width = 0.66)
+    addCrossRoadArm(-7.5, 0.66, 7.65, 9.52, 0x384454);
+    addCrossRoadArm(-7.5, 0.66, 11.68, 14.22, 0x384454);
+
+    // South Night-Market Promenade (南侧夜市步道, z = +14.24, linking Cross-Street to SE Night-Market Plaza!)
+    const southPromenade = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(12.5, 0.088, 0.44), 0x3e4b5c), this.matteVertexMat);
+    southPromenade.position.set(1.85, valleyY + 0.044, 14.24);
+    worldGroup.add(southPromenade);
+
+    // Crisp 4-Way Crossroads & Street Zebra Crosswalks!
+    const zebraEWGeo = paintGeometry(new THREE.BoxGeometry(0.48, 0.014, 0.14), 0xdce4ee);
+    for (const cx of [-11.15, -4.72, -2.28]) {
       for (let s = 0; s < 4; s++) {
-        const stripe = new THREE.Mesh(zebraGeo, this.matteVertexMat);
-        stripe.position.set(cx, valleyY + 0.074, 10.16 + s * 0.29);
+        const stripe = new THREE.Mesh(zebraEWGeo, this.matteVertexMat);
+        stripe.position.set(cx, valleyY + 0.076, 10.18 + s * 0.28);
+        worldGroup.add(stripe);
+      }
+    }
+    const zebraNSGeo = paintGeometry(new THREE.BoxGeometry(0.14, 0.014, 0.42), 0xdce4ee);
+    for (const cz of [9.74, 11.46]) {
+      for (let s = 0; s < 4; s++) {
+        const stripe = new THREE.Mesh(zebraNSGeo, this.matteVertexMat);
+        stripe.position.set(-3.98 + s * 0.32, valleyY + 0.088, cz);
+        worldGroup.add(stripe);
+      }
+      // East Side Street mini crosswalks
+      for (let s = 0; s < 3; s++) {
+        const stripe = new THREE.Mesh(zebraNSGeo, this.matteVertexMat);
+        stripe.position.set(0.74 + s * 0.26, valleyY + 0.088, cz);
         worldGroup.add(stripe);
       }
     }
 
-    // --- C. 0.44-Scale Recognizable Valley Town Landmarks (facing +Z along z = +8.65!) ---
-    const landmarkBaseY = valleyY + 0.05;
-    const landmarkZ = 8.65;
+    // Helper for overhead festive lantern wire spans (reused by Cross-Street portals & Night-Market Plaza!)
+    const lanternBeadGeo = new THREE.SphereGeometry(0.068, 6, 5);
+    const lanternPalette = [valleyWarmAmberMat, valleyOrangeMarqueeMat, valleyCrimsonMat];
+    const addCordSeg = (a: THREE.Vector3, b: THREE.Vector3) => {
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      if (len < 0.01) return;
+      const wire = new THREE.Mesh(
+        paintGeometry(new THREE.CylinderGeometry(0.01, 0.01, len, 4), 0x1e2630),
+        this.matteVertexMat
+      );
+      wire.position.copy(a).addScaledVector(dir, 0.5);
+      wire.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      worldGroup.add(wire);
+    };
+    const addLanternString = (
+      p1: THREE.Vector3,
+      p2: THREE.Vector3,
+      beadCount: number,
+      sag: number,
+      colorOffset = 0
+    ) => {
+      const midSag = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+      midSag.y -= sag;
+      addCordSeg(p1, midSag);
+      addCordSeg(midSag, p2);
+      for (let i = 1; i <= beadCount; i++) {
+        const t = i / (beadCount + 1);
+        const drop = Math.sin(t * Math.PI) * sag;
+        const bx = THREE.MathUtils.lerp(p1.x, p2.x, t);
+        const by = THREE.MathUtils.lerp(p1.y, p2.y, t) - drop - 0.045;
+        const bz = THREE.MathUtils.lerp(p1.z, p2.z, t);
+        const bead = new THREE.Mesh(lanternBeadGeo, lanternPalette[(i + colorOffset) % lanternPalette.length]);
+        bead.position.set(bx, by, bz);
+        worldGroup.add(bead);
+      }
+    };
 
-    // 1. Miniature Supermarket (x = -9.6): orange-white striped awning, dual rooftop AC fans, warm amber storefront & marquee!
+    // Festive Overhead Cross-Street Lantern Portals (North & South mouths of Central Cross-Street!)
+    const portalPostGeo = paintGeometry(new THREE.CylinderGeometry(0.03, 0.04, 1.38, 6), 0x322826);
+    for (const [pz, offset] of [
+      [9.42, 0],
+      [11.86, 1],
+    ] as [number, number][]) {
+      const postL = new THREE.Mesh(portalPostGeo, this.matteVertexMat);
+      postL.position.set(-4.36, valleyY + 0.72, pz);
+      const postR = new THREE.Mesh(portalPostGeo, this.matteVertexMat);
+      postR.position.set(-2.64, valleyY + 0.72, pz);
+      worldGroup.add(postL, postR);
+      addLanternString(
+        new THREE.Vector3(-4.36, valleyY + 1.36, pz),
+        new THREE.Vector3(-2.64, valleyY + 1.36, pz),
+        4,
+        0.12,
+        offset
+      );
+    }
+
+    // --- C. 0.44-Scale Recognizable Crossroads Valley Town Landmarks ---
+    const landmarkBaseY = valleyY + 0.05;
+    const northRowZ = 8.65;
+    const southRowZ = 12.66;
+
+    // ==================== NORTH ROW (facing +Z along z = +8.65) ====================
+
+    // 1. Miniature Supermarket (x = -9.3): orange-white striped awning, dual rooftop AC fans, warm amber storefront & marquee!
     {
       const g = new THREE.Group();
-      g.position.set(-9.6, landmarkBaseY, landmarkZ);
+      g.position.set(-9.3, landmarkBaseY, northRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.75, 1.48, 1.92, 1, 0.05), 0xd8d2c6), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.75, 1.48, 1.88, 1, 0.05), 0xd8d2c6), this.matteVertexMat);
       body.position.y = 0.74;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.85, 0.2, 2.02, 1, 0.03), 0x354354), this.matteVertexMat);
+      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.85, 0.2, 1.98, 1, 0.03), 0x354354), this.matteVertexMat);
       parapet.position.y = 1.54;
 
       const awning = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.09, 0.48), miniAwningMat);
-      awning.position.set(0, 1.06, 1.12);
+      awning.position.set(0, 1.06, 1.1);
       awning.rotation.x = 0.24;
 
       const winL = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 0.06), valleyWarmAmberMat);
-      winL.position.set(-0.78, 0.58, 0.96);
+      winL.position.set(-0.78, 0.58, 0.94);
       const winR = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 0.06), valleyWarmAmberMat);
-      winR.position.set(0.78, 0.58, 0.96);
+      winR.position.set(0.78, 0.58, 0.94);
       const door = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.78, 0.06), valleyWarmAmberMat);
-      door.position.set(0, 0.44, 0.96);
+      door.position.set(0, 0.44, 0.94);
 
       const marqueeFrame = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.26, 0.34, 0.12), 0x354354), this.matteVertexMat);
-      marqueeFrame.position.set(0, 1.66, 0.98);
+      marqueeFrame.position.set(0, 1.66, 0.96);
       const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 0.06), valleyOrangeMarqueeMat);
-      marqueeFace.position.set(0, 1.66, 1.03);
+      marqueeFace.position.set(0, 1.66, 1.01);
 
       // Dual rooftop AC units with spinning fans (2 blades merged per rotor -> 2 DCs total!)
       const bladeMat = new THREE.MeshLambertMaterial({ color: 0xe2ecf5 });
       for (const [hx, hz] of [
-        [-0.72, -0.35],
-        [0.64, -0.42],
+        [-0.72, -0.34],
+        [0.64, -0.4],
       ]) {
         const hBox = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(0.66, 0.28, 0.54), 0x9aa9ba), this.metalVertexMat);
         hBox.position.set(hx, 1.74, hz);
@@ -1518,7 +1659,7 @@ export class HilltopEnvironment {
         g.add(hBox, ring, rotor);
       }
 
-      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.09, 1.88), this.snowMat);
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.09, 1.84), this.snowMat);
       snowCap.position.y = 1.64;
       snowCap.userData.noMerge = true;
       pendingSnowMeshes.push(snowCap);
@@ -1527,37 +1668,37 @@ export class HilltopEnvironment {
       worldGroup.add(g);
     }
 
-    // 2. Miniature 24H Pharmacy (x = -5.6): mint-white clinic facade, glowing turquoise windows & blooming neon green cross `+`!
+    // 2. Miniature 24H Pharmacy (x = -5.8): mint-white clinic facade, glowing turquoise windows & blooming neon green cross `+`!
     {
       const g = new THREE.Group();
-      g.position.set(-5.6, landmarkBaseY, landmarkZ);
+      g.position.set(-5.8, landmarkBaseY, northRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.38, 1.44, 1.86, 1, 0.05), 0xedf9f4), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.38, 1.44, 1.84, 1, 0.05), 0xedf9f4), this.matteVertexMat);
       body.position.y = 0.72;
-      const topTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.48, 0.18, 1.94, 1, 0.03), 0x2ec486), this.matteVertexMat);
+      const topTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.48, 0.18, 1.92, 1, 0.03), 0x2ec486), this.matteVertexMat);
       topTrim.position.y = 1.48;
 
       const canopy = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.26, 0.08, 0.4), 0xedf9f4), this.matteVertexMat);
-      canopy.position.set(0, 1.04, 1.06);
+      canopy.position.set(0, 1.04, 1.04);
       const canopyLed = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.04, 0.05), valleyTurquoiseMat);
-      canopyLed.position.set(0, 1.01, 1.24);
+      canopyLed.position.set(0, 1.01, 1.22);
 
       const winL = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.06), valleyTurquoiseMat);
-      winL.position.set(-0.66, 0.56, 0.93);
+      winL.position.set(-0.66, 0.56, 0.92);
       const winR = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.06), valleyTurquoiseMat);
-      winR.position.set(0.66, 0.56, 0.93);
+      winR.position.set(0.66, 0.56, 0.92);
       const door = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.76, 0.06), valleyTurquoiseMat);
-      door.position.set(0, 0.42, 0.93);
+      door.position.set(0, 0.42, 0.92);
 
       const crossGroup = new THREE.Group();
-      crossGroup.position.set(0, 2.02, 0.55);
+      crossGroup.position.set(0, 2.02, 0.54);
       const stand = new THREE.Mesh(paintGeometry(new THREE.CylinderGeometry(0.045, 0.06, 0.36, 6), 0x2ec486), this.matteVertexMat);
       stand.position.y = -0.36;
       const vBar = new THREE.Mesh(optimizeRoundedBox(0.2, 0.64, 0.13, 1, 0.03), this.pharmacyCrossMat);
       const hBar = new THREE.Mesh(optimizeRoundedBox(0.64, 0.2, 0.13, 1, 0.03), this.pharmacyCrossMat);
       crossGroup.add(stand, vBar, hBar);
 
-      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.09, 1.82), this.snowMat);
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.09, 1.8), this.snowMat);
       snowCap.position.y = 1.59;
       snowCap.userData.noMerge = true;
       pendingSnowMeshes.push(snowCap);
@@ -1566,52 +1707,453 @@ export class HilltopEnvironment {
       worldGroup.add(g);
     }
 
-    // 3. Miniature Hardware Store (x = -1.6): sloped corrugated bronze roof, warm-orange marquee & hazard-striped roller door!
+    // 3. Miniature Hardware Store (x = -1.05): sloped corrugated bronze roof, warm-orange marquee & hazard-striped roller door!
     {
       const g = new THREE.Group();
-      g.position.set(-1.6, landmarkBaseY, landmarkZ);
+      g.position.set(-1.05, landmarkBaseY, northRowZ);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.58, 1.42, 1.88, 1, 0.05), 0x6b5f56), this.matteVertexMat);
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.58, 1.42, 1.86, 1, 0.05), 0x6b5f56), this.matteVertexMat);
       body.position.y = 0.71;
 
       // Sloped corrugated bronze tin roof!
       const roofPivot = new THREE.Group();
       roofPivot.position.set(0, 1.56, 0);
       roofPivot.rotation.x = 0.12;
-      const roofDeck = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.74, 0.11, 2.04), 0x7c5a44), this.metalVertexMat);
+      const roofDeck = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.74, 0.11, 2.02), 0x7c5a44), this.metalVertexMat);
       roofPivot.add(roofDeck);
-      const ribGeo = paintGeometry(new THREE.BoxGeometry(0.06, 0.055, 1.98), 0x9c765c);
+      const ribGeo = paintGeometry(new THREE.BoxGeometry(0.06, 0.055, 1.96), 0x9c765c);
       for (let rx = -1.16; rx <= 1.16; rx += 0.29) {
         const rib = new THREE.Mesh(ribGeo, this.metalVertexMat);
         rib.position.set(rx, 0.065, 0);
         roofPivot.add(rib);
       }
 
-      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.08, 1.98), this.snowMat);
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.08, 1.96), this.snowMat);
       snowCap.position.y = 0.11;
       snowCap.userData.noMerge = true;
       pendingSnowMeshes.push(snowCap);
       roofPivot.add(snowCap);
 
       const marqueeBox = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.14, 0.32, 0.12), 0x3b4450), this.metalVertexMat);
-      marqueeBox.position.set(0, 1.56, 0.98);
+      marqueeBox.position.set(0, 1.56, 0.96);
       const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.22, 0.06), valleyOrangeMarqueeMat);
-      marqueeFace.position.set(0, 1.56, 1.03);
+      marqueeFace.position.set(0, 1.56, 1.01);
 
       const rollerDoor = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(0.96, 0.9, 0.08), 0x3b4450), this.metalVertexMat);
-      rollerDoor.position.set(0, 0.46, 0.93);
+      rollerDoor.position.set(0, 0.46, 0.92);
       const rollerHazard = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.16, 0.1), this.hazardMat);
-      rollerHazard.position.set(0, 0.92, 0.95);
+      rollerHazard.position.set(0, 0.92, 0.94);
       const winL = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.48, 0.06), valleyOrangeMarqueeMat);
-      winL.position.set(-0.88, 0.62, 0.94);
+      winL.position.set(-0.88, 0.62, 0.93);
       const winR = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.48, 0.06), valleyOrangeMarqueeMat);
-      winR.position.set(0.88, 0.62, 0.94);
+      winR.position.set(0.88, 0.62, 0.93);
 
       g.add(body, roofPivot, marqueeBox, marqueeFace, rollerDoor, rollerHazard, winL, winR);
       worldGroup.add(g);
     }
 
-    // 4. Three Cozy Valley Town Houses / Corner Cafe
+    // 4. Miniature Aurora Outdoor Solar Depot (x = +3.15): arctic-blue showroom, slanted cyan solar roof array & glowing cyan marquee!
+    {
+      const g = new THREE.Group();
+      g.position.set(3.15, landmarkBaseY, northRowZ);
+
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 1.44, 1.84, 1, 0.05), 0xcbdbe6), this.matteVertexMat);
+      body.position.y = 0.72;
+      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.82, 0.18, 1.94, 1, 0.03), 0x264152), this.metalVertexMat);
+      parapet.position.y = 1.5;
+
+      // Slanted dual photovoltaic solar panel array with metallic silver grid + cyan energy trim!
+      const solarPivot = new THREE.Group();
+      solarPivot.position.set(0, 1.72, -0.06);
+      solarPivot.rotation.x = 0.22;
+
+      const rackBase = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.44, 0.05, 1.3), 0x2d4354), this.metalVertexMat);
+      solarPivot.add(rackBase);
+
+      const cellMatGeo = paintGeometry(new THREE.BoxGeometry(1.06, 0.045, 1.16), 0x164278);
+      for (const sx of [-0.6, 0.6]) {
+        const panel = new THREE.Mesh(cellMatGeo, this.metalVertexMat);
+        panel.position.set(sx, 0.038, 0);
+        solarPivot.add(panel);
+      }
+      // Silver aluminum panel frame & divider ribs
+      const frameBarH = paintGeometry(new THREE.BoxGeometry(2.38, 0.025, 0.045), 0xb8d2e6);
+      for (const fz of [-0.58, 0, 0.58]) {
+        const bar = new THREE.Mesh(frameBarH, this.metalVertexMat);
+        bar.position.set(0, 0.064, fz);
+        solarPivot.add(bar);
+      }
+      const frameBarV = paintGeometry(new THREE.BoxGeometry(0.045, 0.025, 1.2), 0xb8d2e6);
+      for (const fx of [-1.14, 0, 1.14]) {
+        const bar = new THREE.Mesh(frameBarV, this.metalVertexMat);
+        bar.position.set(fx, 0.064, 0);
+        solarPivot.add(bar);
+      }
+      // Glowing cyan solar energy rim strip along south edge of solar array
+      const solarLed = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.05, 0.065), valleyCyanMat);
+      solarLed.position.set(0, 0.045, 0.65);
+      solarPivot.add(solarLed);
+
+      // Blizzard snow cap tilted cleanly over the solar roof array
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.075, 1.32), this.snowMat);
+      snowCap.position.y = 0.095;
+      snowCap.userData.noMerge = true;
+      pendingSnowMeshes.push(snowCap);
+      solarPivot.add(snowCap);
+
+      // Rear steel support legs under raised back edge of solar array
+      const legGeo = paintGeometry(new THREE.BoxGeometry(0.08, 0.28, 0.08), 0x263948);
+      for (const lx of [-0.88, 0.88]) {
+        const leg = new THREE.Mesh(legGeo, this.metalVertexMat);
+        leg.position.set(lx, 1.66, -0.58);
+        g.add(leg);
+      }
+
+      // Sleek awning canopy + glowing cyan marquee & wide expedition showroom windows
+      const canopy = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.46, 0.08, 0.4), 0x264152), this.metalVertexMat);
+      canopy.position.set(0, 1.04, 1.04);
+      const canopyLed = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.042, 0.05), valleyCyanMat);
+      canopyLed.position.set(0, 1.01, 1.22);
+
+      const marqueeBox = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.2, 0.3, 0.12), 0x264152), this.metalVertexMat);
+      marqueeBox.position.set(0, 1.56, 0.96);
+      const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.2, 0.06), valleyCyanMat);
+      marqueeFace.position.set(0, 1.56, 1.01);
+
+      const winL = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 0.06), valleyCyanMat);
+      winL.position.set(-0.78, 0.56, 0.92);
+      const winR = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.56, 0.06), valleyCyanMat);
+      winR.position.set(0.78, 0.56, 0.92);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.76, 0.06), valleyWarmAmberMat);
+      door.position.set(0, 0.42, 0.92);
+      // West side showroom glass facing East Side Street!
+      const westWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 0.72), valleyCyanMat);
+      westWin.position.set(-1.36, 0.56, 0.24);
+
+      g.add(body, parapet, solarPivot, canopy, canopyLed, marqueeBox, marqueeFace, winL, winR, door, westWin);
+      worldGroup.add(g);
+    }
+
+    // ==================== SOUTH ROW (facing -Z toward Main Street, with hillside-visible roofs, signs & back windows!) ====================
+
+    // 5. Miniature Late-Night Snack Diner (x = -9.3, z = 12.66): crimson eaved roof, glowing red hanging lanterns & warm diner glow!
+    {
+      const g = new THREE.Group();
+      g.position.set(-9.3, landmarkBaseY, southRowZ);
+
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.66, 1.22, 1.56, 1, 0.05), 0xf0dfcc), this.matteVertexMat);
+      body.position.y = 0.61;
+      const eaveTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.84, 0.16, 1.78, 1, 0.03), 0x6b2f38), this.matteVertexMat);
+      eaveTrim.position.y = 1.25;
+      const roofCrown = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.56, 0.26, 1.42, 1, 0.06), 0x823642), this.matteVertexMat);
+      roofCrown.position.y = 1.44;
+      const roofRidge = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.44, 0.08, 0.14), 0x4a1d24), this.matteVertexMat);
+      roofRidge.position.y = 1.6;
+
+      // Double-sided glowing crimson rooftop marquee sign (crisp from hilltop & main street!)
+      const signFrame = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.96, 0.28, 0.12), 0x3b1e25), this.matteVertexMat);
+      signFrame.position.set(0, 1.74, -0.18);
+      const signFront = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.2, 0.05), valleyCrimsonMat);
+      signFront.position.set(0, 1.74, -0.23);
+      const signBack = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.2, 0.05), valleyCrimsonMat);
+      signBack.position.set(0, 1.74, -0.13);
+
+      // Glowing crimson hanging lantern eaves on BOTH North (street) & South (hilltop-facing!) eaves!
+      const miniLanternGeo = new THREE.SphereGeometry(0.08, 6, 5);
+      for (let i = 0; i < 5; i++) {
+        const lx = -0.96 + i * 0.48;
+        const nLantern = new THREE.Mesh(miniLanternGeo, valleyCrimsonMat);
+        nLantern.position.set(lx, 1.1, -0.84);
+        g.add(nLantern);
+      }
+      for (let i = 0; i < 4; i++) {
+        const lx = -0.78 + i * 0.52;
+        const sLantern = new THREE.Mesh(miniLanternGeo, valleyCrimsonMat);
+        sLantern.position.set(lx, 1.1, 0.84);
+        g.add(sLantern);
+      }
+
+      // Warm amber diner storefront (North -Z) + cozy visible kitchen/corner windows (South +Z & West -X)
+      const nWinL = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.48, 0.06), valleyWarmAmberMat);
+      nWinL.position.set(-0.74, 0.54, -0.78);
+      const nWinR = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.48, 0.06), valleyWarmAmberMat);
+      nWinR.position.set(0.74, 0.54, -0.78);
+      const nDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.72, 0.06), valleyWarmAmberMat);
+      nDoor.position.set(0, 0.4, -0.78);
+
+      const sWinL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.06), valleyWarmAmberMat);
+      sWinL.position.set(-0.62, 0.58, 0.78);
+      const sWinR = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.06), valleyWarmAmberMat);
+      sWinR.position.set(0.62, 0.58, 0.78);
+      const wWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.58), valleyWarmAmberMat);
+      wWin.position.set(-1.33, 0.58, 0);
+
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.085, 1.46), this.snowMat);
+      snowCap.position.y = 1.59;
+      snowCap.userData.noMerge = true;
+      pendingSnowMeshes.push(snowCap);
+
+      g.add(body, eaveTrim, roofCrown, roofRidge, signFrame, signFront, signBack, nWinL, nWinR, nDoor, sWinL, sWinR, wWin, snowCap);
+      worldGroup.add(g);
+    }
+
+    // 6. Miniature Orange Cat Pet Café (x = -5.8, z = 12.66): warm amber glow, striped café awning & iconic glowing rooftop cat ears!
+    {
+      const g = new THREE.Group();
+      g.position.set(-5.8, landmarkBaseY, southRowZ);
+
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 1.22, 1.56, 1, 0.05), 0xf7ecd8), this.matteVertexMat);
+      body.position.y = 0.61;
+      const roofParapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.52, 0.18, 1.66, 1, 0.04), 0x5c4632), this.matteVertexMat);
+      roofParapet.position.y = 1.28;
+
+      // Iconic Rooftop Orange-Cat Ear Neon Sign (visible from both Hilltop & Boulevard!)
+      const catSignGroup = new THREE.Group();
+      catSignGroup.position.set(0, 1.54, 0.04);
+      const headBoard = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.24, 0.34, 0.16, 1, 0.04), 0x4d3826), this.matteVertexMat);
+      const headGlowFront = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.22, 0.05), valleyOrangeMarqueeMat);
+      headGlowFront.position.z = -0.075;
+      const headGlowBack = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.22, 0.05), valleyOrangeMarqueeMat);
+      headGlowBack.position.z = 0.075;
+      catSignGroup.add(headBoard, headGlowFront, headGlowBack);
+
+      const outerEarGeo = paintGeometry(new THREE.ConeGeometry(0.18, 0.34, 4), 0x5c4632);
+      const innerEarGeo = new THREE.ConeGeometry(0.11, 0.22, 4);
+      for (const side of [-1, 1]) {
+        const earWrap = new THREE.Group();
+        earWrap.position.set(side * 0.38, 0.3, 0);
+        earWrap.rotation.z = -side * 0.14;
+        const outerEar = new THREE.Mesh(outerEarGeo, this.matteVertexMat);
+        outerEar.rotation.y = Math.PI * 0.25;
+        outerEar.scale.set(1.0, 1.0, 0.36);
+        const innerEarS = new THREE.Mesh(innerEarGeo, valleyWarmAmberMat);
+        innerEarS.rotation.y = Math.PI * 0.25;
+        innerEarS.scale.set(1.0, 1.0, 0.24);
+        innerEarS.position.set(0, -0.02, 0.042);
+        const innerEarN = new THREE.Mesh(innerEarGeo, valleyWarmAmberMat);
+        innerEarN.rotation.y = Math.PI * 0.25;
+        innerEarN.scale.set(1.0, 1.0, 0.24);
+        innerEarN.position.set(0, -0.02, -0.042);
+        earWrap.add(outerEar, innerEarS, innerEarN);
+        catSignGroup.add(earWrap);
+      }
+
+      // Cozy café awning on North (-Z) street face + glowing warm-amber windows wrapping North, South & Cross-Street East sides!
+      const nAwning = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.08, 0.4), miniAwningMat);
+      nAwning.position.set(0, 0.94, -0.94);
+      nAwning.rotation.x = -0.24;
+
+      const nWinL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.06), valleyWarmAmberMat);
+      nWinL.position.set(-0.68, 0.54, -0.78);
+      const nWinR = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.06), valleyWarmAmberMat);
+      nWinR.position.set(0.68, 0.54, -0.78);
+      const nDoor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.06), valleyWarmAmberMat);
+      nDoor.position.set(0, 0.4, -0.78);
+
+      const sWinL = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.44, 0.06), valleyWarmAmberMat);
+      sWinL.position.set(-0.56, 0.58, 0.78);
+      const sWinR = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.44, 0.06), valleyWarmAmberMat);
+      sWinR.position.set(0.56, 0.58, 0.78);
+      const eWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.46, 0.64), valleyWarmAmberMat);
+      eWin.position.set(1.2, 0.58, 0);
+
+      const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.085, 1.52), this.snowMat);
+      snowCap.position.y = 1.4;
+      snowCap.userData.noMerge = true;
+      pendingSnowMeshes.push(snowCap);
+
+      g.add(body, roofParapet, catSignGroup, nAwning, nWinL, nWinR, nDoor, sWinL, sWinR, eWin, snowCap);
+      worldGroup.add(g);
+    }
+
+    // 7. Miniature Home & Bath Living Boutique (x = -1.05, z = 12.66): lilac-ivory walls, glowing lavender skylight & boutique windows!
+    {
+      const g = new THREE.Group();
+      g.position.set(-1.05, landmarkBaseY, southRowZ);
+
+      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.6, 1.24, 1.56, 1, 0.05), 0xf2ebf7), this.matteVertexMat);
+      body.position.y = 0.62;
+      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 0.18, 1.66, 1, 0.03), 0x45385c), this.matteVertexMat);
+      parapet.position.y = 1.3;
+
+      // Glowing lavender rooftop skylight pavilion (super crisp from hilltop isometric angle!)
+      const skyFrame = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.48, 0.16, 0.72, 1, 0.03), 0x372c4d), this.matteVertexMat);
+      skyFrame.position.set(0, 1.45, 0.14);
+      const skyGlass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.05, 0.58), valleyLavenderMat);
+      skyGlass.position.set(0, 1.54, 0.14);
+
+      // Double-sided glowing lavender boutique marquee along North parapet
+      const signFrame = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.06, 0.26, 0.12), 0x372c4d), this.matteVertexMat);
+      signFrame.position.set(0, 1.52, -0.66);
+      const signFront = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.05), valleyLavenderMat);
+      signFront.position.set(0, 1.52, -0.71);
+      const signBack = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.05), valleyLavenderMat);
+      signBack.position.set(0, 1.52, -0.61);
+
+      // North Main-Street storefront + West Cross-Street showroom bay + South boutique windows!
+      const nWinL = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.5, 0.06), valleyLavenderMat);
+      nWinL.position.set(-0.74, 0.55, -0.78);
+      const nWinR = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.5, 0.06), valleyLavenderMat);
+      nWinR.position.set(0.74, 0.55, -0.78);
+      const nDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.74, 0.06), valleyWarmAmberMat);
+      nDoor.position.set(0, 0.41, -0.78);
+
+      const wShowroom = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.54, 0.84), valleyLavenderMat);
+      wShowroom.position.set(-1.3, 0.56, 0);
+      const sWinL = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.44, 0.06), valleyLavenderMat);
+      sWinL.position.set(-0.62, 0.58, 0.78);
+      const sWinR = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.44, 0.06), valleyWarmAmberMat);
+      sWinR.position.set(0.62, 0.58, 0.78);
+
+      // Snow caps flanking the glowing skylight
+      const snowL = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 1.48), this.snowMat);
+      snowL.position.set(-1.02, 1.41, 0);
+      snowL.userData.noMerge = true;
+      const snowR = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 1.48), this.snowMat);
+      snowR.position.set(1.02, 1.41, 0);
+      snowR.userData.noMerge = true;
+      pendingSnowMeshes.push(snowL, snowR);
+
+      g.add(body, parapet, skyFrame, skyGlass, signFrame, signFront, signBack, nWinL, nWinR, nDoor, wShowroom, sWinL, sWinR, snowL, snowR);
+      worldGroup.add(g);
+    }
+
+    // 8. Glowing Miniature South-East Open-Air Night-Market Plaza (x ∈ [+1.95, +7.65], z ∈ [+11.84, +13.96])!
+    {
+      const plazaX = 4.8;
+      const plazaZ = 12.9;
+      const pg = new THREE.Group();
+      pg.position.set(plazaX, valleyY, plazaZ);
+
+      // Warm terracotta & cobble plaza deck
+      const deck = new THREE.Mesh(paintGeometry(optimizeRoundedBox(5.7, 0.12, 2.12, 1, 0.03), 0x463b3e), this.matteVertexMat);
+      deck.position.y = 0.06;
+      const court = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(5.36, 0.022, 1.78), 0x6a5952), this.matteVertexMat);
+      court.position.y = 0.124;
+      pg.add(deck, court);
+
+      // Corner decorative planters with tiny stylized emerald bushes
+      const planterGeo = paintGeometry(new THREE.BoxGeometry(0.28, 0.14, 0.28), 0x3b4858);
+      const bushGeo = paintGeometry(new THREE.DodecahedronGeometry(0.14, 0), 0x2c6e4b);
+      for (const [bx, bz] of [
+        [-2.58, -0.82],
+        [2.58, -0.82],
+        [-2.58, 0.82],
+        [2.58, 0.82],
+      ]) {
+        const planter = new THREE.Mesh(planterGeo, this.matteVertexMat);
+        planter.position.set(bx, 0.18, bz);
+        const bush = new THREE.Mesh(bushGeo, this.matteVertexMat);
+        bush.position.set(bx, 0.3, bz);
+        pg.add(planter, bush);
+      }
+
+      // Reusable tiny market stall builder (zero PointLights, snow-capped awnings!)
+      const stallPoleGeo = paintGeometry(new THREE.CylinderGeometry(0.022, 0.026, 0.94, 5), 0x3c2922);
+      const buildMarketStall = (
+        lx: number,
+        lz: number,
+        baseHex: number,
+        awningHex: number,
+        signMat: THREE.Material
+      ) => {
+        const sg = new THREE.Group();
+        sg.position.set(lx, 0.13, lz);
+
+        const counter = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.16, 0.42, 0.68, 1, 0.03), baseHex), this.matteVertexMat);
+        counter.position.y = 0.21;
+        const glowGoods = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.22, 0.46), valleyWarmAmberMat);
+        glowGoods.position.set(0, 0.44, 0.04);
+
+        for (const [px, pz] of [
+          [-0.52, -0.28],
+          [0.52, -0.28],
+          [-0.52, 0.28],
+          [0.52, 0.28],
+        ]) {
+          const pole = new THREE.Mesh(stallPoleGeo, this.matteVertexMat);
+          pole.position.set(px, 0.47, pz);
+          sg.add(pole);
+        }
+
+        const roofPivot = new THREE.Group();
+        roofPivot.position.set(0, 0.96, 0);
+        roofPivot.rotation.x = 0.14;
+        const awning = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.32, 0.08, 0.88, 1, 0.02), awningHex), this.matteVertexMat);
+        const awningSnow = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.82), this.snowMat);
+        awningSnow.position.y = 0.065;
+        awningSnow.userData.noMerge = true;
+        pendingSnowMeshes.push(awningSnow);
+        roofPivot.add(awning, awningSnow);
+
+        // Glowing stall marquee header visible from both sides
+        const header = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.13, 0.06), signMat);
+        header.position.set(0, 0.84, 0.38);
+        const headerN = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.13, 0.06), signMat);
+        headerN.position.set(0, 0.84, -0.38);
+
+        sg.add(counter, glowGoods, roofPivot, header, headerN);
+        pg.add(sg);
+      };
+
+      // West Stall: Hotpot & Snack Cart (crimson-coral awning & crimson neon fascia)
+      buildMarketStall(-1.72, -0.18, 0x5c382c, 0xd6483a, valleyCrimsonMat);
+      // East Stall: Emergency Supply & Goods Stall (sky-cyan awning & cyan neon fascia)
+      buildMarketStall(1.72, -0.18, 0x2f4659, 0x3ba4c7, valleyCyanMat);
+
+      // Center Cozy Night-Market Bistro Tables + Tiny Glowing Food Cart
+      const tableTopGeo = paintGeometry(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 7), 0x8f6645);
+      const tableLegGeo = paintGeometry(new THREE.CylinderGeometry(0.035, 0.05, 0.24, 5), 0x3b2c25);
+      const tableLampGeo = new THREE.SphereGeometry(0.056, 6, 5);
+      for (const [tx, tz] of [
+        [-0.38, 0.28],
+        [0.44, -0.24],
+        [0.36, 0.42],
+      ]) {
+        const leg = new THREE.Mesh(tableLegGeo, this.matteVertexMat);
+        leg.position.set(tx, 0.24, tz);
+        const top = new THREE.Mesh(tableTopGeo, this.matteVertexMat);
+        top.position.set(tx, 0.37, tz);
+        const lamp = new THREE.Mesh(tableLampGeo, valleyWarmAmberMat);
+        lamp.position.set(tx, 0.44, tz);
+        pg.add(leg, top, lamp);
+      }
+
+      // Tiny glowing orange street-snack kiosk cart on center-north edge
+      const cartBody = new THREE.Mesh(paintGeometry(optimizeRoundedBox(0.62, 0.34, 0.38, 1, 0.03), 0x6e3a2e), this.matteVertexMat);
+      cartBody.position.set(-0.34, 0.3, -0.44);
+      const cartGlow = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.4), valleyOrangeMarqueeMat);
+      cartGlow.position.set(-0.34, 0.46, -0.44);
+      pg.add(cartBody, cartGlow);
+
+      // 4 Tall Wooden Lantern Posts at the 4 corners of the Night-Market Plaza
+      const plazaPostGeo = paintGeometry(new THREE.CylinderGeometry(0.032, 0.044, 1.44, 6), 0x362822);
+      const cNW = new THREE.Vector3(plazaX - 2.62, valleyY + 1.48, plazaZ - 0.86);
+      const cNE = new THREE.Vector3(plazaX + 2.62, valleyY + 1.48, plazaZ - 0.86);
+      const cSW = new THREE.Vector3(plazaX - 2.62, valleyY + 1.48, plazaZ + 0.86);
+      const cSE = new THREE.Vector3(plazaX + 2.62, valleyY + 1.48, plazaZ + 0.86);
+
+      for (const [px, pz] of [
+        [-2.62, -0.86],
+        [2.62, -0.86],
+        [-2.62, 0.86],
+        [2.62, 0.86],
+      ]) {
+        const post = new THREE.Mesh(plazaPostGeo, this.matteVertexMat);
+        post.position.set(px, 0.78, pz);
+        pg.add(post);
+      }
+
+      worldGroup.add(pg);
+
+      // Festive Warm Lantern Bead Strings criss-crossing overhead & framing the Night-Market Plaza!
+      addLanternString(cNW, cNE, 6, 0.16, 0);
+      addLanternString(cSW, cSE, 6, 0.16, 2);
+      addLanternString(cNW, cSE, 6, 0.22, 1);
+      addLanternString(cNE, cSW, 6, 0.22, 0);
+    }
+
+    // 9. Cozy Valley Town Edge Houses (East Corner Café & West Switchback Gatehouse Cottage)
     const buildCozyHouse = (opts: {
       x: number;
       z: number;
@@ -1676,19 +2218,24 @@ export class HilltopEnvironment {
       worldGroup.add(g);
     };
 
-    buildCozyHouse({ x: 2.4, z: 8.75, w: 2.05, h: 1.56, d: 1.72, wallHex: 0xc99c74, roofHex: 0x3b4859 });
-    buildCozyHouse({ x: 5.4, z: 8.75, w: 2.1, h: 1.38, d: 1.72, wallHex: 0x7da39e, roofHex: 0x994a3b, hasCafeCanopy: true });
-    buildCozyHouse({ x: -12.2, z: 11.88, w: 1.72, h: 1.16, d: 1.24, wallHex: 0xc2b29c, roofHex: 0x455366, rotY: Math.PI });
+    buildCozyHouse({ x: 6.5, z: 8.7, w: 2.24, h: 1.42, d: 1.72, wallHex: 0x7da39e, roofHex: 0x994a3b, hasCafeCanopy: true });
+    buildCozyHouse({ x: -12.45, z: 12.6, w: 1.66, h: 1.16, d: 1.28, wallHex: 0xc2b29c, roofHex: 0x455366, rotY: Math.PI });
 
-    // --- D. 6 Tiny Valley Streetlamps along Main Street ---
+    // --- D. 10 Tiny Valley Streetlamps flanking Main Boulevard & Central Crossroads ---
     const vNeckGeo = paintGeometry(new THREE.BoxGeometry(0.055, 0.05, 0.24), 0x293340);
     const vLampSpecs: [number, number, number][] = [
+      // North sidewalk
       [-10.95, 9.75, 1],
-      [-7.55, 9.75, 1],
-      [-3.55, 9.75, 1],
-      [0.45, 9.75, 1],
-      [3.95, 9.75, 1],
-      [6.45, 11.38, -1],
+      [-7.86, 9.75, 1],
+      [-4.62, 9.75, 1],
+      [-2.38, 9.75, 1],
+      [1.72, 9.75, 1],
+      [5.02, 9.75, 1],
+      // South sidewalk
+      [-7.86, 11.45, -1],
+      [-4.62, 11.45, -1],
+      [-2.38, 11.45, -1],
+      [7.88, 11.45, -1],
     ];
     for (const [lx, lz, dirZ] of vLampSpecs) {
       const lamp = new THREE.Group();
@@ -1703,7 +2250,7 @@ export class HilltopEnvironment {
       worldGroup.add(lamp);
     }
 
-    // Two tiny stylized miniature parked cars along the Valley Town boulevard for tilt-shift charm!
+    // Three tiny stylized miniature parked cars along the Valley Town boulevard for tilt-shift charm!
     const buildMiniCar = (cx: number, cz: number, bodyHex: number, dirX: number) => {
       const car = new THREE.Group();
       car.position.set(cx, valleyY + 0.08, cz);
@@ -1715,27 +2262,32 @@ export class HilltopEnvironment {
       hlL.position.set(dirX * 0.43, 0.17, -0.12);
       const hlR = hlL.clone();
       hlR.position.z = 0.12;
-      car.add(body, cabin, hlL, hlR);
+      const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, 0.08), valleyCrimsonMat);
+      tlL.position.set(-dirX * 0.43, 0.17, -0.12);
+      const tlR = tlL.clone();
+      tlR.position.z = 0.12;
+      car.add(body, cabin, hlL, hlR, tlL, tlR);
       worldGroup.add(car);
     };
-    buildMiniCar(-7.2, 10.92, 0xd45b4e, 1);
-    buildMiniCar(3.6, 10.26, 0x4b89b8, -1);
+    buildMiniCar(-7.2, 10.9, 0xd45b4e, 1);
+    buildMiniCar(-0.9, 10.9, 0xe8c77b, 1);
+    buildMiniCar(3.6, 10.28, 0x4b89b8, -1);
 
     // Distant Valley Town & switchback road sit far below summit (y = -4.2); keep receiveShadow without casting 200+ tiny shadows
     setShadowFlags(worldGroup, false, true);
 
     // --- E. Valley Basin Translucent Mist Sheets (y = -3.65, synced to weather modes!) ---
-    this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(24.0, 7.6), this.valleyMistMat);
+    this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(25.6, 9.6), this.valleyMistMat);
     this.valleyMistMesh.rotation.x = -Math.PI * 0.5;
-    this.valleyMistMesh.position.set(-3.3, -3.65, 9.85);
+    this.valleyMistMesh.position.set(-2.6, -3.65, 10.85);
     this.valleyMistMesh.visible = false;
     this.valleyMistMesh.castShadow = false;
     this.valleyMistMesh.receiveShadow = false;
     this.valleyMistMesh.userData.noMerge = true;
 
-    this.valleyMistUpperMesh = new THREE.Mesh(new THREE.PlaneGeometry(20.5, 6.2), this.valleyMistUpperMat);
+    this.valleyMistUpperMesh = new THREE.Mesh(new THREE.PlaneGeometry(22.2, 8.0), this.valleyMistUpperMat);
     this.valleyMistUpperMesh.rotation.x = -Math.PI * 0.5;
-    this.valleyMistUpperMesh.position.set(-3.1, -3.28, 9.75);
+    this.valleyMistUpperMesh.position.set(-2.4, -3.28, 10.75);
     this.valleyMistUpperMesh.visible = false;
     this.valleyMistUpperMesh.castShadow = false;
     this.valleyMistUpperMesh.receiveShadow = false;
@@ -2036,8 +2588,8 @@ export class HilltopEnvironment {
       const breath = 0.88 + 0.16 * Math.sin(this.elapsed * 1.15);
       this.valleyMistMat.opacity = this.baseMistOpacity * breath;
       this.valleyMistUpperMat.opacity = this.baseMistOpacity * 0.55 * (0.88 + 0.16 * Math.cos(this.elapsed * 0.9));
-      this.valleyMistUpperMesh.position.x = -3.1 + Math.sin(this.elapsed * 0.32) * 0.45;
-      this.valleyMistUpperMesh.position.z = 9.75 + Math.cos(this.elapsed * 0.26) * 0.22;
+      this.valleyMistUpperMesh.position.x = -2.4 + Math.sin(this.elapsed * 0.32) * 0.45;
+      this.valleyMistUpperMesh.position.z = 10.75 + Math.cos(this.elapsed * 0.26) * 0.22;
     }
 
     // 6. Update & auto-clean electric fence zap spark shards

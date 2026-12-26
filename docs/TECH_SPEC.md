@@ -37,7 +37,7 @@ safe-and-stocked/
     │   └── gameEvents.ts         # 全局事件总线、三档画质配置类型与实时性能统计事件定义
     ├── data/
     │   ├── rooms.ts              # 方案 3A 多层安全屋 9 间房坐标、楼层归属（1F/2F/B1）、高度与包围盒配置
-    │   ├── locations.ts          # 方案 2A 商业街与三栋实体屋（超市/24H药房/五金建材）坐标、货架与蓝图池
+    │   ├── locations.ts          # 十字多路商业街区、7 座南北双排实体商铺、内部隔墙/侧门/暗格与东南夜市摊位配置
     │   ├── decorations.ts        # 20 件手办级 3D 装饰品目录与 17 个全屋可视化装扮锚点槽位
     │   ├── disasters.ts          # 五大天灾定义、提前 1 天预警轮转表、备灾检定与首通勋章/限定家具奖励
     │   ├── gear.ts               # 非枪支 DIY 冷兵器、防暴护甲与投掷物数值定义
@@ -57,7 +57,10 @@ safe-and-stocked/
     │   ├── itemThumbnails.ts     # 离屏三点布光棚拍 144x144 透明高清 3D 物资与装饰缩略图生成器
     │   ├── actors.ts             # 圆润手办风主角、购物车、橘猫、火锅桌、丧尸与快递箱建模
     │   ├── SafeHouseDiorama.ts   # 方案 3A+A 山顶多层堡垒（1F+2F 错层、B1 山腹岩层库、光源限流与画质阴影分级）
-    │   ├── NeighborhoodDiorama.ts# 方案 2A+A 山下小镇商业街（西侧高崖山顶安全屋远景 + 三栋屋顶掀开实体屋 + 闭门剔除）
+    │   ├── districtTextures.ts   # 商业街 7 种门店地砖、招牌、雨棚与检查站程序化纹理缓存
+    │   ├── districtVista.ts      # 商业街西侧花岗岩高崖、盘山路与山顶安全屋远景模块
+    │   ├── districtShopDecor.ts  # 7 座商铺屋顶地标、掀顶立面与室内差异化中景建模模块
+    │   ├── NeighborhoodDiorama.ts# 山下十字多路商业街（7 座掀顶多房间商铺 + 夜市广场 + 南排防遮挡淡出 + <=8 点光源限流）
     │   └── DioramaEngine.ts      # Three.js WebGL + 半分辨率 UnrealBloomPass、三档画质预设、阴影节流与 F3 性能采样
     └── ui/
         └── UIController.ts       # 顶部仪表盘、三档画质切换与 F3 性能监视器、气象站、3D 陈列橱窗与装扮工坊

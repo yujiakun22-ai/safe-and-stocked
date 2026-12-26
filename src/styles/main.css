@@ -660,6 +660,32 @@ kbd {
   display: none;
 }
 
+.room-nav-bar.is-district {
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 16px;
+}
+
+.room-nav-bar.is-district .nav-group {
+  gap: 3px;
+}
+
+.room-nav-bar.is-district .nav-divider {
+  height: 16px;
+  margin: 0 1px;
+}
+
+.room-nav-bar.is-district .room-nav-pill {
+  gap: 3px;
+  padding: 3.5px 7px;
+  font-size: 10.5px;
+}
+
+.room-nav-bar.is-district .room-glow-dot {
+  width: 6px;
+  height: 6px;
+}
+
 .nav-group {
   display: inline-flex;
   align-items: center;
@@ -2985,7 +3011,7 @@ kbd {
 /* ==================== Toasts & Day Banner ==================== */
 .toast-stack {
   position: fixed;
-  top: 56px;
+  top: 94px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -3374,6 +3400,24 @@ body.modal-open .toast-stack {
     font-size: 10.5px;
   }
 
+  .room-nav-bar.is-district {
+    top: 8px;
+    max-width: calc(100% - 16px);
+    padding: 4px 6px;
+    gap: 3px;
+  }
+
+  .room-nav-bar.is-district .room-nav-pill {
+    padding: 3px 6px;
+    font-size: 10px;
+    gap: 3px;
+  }
+
+  .room-nav-bar.is-district .room-glow-dot {
+    width: 5.5px;
+    height: 5.5px;
+  }
+
   .inspector-panel {
     width: 392px;
   }
@@ -3412,6 +3456,17 @@ body.modal-open .toast-stack {
   .stat-cluster {
     gap: 4px;
     padding: 3px 6px;
+  }
+
+  .room-nav-bar.is-district {
+    padding: 3px 6px;
+    gap: 3px;
+  }
+
+  .room-nav-bar.is-district .room-nav-pill {
+    padding: 3px 5.5px;
+    font-size: 10px;
+    gap: 2.5px;
   }
 }
 

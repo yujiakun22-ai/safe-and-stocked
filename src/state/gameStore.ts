@@ -106,6 +106,11 @@ export interface GameState {
   decorActiveToggles: Partial<Record<string, boolean>>; // fireplace lit / vinyl playing
   claimedBlueprintsToday: Partial<Record<ShopId, boolean>>;
   shopShelfStocksToday: Record<string, number>;
+  claimedStashesToday: Record<string, boolean>;
+  unlockedSideDoorsToday: Record<string, boolean>;
+  flippedBreakersToday: Record<string, boolean>;
+  exploredZonesToday: Record<string, boolean>;
+  clinicUsedToday: boolean;
   ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
   ownedArmors: ArmorId[];
@@ -299,6 +304,11 @@ function createInitialState(): GameState {
     decorActiveToggles: { slot_lounge_fireplace: true },
     claimedBlueprintsToday: {},
     shopShelfStocksToday: {},
+    claimedStashesToday: {},
+    unlockedSideDoorsToday: {},
+    flippedBreakersToday: {},
+    exploredZonesToday: {},
+    clinicUsedToday: false,
     ownedWeapons: ['baseball_bat'],
     equippedWeapon: 'baseball_bat',
     ownedArmors: ['none'],
@@ -444,6 +454,22 @@ class GameStore {
 
       if (!parsed.claimedBlueprintsToday || typeof parsed.claimedBlueprintsToday !== 'object') {
         parsed.claimedBlueprintsToday = {};
+      }
+
+      if (!parsed.claimedStashesToday || typeof parsed.claimedStashesToday !== 'object') {
+        parsed.claimedStashesToday = {};
+      }
+      if (!parsed.unlockedSideDoorsToday || typeof parsed.unlockedSideDoorsToday !== 'object') {
+        parsed.unlockedSideDoorsToday = {};
+      }
+      if (!parsed.flippedBreakersToday || typeof parsed.flippedBreakersToday !== 'object') {
+        parsed.flippedBreakersToday = {};
+      }
+      if (!parsed.exploredZonesToday || typeof parsed.exploredZonesToday !== 'object') {
+        parsed.exploredZonesToday = {};
+      }
+      if (typeof parsed.clinicUsedToday !== 'boolean') {
+        parsed.clinicUsedToday = false;
       }
 
       if (!parsed.shopShelfStocksToday || typeof parsed.shopShelfStocksToday !== 'object') {
@@ -1995,6 +2021,118 @@ class GameStore {
   }
 
   /**
+   * Claims a hidden stash/locker inside a shop backroom/alcove or street plaza once per day.
+   */
+  public claimDistrictStash(
+    stashId: string,
+    label: string,
+    rewardItems: ItemId[],
+    rewardCash: number
+  ): { ok: boolean; msg: string; awardedItem?: ItemId; cash: number } {
+    if (this.state.claimedStashesToday[stashId]) {
+      return { ok: false, msg: `【${label}】今天已经搜刮一空啦，明天再来探索吧！`, cash: 0 };
+    }
+
+    this.state.claimedStashesToday[stashId] = true;
+    const cashGain = Math.max(0, Math.trunc(rewardCash));
+    this.state.cash += cashGain;
+
+    let awardedItem: ItemId | undefined;
+    if (rewardItems.length > 0) {
+      const idx = Math.floor(Math.random() * rewardItems.length);
+      awardedItem = rewardItems[idx];
+      this.depositItem(awardedItem, 1, true, true);
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + 2);
+    this.emit();
+    const itemName = awardedItem ? ITEM_MAP[awardedItem]?.name ?? awardedItem : '';
+    const msg = awardedItem
+      ? `🔍 撬开【${label}】！搜出【${itemName}】×1 与私房现金 ¥${cashGain}（幸福度 +2%）`
+      : `🔍 搜索【${label}】！找到应急现金 ¥${cashGain}（幸福度 +2%）`;
+    return { ok: true, msg, awardedItem, cash: cashGain };
+  }
+
+  /**
+   * Unlocks a shop's latched side shortcut door from the inside for the rest of the day.
+   */
+  public unlockShopSideDoor(doorId: string, label: string): { ok: boolean; msg: string } {
+    if (this.state.unlockedSideDoorsToday[doorId]) {
+      return { ok: false, msg: `【${label}】已经打开，可以直接穿行！` };
+    }
+    this.state.unlockedSideDoorsToday[doorId] = true;
+    this.state.mood = Math.min(100, this.state.mood + 2);
+    this.emit();
+    return {
+      ok: true,
+      msg: `🔓 拔开插销！已打通【${label}】，现在可以从这条捷径穿行巷道、灵活绕开丧尸！`,
+    };
+  }
+
+  /**
+   * Flips a shop's emergency breaker switch (e.g. Outdoor Depot power test room) to unseal its electronic vault shutter.
+   */
+  public flipShopBreaker(shopId: ShopId): { ok: boolean; msg: string } {
+    if (this.state.flippedBreakersToday[shopId]) {
+      return { ok: false, msg: '应急配电总闸已合闸供电，极地储备密库已敞开！' };
+    }
+    this.state.flippedBreakersToday[shopId] = true;
+    this.state.mood = Math.min(100, this.state.mood + 3);
+    this.emit();
+    return {
+      ok: true,
+      msg: '⚡ 咔哒！应急配电总闸合闸成功，备用供电恢复，北侧【极地储备密库】电子卷帘门已自动开启！',
+    };
+  }
+
+  /**
+   * First-time daily discovery of a shop's interior sub-room / hidden zone.
+   */
+  public discoverShopZone(zoneKey: string, shopName: string, zoneName: string): boolean {
+    if (this.state.exploredZonesToday[zoneKey]) return false;
+    this.state.exploredZonesToday[zoneKey] = true;
+    this.state.cash += 25;
+    this.state.mood = Math.min(100, this.state.mood + 1);
+    this.emit();
+    this.notifyToast(`🗺️ 探索发现【${shopName} · ${zoneName}】！（探索奖励 +¥25）`);
+    return true;
+  }
+
+  /**
+   * Interactive Pharmacy First-Aid Clinic station: heals light scrape on-site or grants a daily vitamin boost.
+   */
+  public usePharmacyClinic(): { ok: boolean; healedScrape: boolean; msg: string } {
+    if (this.state.scraped) {
+      this.state.scraped = false;
+      this.state.clinicUsedToday = true;
+      this.state.mood = Math.min(100, this.state.mood + 5);
+      this.emit();
+      return {
+        ok: true,
+        healedScrape: true,
+        msg: '🩹 在【仁心大药房 · 社区急救诊室】完成清创包扎！轻度擦伤立刻痊愈，移速恢复满值（幸福度 +5%）！',
+      };
+    }
+
+    if (this.state.clinicUsedToday) {
+      return {
+        ok: false,
+        healedScrape: false,
+        msg: '今天已经在社区诊室做过补给检查啦，身体状态满格！',
+      };
+    }
+
+    this.state.clinicUsedToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 4);
+    this.emit();
+    return {
+      ok: true,
+      healedScrape: false,
+      msg: '💊 在社区急救诊室喝了杯维C泡腾饮并做了个快速体检，精神焕发（幸福度 +4%）！',
+    };
+  }
+
+  /**
    * Consumes 1× armor_plate from containers or cart to restore airlock armored door integrity to 100%.
    */
   public repairDoorWithPlate(): { ok: boolean; msg: string } {
@@ -2424,6 +2562,11 @@ class GameStore {
     this.state.peepholeUsedToday = false;
     this.state.claimedBlueprintsToday = {};
     this.state.shopShelfStocksToday = {};
+    this.state.claimedStashesToday = {};
+    this.state.unlockedSideDoorsToday = {};
+    this.state.flippedBreakersToday = {};
+    this.state.exploredZonesToday = {};
+    this.state.clinicUsedToday = false;
     this.decorInteractedToday.clear();
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)

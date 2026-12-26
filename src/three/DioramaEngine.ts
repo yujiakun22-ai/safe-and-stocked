@@ -71,7 +71,7 @@ interface CachedWorldLabel {
 
 const HOME_OVERVIEW_LOOK = new THREE.Vector3(-1.45, -0.55, 2.05);
 const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
-const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(-1.25, 1.35, -0.35);
+const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(3.2, 1.0, 3.4);
 const ZERO_VEC = new THREE.Vector3(0, 0, 0);
 
 function normalizeSceneKey(target: SceneKey): ActiveScene {
@@ -182,7 +182,7 @@ export class DioramaEngine {
     container.prepend(this.renderer.domElement);
 
     // 2. Low-FOV isometric perspective camera for genuine glasses-free 3D depth!
-    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 220);
+    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 280);
 
     // 3. Build both glowing 3D dioramas (Multi-Floor Safe House + Seamless Commercial Street)
     this.safeHouse = new SafeHouseDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
@@ -360,11 +360,12 @@ export class DioramaEngine {
     const focus = this.district.getPlayerFocusState();
     if (focus.activeShop !== null) {
       const shop = SHOP_MAP[focus.activeShop];
+      const targetCenterZ = shop.facing === 'north' ? shop.centerZ - 0.15 : shop.centerZ;
       return {
         look: new THREE.Vector3(
           focus.position.x * 0.65 + shop.centerX * 0.35,
           0.85,
-          focus.position.z * 0.65 + shop.centerZ * 0.35
+          focus.position.z * 0.65 + targetCenterZ * 0.35
         ),
         defaultZoom: 0.5,
         activeShop: focus.activeShop,
@@ -372,8 +373,8 @@ export class DioramaEngine {
     }
 
     return {
-      look: new THREE.Vector3(focus.position.x, 0.85, focus.position.z - 0.8),
-      defaultZoom: 0.62,
+      look: new THREE.Vector3(focus.position.x, 0.85, focus.position.z - 0.5),
+      defaultZoom: 0.64,
       activeShop: null,
     };
   }
@@ -936,10 +937,20 @@ export class DioramaEngine {
       return;
     }
 
+    if (target === 'plaza') {
+      this.temporaryFocusTarget = new THREE.Vector3(21.4, 0.95, 10.8);
+      this.temporaryFocusZoom = 0.56;
+      this.targetLook.copy(this.temporaryFocusTarget);
+      this.targetZoom = 0.56;
+      this.targetPanOffset.set(0, 0, 0);
+      return;
+    }
+
     const shop = SHOP_MAP[target];
     if (!shop) return;
 
-    this.temporaryFocusTarget = new THREE.Vector3(shop.centerX, 1.0, shop.centerZ + 0.6);
+    const focusZ = shop.facing === 'south' ? shop.centerZ + 0.5 : shop.centerZ - 0.5;
+    this.temporaryFocusTarget = new THREE.Vector3(shop.centerX, 1.0, focusZ);
     this.temporaryFocusZoom = 0.54;
     this.targetLook.copy(this.temporaryFocusTarget);
     this.targetZoom = 0.54;
@@ -965,10 +976,10 @@ export class DioramaEngine {
 
     const isHome = this.activeScene === 'SafeHouseScene';
     const isGroundHome = isHome && this.safeHouse.getActiveFloor() === 'ground';
-    const minX = isHome ? -14.8 : -18.5;
-    const maxX = isHome ? 12.2 : 14.5;
-    const minZ = isHome ? -7.2 : -7.0;
-    const maxZ = isGroundHome ? 11.8 : 6.8;
+    const minX = isHome ? -14.8 : -20.5;
+    const maxX = isHome ? 12.2 : 26.0;
+    const minZ = isHome ? -7.2 : -9.0;
+    const maxZ = isHome ? (isGroundHome ? 11.8 : 6.8) : 16.8;
 
     const clampedX = THREE.MathUtils.clamp(this.targetLook.x + this.targetPanOffset.x, minX, maxX);
     const clampedZ = THREE.MathUtils.clamp(this.targetLook.z + this.targetPanOffset.z, minZ, maxZ);
@@ -1089,9 +1100,9 @@ export class DioramaEngine {
     const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
 
     const activeFloor = this.safeHouse.getActiveFloor();
-    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full Hilltop-to-Valley postcard framing!
-    const followBaseRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.5) : 46.5;
-    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 48.0 : 36.5) : 51.0;
+    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full Hilltop-to-Valley / 7-shop Crossroads postcard framing!
+    const followBaseRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.5) : 45.0;
+    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 48.0 : 36.5) : 68.0;
     const overviewBlend = THREE.MathUtils.smoothstep(this.currentZoom, 0.82, 0.98);
     const effectiveBaseRadius = THREE.MathUtils.lerp(followBaseRadius, overviewBaseRadius, overviewBlend);
     const overviewRadius = effectiveBaseRadius * aspectScale;
@@ -1099,7 +1110,7 @@ export class DioramaEngine {
     this.lastCameraRadius = radius;
 
     // Safe House: front-left isometric view revealing exterior street + armored door + 1F/2F/B1 rooms
-    // Commercial Street: subtle front-right 3/4 view revealing east-facing Home Gate facade + all 3 north storefronts!
+    // Commercial Street: subtle front-right 3/4 view revealing east-facing Home Gate facade + 7 storefronts + SE night-market plaza!
     const baseAzimuth = isHome ? -Math.PI * 0.14 : Math.PI * 0.09;
     const baseElevation = isHome ? 0.63 : 0.66;
 

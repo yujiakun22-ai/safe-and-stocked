@@ -787,26 +787,26 @@ export class UIController {
       return;
     }
 
-    switch (this.currentDistrictLocation) {
-      case 'home_gate':
-        this.elSceneBadge.textContent = '⛰️ 上山盘山道口（返回山顶安全屋）';
-        break;
-      case 'supermarket':
-        this.elSceneBadge.textContent = '🛒 小镇仓储超市 · 室内';
-        break;
-      case 'pharmacy':
-        this.elSceneBadge.textContent = '💊 24H 仁心大药房 · 室内';
-        break;
-      case 'hardware':
-        this.elSceneBadge.textContent = '🔧 铁匠铺五金建材 · 室内';
-        break;
-      case 'street':
-      default:
-        this.elSceneBadge.textContent = isApoc
-          ? '🌧️ 雨夜山下小镇（零元购搜刮中）'
-          : '🏘️ 山下小镇商业街（超市·药房·五金）';
-        break;
+    const loc = this.currentDistrictLocation;
+    if (loc === 'home_gate') {
+      this.elSceneBadge.textContent = '⛰️ 上山盘山道口（返回山顶安全屋）';
+      return;
     }
+    if (loc === 'plaza') {
+      this.elSceneBadge.textContent = '🏮 老街夜市小广场 · 露天摊位';
+      return;
+    }
+    if (loc !== 'street') {
+      const shop = SHOP_MAP[loc];
+      if (shop) {
+        this.elSceneBadge.textContent = `${shop.icon} ${shop.name} · 室内探索`;
+        return;
+      }
+    }
+
+    this.elSceneBadge.textContent = isApoc
+      ? '🌧️ 雨夜山下十字商业街（7大商铺·零元购）'
+      : '🏘️ 山下十字商业街（7大商铺·夜市广场）';
   }
 
   private syncQualityButton(quality: GraphicsQuality): void {
@@ -993,6 +993,7 @@ export class UIController {
   private rebuildNavBarForScene(inHome: boolean): void {
     this.navSceneMode = inHome ? 'SafeHouseScene' : 'DistrictScene';
     this.elRoomNavBar.innerHTML = '';
+    this.elRoomNavBar.classList.toggle('is-district', !inHome);
     this.elNavRoomsGroup = null;
     this.elNavDistrictGroup = null;
 
@@ -1000,7 +1001,7 @@ export class UIController {
       this.elRoomNavBar.setAttribute('aria-label', '安全屋多层视角与房间导航');
       this.buildSafeHouseNavBar();
     } else {
-      this.elRoomNavBar.setAttribute('aria-label', '商业街视角与门店快速导航');
+      this.elRoomNavBar.setAttribute('aria-label', '十字商业街视角与商铺快速导航');
       this.buildDistrictNavBar();
     }
   }
@@ -1126,7 +1127,7 @@ export class UIController {
     overviewBtn.type = 'button';
     overviewBtn.className = 'room-nav-pill cam-pill';
     overviewBtn.dataset.camera = 'overview';
-    overviewBtn.title = '俯瞰山下小镇与山顶堡垒全景 (V)';
+    overviewBtn.title = '俯瞰十字商业街、7大商铺、夜市广场与山顶堡垒全景 (V)';
     overviewBtn.innerHTML = '<span>🏰 街区全景</span><kbd>V</kbd>';
     overviewBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1151,7 +1152,7 @@ export class UIController {
     const div = document.createElement('span');
     div.className = 'nav-divider';
 
-    // Group 2: Commercial Street Location Pills (Home Gate + 3 Shops)
+    // Group 2: Crossroads Commercial Street Location Pills (Home Gate + 7 Shops + Night-Market Plaza)
     this.elNavDistrictGroup = document.createElement('div');
     this.elNavDistrictGroup.className = 'nav-group nav-group-rooms';
 
@@ -1166,7 +1167,7 @@ export class UIController {
       {
         id: 'home_gate',
         icon: '⛰️',
-        label: '上山回堡垒',
+        label: '回堡垒',
         glowHex: '#ffca63',
         title: '⛰️ 上山盘山道口 — 推车回到道口按 E 或点击沿盘山道返回山顶安全屋',
         popStep: 1,
@@ -1179,6 +1180,14 @@ export class UIController {
         title: `${shop.icon} ${shop.name} — ${shop.description}`,
         popStep: idx + 2,
       })),
+      {
+        id: 'plaza',
+        icon: '🏮',
+        label: '夜市广场',
+        glowHex: '#ff8a5c',
+        title: '🏮 老街夜市小广场 — 东南角露天夜市热锅小吃摊与应急百货摊位',
+        popStep: SHOP_BUILDINGS.length + 2,
+      },
     ];
 
     for (const loc of locations) {
@@ -1820,8 +1829,8 @@ export class UIController {
       this.elPhonePendingInfo.textContent = `已解锁装饰：${metrics.unlockedDecorCount} / ${metrics.totalDecorCount} · 舒适度 ${metrics.cozyScore}${matCount > 0 ? ` · 🔧建材包 ×${matCount}` : ''}`;
     } else {
       this.elPhoneStatusLine.textContent = isApoc
-        ? '⚠️ 信号中断：全城快递已停运，末日后请下山进镇（超市/药房/五金店）免费“零元购”补货！'
-        : '灾前倒计时极速仓配：可一键“闪电直达门口”立刻拆箱，覆盖超市生鲜、药房防护与五金重工！';
+        ? '⚠️ 信号中断：全城快递已停运，末日后请下山前往十字商业街（7大商铺与夜市广场）免费“零元购”补货！'
+        : '灾前倒计时极速仓配：可一键“闪电直达门口”立刻拆箱，覆盖商业街生鲜零食、医药防护、户外能源与五金百货！';
       this.elPhonePendingInfo.textContent = `门口待拆：${state.porchBoxes.length} 箱 · 次日待送：${state.pendingTomorrowBoxes.length} 箱`;
     }
     this.elPhoneCashInfo.textContent = `可用资金：¥${state.cash.toLocaleString('zh-CN')}`;
