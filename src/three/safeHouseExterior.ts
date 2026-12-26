@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
-import { disposeObject3D, markShared } from './dispose';
+import { disposeSceneChildren, markShared } from './dispose';
 import { getConcreteWallTexture, getWoodFloorTexture } from './materials';
 
 export interface SafeHouseExteriorController {
@@ -891,6 +891,8 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   );
   houseClickProxy.position.set(-0.1, 2.15, 0);
   houseClickProxy.name = 'exterior_house_hitbox';
+  houseClickProxy.castShadow = false;
+  houseClickProxy.receiveShadow = false;
   houseClickProxy.userData.noMerge = true;
   root.add(houseClickProxy);
 
@@ -943,7 +945,10 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
     setWeatherAndPower,
     update,
     dispose: () => {
-      disposeObject3D(root);
+      disposeSceneChildren(root);
+      windowEntries.length = 0;
+      windowMats.length = 0;
+      interactiveMeshes.length = 0;
     },
   };
 }

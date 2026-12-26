@@ -390,6 +390,7 @@ export class WeatherController {
   private mode: WeatherVisualMode = 'clear_pre';
   private hasInitializedMode = false;
   private elapsed = 0;
+  private disposed = false;
 
   // Blackout periodic lightning flash state
   private lightningCountdown = LIGHTNING_MIN_INTERVAL + Math.random() * (LIGHTNING_MAX_INTERVAL - LIGHTNING_MIN_INTERVAL);
@@ -487,6 +488,8 @@ export class WeatherController {
     this.mistMesh = new THREE.Mesh(new THREE.PlaneGeometry(spanX, spanZ), this.mistMat);
     this.mistMesh.rotation.x = -Math.PI / 2;
     this.mistMesh.position.set(centerX, 0.24, centerZ);
+    this.mistMesh.castShadow = false;
+    this.mistMesh.receiveShadow = false;
     this.mistMesh.renderOrder = 2;
     this.mistMesh.visible = false;
 
@@ -607,15 +610,13 @@ export class WeatherController {
   private syncRainMatrices(slantZ: number): void {
     const isOccluded = this.config.isOccluded;
     const d = this.dummy;
+    d.rotation.set(0, 0, slantZ);
     for (let i = 0; i < this.rainParticles.length; i++) {
       const p = this.rainParticles[i];
+      d.position.set(p.x, p.y, p.z);
       if (isOccluded && isOccluded(p.x, p.z)) {
-        d.position.set(p.x, p.y, p.z);
-        d.rotation.set(0, 0, slantZ);
         d.scale.set(0, 0, 0);
       } else {
-        d.position.set(p.x, p.y, p.z);
-        d.rotation.set(0, 0, slantZ);
         d.scale.set(1, p.scaleY, 1);
       }
       d.updateMatrix();
@@ -902,7 +903,8 @@ export class WeatherController {
 
     // 3. Blackout streetlamp blackout guard & periodic double-flicker lightning
     if (this.mode === 'blackout') {
-      for (const rec of this.streetLightRecords) {
+      for (let i = 0; i < this.streetLightRecords.length; i++) {
+        const rec = this.streetLightRecords[i];
         if (rec.light.intensity !== 0) {
           rec.light.intensity = 0;
         }
@@ -944,14 +946,26 @@ export class WeatherController {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.root.parent?.remove(this.root);
+    this.root.clear();
     this.rainInstanced.geometry.dispose();
     this.snowInstanced.geometry.dispose();
     this.dustInstanced.geometry.dispose();
     this.mistMesh.geometry.dispose();
+    this.rainInstanced.dispose();
+    this.snowInstanced.dispose();
+    this.dustInstanced.dispose();
     this.rainMat.dispose();
     this.snowMat.dispose();
     this.dustMat.dispose();
     this.mistMat.dispose();
+    this.streetLightRecords.length = 0;
+    this.puddleMeshes.length = 0;
+    this.puddleMatRecords.length = 0;
+    this.rainParticles.length = 0;
+    this.snowParticles.length = 0;
+    this.dustParticles.length = 0;
   }
 }

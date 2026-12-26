@@ -11,6 +11,7 @@ const TEXTURE_SLOTS = [
   'aoMap',
   'lightMap',
   'envMap',
+  'specularMap',
 ] as const;
 
 /**
@@ -52,15 +53,24 @@ export function markSubtreeShared(root: THREE.Object3D): void {
 }
 
 /**
- * Recursively disposes all non-shared BufferGeometries, Materials, and Textures under an Object3D.
+ * Recursively disposes all non-shared BufferGeometries, Materials, Textures,
+ * InstancedMeshes, and Light shadow maps under an Object3D.
  * Safe to invoke on trees containing shared prototype meshes or cached CanvasTextures.
  */
 export function disposeObject3D(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
+  const instancedMeshes: THREE.InstancedMesh[] = [];
+  const lights: THREE.Light[] = [];
 
   root.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh && !obj.userData?.shared) {
+      instancedMeshes.push(obj);
+    }
+    if (obj instanceof THREE.Light && !obj.userData?.shared) {
+      lights.push(obj);
+    }
     const anyObj = obj as THREE.Object3D & {
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
@@ -84,6 +94,19 @@ export function disposeObject3D(root: THREE.Object3D): void {
     }
   });
 
+  for (const light of lights) {
+    const shadow = (light as THREE.Light & { shadow?: THREE.LightShadow | null }).shadow;
+    if (shadow) {
+      shadow.map?.dispose();
+      shadow.map = null;
+      shadow.mapPass?.dispose();
+      shadow.mapPass = null;
+    }
+    light.dispose();
+  }
+  for (const inst of instancedMeshes) {
+    inst.dispose();
+  }
   for (const tex of textures) {
     tex.dispose();
   }

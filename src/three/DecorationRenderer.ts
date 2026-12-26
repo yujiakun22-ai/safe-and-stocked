@@ -9,7 +9,7 @@ import type { WeatherVisualMode } from '../data/disasters';
 import type { SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import { gameStore } from '../state/gameStore';
 import { createDecorationModel } from './decorationModels';
-import { disposeSceneChildren } from './dispose';
+import { disposeSceneChildren, markShared } from './dispose';
 
 export interface DecorHitTarget {
   kind: 'slot' | 'decor';
@@ -63,8 +63,10 @@ export class DecorationRenderer {
   public readonly basementGroup = new THREE.Group();
   public readonly interactiveMeshes: THREE.Object3D[] = [];
   public readonly targetMap = new Map<THREE.Object3D, DecorHitTarget>();
+  public interactiveVersion = 0;
 
   private slots = new Map<string, SlotRecord>();
+  private ownedMarkerResources: Array<THREE.BufferGeometry | THREE.Material> = [];
   private decorMode = false;
   private selectedSlotId: string | null = null;
   private lastActiveFloor: SafeHouseFloor = 'ground';
@@ -76,6 +78,34 @@ export class DecorationRenderer {
     this.groundGroup.name = 'decor_ground_group';
     this.basementGroup.name = 'decor_basement_group';
 
+    const hitDiscMat = markShared(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.ownedMarkerResources.push(hitDiscMat);
+
+    const markerGeoCache = new Map<
+      DecorSlotDef['category'],
+      { ringGeo: THREE.RingGeometry; fillGeo: THREE.CircleGeometry; hitGeo: THREE.CircleGeometry }
+    >();
+    const getCategoryGeos = (slot: DecorSlotDef) => {
+      const existing = markerGeoCache.get(slot.category);
+      if (existing) return existing;
+      const { outerR, innerR, hitR } = this.getMarkerDimensions(slot);
+      const ringGeo = markShared(new THREE.RingGeometry(innerR, outerR, 36));
+      const fillGeo = markShared(new THREE.CircleGeometry(innerR * 0.96, 32));
+      const hitGeo = markShared(new THREE.CircleGeometry(hitR, 24));
+      this.ownedMarkerResources.push(ringGeo, fillGeo, hitGeo);
+      const bundle = { ringGeo, fillGeo, hitGeo };
+      markerGeoCache.set(slot.category, bundle);
+      return bundle;
+    };
+
     DECOR_SLOTS.forEach((slot, idx) => {
       const anchorGroup = new THREE.Group();
       anchorGroup.name = `decor_slot_${slot.id}`;
@@ -83,7 +113,7 @@ export class DecorationRenderer {
       anchorGroup.rotation.y = slot.defaultRotY;
 
       const markerGroup = new THREE.Group();
-      const { outerR, innerR, hitR } = this.getMarkerDimensions(slot);
+      const { ringGeo, fillGeo, hitGeo } = getCategoryGeos(slot);
 
       const ringMat = new THREE.MeshStandardMaterial({
         color: 0x9ef4ff,
@@ -95,7 +125,9 @@ export class DecorationRenderer {
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const ringMesh = new THREE.Mesh(new THREE.RingGeometry(innerR, outerR, 36), ringMat);
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.castShadow = false;
+      ringMesh.receiveShadow = false;
 
       const fillMat = new THREE.MeshBasicMaterial({
         color: 0x6ee8ff,
@@ -104,19 +136,14 @@ export class DecorationRenderer {
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const fillMesh = new THREE.Mesh(new THREE.CircleGeometry(innerR * 0.96, 32), fillMat);
+      const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+      fillMesh.castShadow = false;
+      fillMesh.receiveShadow = false;
 
       // Generous invisible click disc for effortless slot selection in Decor Mode
-      const hitDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(hitR, 24),
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        })
-      );
+      const hitDisc = new THREE.Mesh(hitGeo, hitDiscMat);
+      hitDisc.castShadow = false;
+      hitDisc.receiveShadow = false;
 
       markerGroup.add(fillMesh, ringMesh, hitDisc);
 
@@ -311,6 +338,7 @@ export class DecorationRenderer {
   private refreshMarkersAndInteractivity(activeFloor: SafeHouseFloor, activeZone: SafeHouseZone): void {
     this.interactiveMeshes.length = 0;
     this.targetMap.clear();
+    this.interactiveVersion++;
 
     for (const rec of this.slots.values()) {
       const isInContext = this.isSlotInActiveContext(rec.slot, activeFloor, activeZone);
@@ -447,12 +475,12 @@ export class DecorationRenderer {
     return labels;
   }
 
-  public getCatTreeWorldPos(activeFloor: SafeHouseFloor): THREE.Vector3 | null {
+  public getCatTreeWorldPos(activeFloor: SafeHouseFloor, out?: THREE.Vector3): THREE.Vector3 | null {
     const placed = gameStore.getState().placedDecorations;
     for (const slot of DECOR_SLOTS) {
       if (slot.floor !== activeFloor || slot.outdoor) continue;
       if (placed[slot.id] === 'furn_cat_tree') {
-        return new THREE.Vector3(slot.x, slot.y, slot.z);
+        return out ? out.set(slot.x, slot.y, slot.z) : new THREE.Vector3(slot.x, slot.y, slot.z);
       }
     }
     return null;
@@ -631,5 +659,24 @@ export class DecorationRenderer {
         }
       }
     }
+  }
+
+  public dispose(): void {
+    for (const rec of this.slots.values()) {
+      disposeSceneChildren(rec.modelHolder);
+    }
+    disposeSceneChildren(this.yardGroup);
+    disposeSceneChildren(this.groundGroup);
+    disposeSceneChildren(this.basementGroup);
+    for (const res of this.ownedMarkerResources) {
+      res.dispose();
+    }
+    this.ownedMarkerResources.length = 0;
+    this.slots.clear();
+    this.interactiveMeshes.length = 0;
+    this.targetMap.clear();
+    this.selectedSlotId = null;
+    this.decorMode = false;
+    this.interactiveVersion++;
   }
 }

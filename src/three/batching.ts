@@ -59,6 +59,9 @@ export function convertMaterialToLambert(mat: THREE.Material): THREE.Material {
   if (mat.userData?.shared) {
     markShared(lambert);
   }
+  if (mat.userData?.noDedupe === true) {
+    lambert.userData.noDedupe = true;
+  }
 
   lambertCache.set(mat, lambert);
   return lambert;
@@ -471,12 +474,13 @@ export function mergeStaticSubtree<T extends THREE.Object3D>(
     root.add(mergedMesh);
   }
 
-  // Only dispose non-shared source geometries no longer referenced by any remaining mesh in root
+  // Only dispose non-shared source geometries no longer referenced by any remaining object in root
   if (candidateDisposeGeos.size > 0) {
     const stillUsedGeos = new Set<THREE.BufferGeometry>();
     root.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.BufferGeometry) {
-        stillUsedGeos.add(obj.geometry);
+      const geo = (obj as THREE.Object3D & { geometry?: THREE.BufferGeometry }).geometry;
+      if (geo instanceof THREE.BufferGeometry) {
+        stillUsedGeos.add(geo);
       }
     });
     for (const geo of candidateDisposeGeos) {

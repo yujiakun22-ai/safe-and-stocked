@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
 import { ESTATE_BOUNDS } from '../data/rooms';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
-import { disposeObject3D, markShared } from './dispose';
+import { disposeSceneChildren, markShared } from './dispose';
 import { getConcreteWallTexture, getHazardStripeTexture } from './materials';
 
 export interface HilltopEnvironmentOptions {
@@ -325,13 +325,15 @@ export class HilltopEnvironment {
   // Fence zap burst FX
   private readonly zapGroup = new THREE.Group();
   private readonly activeSparks: ZapSpark[] = [];
-  private readonly zapShardGeo = new THREE.BoxGeometry(0.055, 0.055, 0.24);
-  private readonly zapCoreGeo = new THREE.SphereGeometry(0.14, 8, 6);
-  private readonly zapSparkMat = new THREE.MeshLambertMaterial({
-    color: 0xffffff,
-    emissive: 0x78f6ff,
-    emissiveIntensity: 5.2,
-  });
+  private readonly zapShardGeo = markShared(new THREE.BoxGeometry(0.055, 0.055, 0.24));
+  private readonly zapCoreGeo = markShared(new THREE.SphereGeometry(0.14, 8, 6));
+  private readonly zapSparkMat = markShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      emissive: 0x78f6ff,
+      emissiveIntensity: 5.2,
+    })
+  );
 
   // Runtime animation state
   private weatherMode: WeatherVisualMode = 'clear_pre';
@@ -1340,11 +1342,16 @@ export class HilltopEnvironment {
     hvSignSouth.position.set(-0.26, 1.92, 1.25);
     gateGroup.add(hvSignPlate, hvSignSouth);
 
-    // Keep crisp shadow casting on main gate pillars/steel/hazard while keeping tiny signs/LEDs shadow-free
+    // Keep crisp shadow casting on main gate pillars/steel/hazard while keeping tiny signs/LEDs/emissive beacons shadow-free
     setShadowFlags(gateGroup, true, true);
     hvSignPlate.castShadow = false;
     hvSignSouth.castShadow = false;
     armTipLed.castShadow = false;
+    gateGroup.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.material === this.gateBeaconMat) {
+        child.castShadow = false;
+      }
+    });
 
     // Batch static gate sub-parts cleanly BEFORE collecting gateInteractiveMeshes so raycasting
     // hits every live merged gate mesh (dropping gate from 32 -> 9 draw calls with 100% click fidelity!)
@@ -2873,9 +2880,17 @@ export class HilltopEnvironment {
   }
 
   public dispose(): void {
+    this.zapGroup.clear();
+    this.activeSparks.length = 0;
     this.zapShardGeo.dispose();
     this.zapCoreGeo.dispose();
     this.zapSparkMat.dispose();
-    disposeObject3D(this.group);
+    disposeSceneChildren(this.group);
+    this.gateInteractiveMeshes.length = 0;
+    this.valleyLightMats.length = 0;
+    this.miniAcFans.length = 0;
+    this.pulseBeads.length = 0;
+    this.fenceLoopPoints.length = 0;
+    this.fenceLoopCumLen.length = 0;
   }
 }

@@ -649,6 +649,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     const hitbox = new THREE.Mesh(plotHitGeo, invisibleHitMat);
     hitbox.position.set(bx, 0.44, bz);
     hitbox.name = `farm_plot_hitbox_${def.id}`;
+    hitbox.castShadow = false;
+    hitbox.receiveShadow = false;
     hitbox.userData.noMerge = true;
 
     farmDynamicGroup.add(soilMesh, cropPivot, ripeSparkle, ripeBorder, hitbox);
@@ -1839,6 +1841,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     }
 
     hitbox.name = `garden_slot_hitbox_${def.id}`;
+    hitbox.castShadow = false;
+    hitbox.receiveShadow = false;
     hitbox.userData.noMerge = true;
 
     const plantPivot = new THREE.Group();
@@ -2403,11 +2407,15 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const farmToolsHitbox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 2.95), invisibleHitMat);
   farmToolsHitbox.position.set(-10.88, 0.58, -3.4);
   farmToolsHitbox.name = 'farm_tools_hitbox';
+  farmToolsHitbox.castShadow = false;
+  farmToolsHitbox.receiveShadow = false;
   farmToolsHitbox.userData.noMerge = true;
 
   const pondHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.9, 5.1), invisibleHitMat);
   pondHitbox.position.set(14.5, 0.45, -2.2);
   pondHitbox.name = 'back_pond_preview_hitbox';
+  pondHitbox.castShadow = false;
+  pondHitbox.receiveShadow = false;
   pondHitbox.userData.noMerge = true;
 
   // Low base terrace hitbox (y ∈ [0, 0.14]) so clicking the gravel pad/open garden opens the modal
@@ -2415,6 +2423,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const gardenHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.45, 0.14, 3.7), invisibleHitMat);
   gardenHitbox.position.set(14.65, 0.07, 3.35);
   gardenHitbox.name = 'back_garden_preview_hitbox';
+  gardenHitbox.castShadow = false;
+  gardenHitbox.receiveShadow = false;
   gardenHitbox.userData.noMerge = true;
 
   root.add(farmToolsHitbox, pondHitbox, gardenHitbox);
@@ -2715,14 +2725,16 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     for (const visual of farmPlotVisuals.values()) {
       if (visual.bouncePhase > 0) {
         visual.bouncePhase = Math.max(0, visual.bouncePhase - dt * 4.2);
-        const wave = Math.sin(visual.bouncePhase * Math.PI * 2) * visual.bouncePhase;
-        const scaleY = 1 + wave * 0.26;
-        const scaleXZ = 1 - wave * 0.12;
-        visual.cropPivot.scale.set(scaleXZ, scaleY, scaleXZ);
-        visual.soilMesh.scale.set(1, 1 + Math.sin(visual.bouncePhase * Math.PI) * 0.14, 1);
-      } else {
-        visual.cropPivot.scale.set(1, 1, 1);
-        visual.soilMesh.scale.set(1, 1, 1);
+        if (visual.bouncePhase === 0) {
+          visual.cropPivot.scale.set(1, 1, 1);
+          visual.soilMesh.scale.set(1, 1, 1);
+        } else {
+          const wave = Math.sin(visual.bouncePhase * Math.PI * 2) * visual.bouncePhase;
+          const scaleY = 1 + wave * 0.26;
+          const scaleXZ = 1 - wave * 0.12;
+          visual.cropPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+          visual.soilMesh.scale.set(1, 1 + Math.sin(visual.bouncePhase * Math.PI) * 0.14, 1);
+        }
       }
 
       if (visual.stage === 3) {
@@ -2730,8 +2742,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
         visual.cropPivot.rotation.x = Math.cos(t * 1.45 + visual.index * 1.3) * 0.024;
       } else if (visual.stage === 2) {
         visual.cropPivot.rotation.z = Math.sin(t * 1.65 + visual.index * 0.9) * 0.02;
-        visual.cropPivot.rotation.x = 0;
-      } else {
+        if (visual.cropPivot.rotation.x !== 0) visual.cropPivot.rotation.x = 0;
+      } else if (visual.cropPivot.rotation.z !== 0 || visual.cropPivot.rotation.x !== 0) {
         visual.cropPivot.rotation.set(0, 0, 0);
       }
 
@@ -2745,12 +2757,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     for (const visual of gardenSlotVisuals.values()) {
       if (visual.bouncePhase > 0) {
         visual.bouncePhase = Math.max(0, visual.bouncePhase - dt * 4.2);
-        const wave = Math.sin(visual.bouncePhase * Math.PI * 2) * visual.bouncePhase;
-        const scaleY = 1 + wave * 0.24;
-        const scaleXZ = 1 - wave * 0.11;
-        visual.plantPivot.scale.set(scaleXZ, scaleY, scaleXZ);
-      } else {
-        visual.plantPivot.scale.set(1, 1, 1);
+        if (visual.bouncePhase === 0) {
+          visual.plantPivot.scale.set(1, 1, 1);
+        } else {
+          const wave = Math.sin(visual.bouncePhase * Math.PI * 2) * visual.bouncePhase;
+          const scaleY = 1 + wave * 0.24;
+          const scaleXZ = 1 - wave * 0.11;
+          visual.plantPivot.scale.set(scaleXZ, scaleY, scaleXZ);
+        }
       }
 
       if (visual.stage === 3 && visual.speciesId !== 'succulent_jade') {
@@ -2758,8 +2772,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
         visual.plantPivot.rotation.x = Math.cos(t * 1.3 + visual.index * 0.8) * 0.02;
       } else if (visual.stage === 2 && visual.speciesId !== 'succulent_jade') {
         visual.plantPivot.rotation.z = Math.sin(t * 1.4 + visual.index * 1.1) * 0.018;
-        visual.plantPivot.rotation.x = 0;
-      } else {
+        if (visual.plantPivot.rotation.x !== 0) visual.plantPivot.rotation.x = 0;
+      } else if (visual.plantPivot.rotation.z !== 0 || visual.plantPivot.rotation.x !== 0) {
         visual.plantPivot.rotation.set(0, 0, 0);
       }
 
@@ -2789,11 +2803,17 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     setWeatherAndPower,
     update,
     dispose: () => {
-      disposeObject3D(root);
+      disposeSceneChildren(root);
       for (const res of ownedSharedResources) {
         res.dispose();
       }
       ownedSharedResources.length = 0;
+      farmPlotVisuals.clear();
+      farmPlotHitboxes.clear();
+      gardenSlotVisuals.clear();
+      gardenSlotHitboxes.clear();
+      pondFishActors.length = 0;
+      biteDroplets.length = 0;
     },
   };
 }

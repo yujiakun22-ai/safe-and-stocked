@@ -14,6 +14,22 @@ import { SafeHouseDiorama, type WorldLabelDef } from './SafeHouseDiorama';
 
 type ActiveScene = 'SafeHouseScene' | 'DistrictScene';
 
+export interface PerfSnapshot {
+  readonly fps: number;
+  readonly frameMs: number;
+  readonly calls: number;
+  readonly triangles: number;
+  readonly activeLights: number;
+  readonly geometries: number;
+  readonly textures: number;
+  readonly quality: GraphicsQuality;
+  readonly scene: ActiveScene;
+  readonly floor: SafeHouseFloor;
+  readonly zone: SafeHouseZone;
+}
+
+type PerfSnapshotWindow = Window & { __PERF_SNAPSHOT__?: PerfSnapshot };
+
 interface QualityPreset {
   maxDpr: number;
   useBloom: boolean;
@@ -73,6 +89,7 @@ const HOME_OVERVIEW_LOOK = new THREE.Vector3(-0.3, -0.35, 1.95);
 const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
 const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(3.2, 1.0, 3.4);
 const ZERO_VEC = new THREE.Vector3(0, 0, 0);
+const UP_VEC = new THREE.Vector3(0, 1, 0);
 
 function normalizeSceneKey(target: SceneKey): ActiveScene {
   return target === 'SupermarketScene' ? 'DistrictScene' : target;
@@ -90,9 +107,13 @@ export class DioramaEngine {
 
   private renderer: THREE.WebGLRenderer;
   private camera: THREE.PerspectiveCamera;
-  private composer!: EffectComposer;
-  private renderPass!: RenderPass;
-  private bloomPass!: UnrealBloomPass;
+  private composer: EffectComposer | null = null;
+  private renderPass: RenderPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private outputPass: OutputPass | null = null;
+  private composerWidth = 0;
+  private composerHeight = 0;
+  private composerDpr = 0;
 
   // 3-tier graphics quality, throttled shadows & F3 performance telemetry state
   private quality: GraphicsQuality = loadInitialQuality();
@@ -145,6 +166,12 @@ export class DioramaEngine {
   private lastCombatHudEmitTime = 0;
   private lastCombatHudSig = '';
   private readonly projVec = new THREE.Vector3();
+  private readonly scratchLookTarget = new THREE.Vector3();
+  private readonly scratchForward = new THREE.Vector3();
+  private readonly scratchRight = new THREE.Vector3();
+  private readonly scratchMove = new THREE.Vector3();
+  private readonly scratchFollowLook = new THREE.Vector3();
+  private readonly activeLabelIds = new Set<string>();
 
   private keysDown = new Set<string>();
   private queuedPress = new Set<string>();
@@ -193,8 +220,7 @@ export class DioramaEngine {
     this.snapCameraForSafeHouse();
     this.updateCameraRig(1);
 
-    // 4. Setup EffectComposer with HALF-RES UnrealBloomPass & apply persisted quality preset
-    this.rebuildComposer(w, h, dpr, initPreset.msaaSamples);
+    // 4. Bind events & apply persisted quality preset (lazily initializes EffectComposer only when bloom is enabled)
     this.bindEvents();
     this.applyQuality(this.quality, false);
     gameStore.setScene('SafeHouseScene');
@@ -215,6 +241,7 @@ export class DioramaEngine {
   }
 
   private setBloomHalfSize(w: number, h: number): void {
+    if (!this.bloomPass) return;
     const halfW = Math.max(128, Math.floor(w * 0.5));
     const halfH = Math.max(128, Math.floor(h * 0.5));
     this.bloomPass.setSize(halfW, halfH);
@@ -230,15 +257,37 @@ export class DioramaEngine {
     return 0;
   }
 
-  private rebuildComposer(w: number, h: number, dpr: number, requestedSamples: number): void {
-    if (this.bloomPass) {
-      this.bloomPass.dispose();
-    }
+  private disposeComposer(): void {
     if (this.composer) {
-      this.composer.renderTarget1.dispose();
-      this.composer.renderTarget2.dispose();
+      for (const pass of this.composer.passes) {
+        if (pass === this.bloomPass) {
+          (pass as UnrealBloomPass & { materialHighPassFilter?: THREE.Material }).materialHighPassFilter?.dispose();
+        }
+        (pass as { dispose?: () => void }).dispose?.();
+      }
+      this.composer.passes.length = 0;
+      this.composer.renderTarget1?.dispose();
+      this.composer.renderTarget2?.dispose();
       this.composer.dispose();
+    } else {
+      if (this.bloomPass) {
+        (this.bloomPass as UnrealBloomPass & { materialHighPassFilter?: THREE.Material }).materialHighPassFilter?.dispose();
+        this.bloomPass.dispose();
+      }
+      this.outputPass?.dispose();
     }
+    this.composer = null;
+    this.renderPass = null;
+    this.bloomPass = null;
+    this.outputPass = null;
+    this.activeMsaaSamples = -1;
+    this.composerWidth = 0;
+    this.composerHeight = 0;
+    this.composerDpr = 0;
+  }
+
+  private rebuildComposer(w: number, h: number, dpr: number, requestedSamples: number): void {
+    this.disposeComposer();
 
     const effectiveSamples = this.getEffectiveMsaaSamples(requestedSamples);
     if (effectiveSamples >= 2) {
@@ -260,12 +309,15 @@ export class DioramaEngine {
     const halfW = Math.max(128, Math.floor(w * 0.5));
     const halfH = Math.max(128, Math.floor(h * 0.5));
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.42, 0.62, 0.85);
-    const outputPass = new OutputPass();
+    this.outputPass = new OutputPass();
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(outputPass);
+    this.composer.addPass(this.outputPass);
     // Explicitly enforce half-res bloom after composer sizing
     this.setBloomHalfSize(w, h);
+    this.composerWidth = w;
+    this.composerHeight = h;
+    this.composerDpr = dpr;
   }
 
   private forceShadowUpdate(): void {
@@ -315,13 +367,23 @@ export class DioramaEngine {
       this.refreshMaterialsForShadowChange();
     }
 
-    const effectiveRequestedSamples = this.getEffectiveMsaaSamples(preset.msaaSamples);
-    if (this.activeMsaaSamples !== effectiveRequestedSamples) {
-      this.rebuildComposer(w, h, dpr, preset.msaaSamples);
+    if (!preset.useBloom) {
+      // Free all EffectComposer & UnrealBloomPass WebGLRenderTargets immediately on Low quality
+      this.disposeComposer();
     } else {
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(w, h);
-      this.setBloomHalfSize(w, h);
+      const effectiveRequestedSamples = this.getEffectiveMsaaSamples(preset.msaaSamples);
+      if (!this.composer || this.activeMsaaSamples !== effectiveRequestedSamples) {
+        this.rebuildComposer(w, h, dpr, preset.msaaSamples);
+      } else if (w !== this.composerWidth || h !== this.composerHeight || dpr !== this.composerDpr) {
+        if (dpr !== this.composerDpr) {
+          this.composer.setPixelRatio(dpr);
+        }
+        this.composer.setSize(w, h);
+        this.setBloomHalfSize(w, h);
+        this.composerWidth = w;
+        this.composerHeight = h;
+        this.composerDpr = dpr;
+      }
     }
 
     this.safeHouse.applyQuality(quality);
@@ -359,27 +421,27 @@ export class DioramaEngine {
     const focus = this.safeHouse.getPlayerFocusState();
     if (focus.floor === 'ground' && focus.zone === 'yard') {
       if (this.safeHouse.isFishingActive()) {
-        return new THREE.Vector3(14.0, 0.85, -2.05);
+        return this.scratchFollowLook.set(14.0, 0.85, -2.05);
       }
       if (focus.roomId === 'back_yard') {
-        return new THREE.Vector3(
+        return this.scratchFollowLook.set(
           Math.min(15.6, focus.position.x + 0.65),
           focus.position.y + 0.92,
           focus.position.z * 0.85 + 0.1
         );
       }
       // Continuous estate-wide follow framing across Front Yard & South Path with gentle inward framing toward the Safe House
-      return new THREE.Vector3(focus.position.x * 0.88, focus.position.y + 0.95, focus.position.z * 0.82 + 0.25);
+      return this.scratchFollowLook.set(focus.position.x * 0.88, focus.position.y + 0.95, focus.position.z * 0.82 + 0.25);
     }
     const room = focus.roomId ? ROOM_MAP[focus.roomId] : undefined;
     if (room) {
-      return new THREE.Vector3(
+      return this.scratchFollowLook.set(
         focus.position.x * 0.7 + room.centerX * 0.3,
         focus.position.y + 0.85,
         focus.position.z * 0.7 + room.centerZ * 0.3
       );
     }
-    return new THREE.Vector3(focus.position.x, focus.position.y + 0.85, focus.position.z);
+    return this.scratchFollowLook.set(focus.position.x, focus.position.y + 0.85, focus.position.z);
   }
 
   private computeDistrictFollowTarget(): { look: THREE.Vector3; defaultZoom: number; activeShop: ShopId | null } {
@@ -388,7 +450,7 @@ export class DioramaEngine {
       const shop = SHOP_MAP[focus.activeShop];
       const targetCenterZ = shop.facing === 'north' ? shop.centerZ - 0.15 : shop.centerZ;
       return {
-        look: new THREE.Vector3(
+        look: this.scratchFollowLook.set(
           focus.position.x * 0.65 + shop.centerX * 0.35,
           0.85,
           focus.position.z * 0.65 + targetCenterZ * 0.35
@@ -399,7 +461,7 @@ export class DioramaEngine {
     }
 
     return {
-      look: new THREE.Vector3(focus.position.x, 0.85, focus.position.z - 0.5),
+      look: this.scratchFollowLook.set(focus.position.x, 0.85, focus.position.z - 0.5),
       defaultZoom: 0.64,
       activeShop: null,
     };
@@ -1086,7 +1148,7 @@ export class DioramaEngine {
   }
 
   private applyFloorPan(dx: number, dy: number): void {
-    const forward = new THREE.Vector3();
+    const forward = this.scratchForward;
     this.camera.getWorldDirection(forward);
     forward.y = 0;
     if (forward.lengthSq() < 1e-6) {
@@ -1094,7 +1156,7 @@ export class DioramaEngine {
     } else {
       forward.normalize();
     }
-    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+    const right = this.scratchRight.crossVectors(forward, UP_VEC).normalize();
 
     const h = Math.max(300, this.viewportHeight);
     const panScale = (this.lastCameraRadius * 0.56) / h;
@@ -1165,7 +1227,9 @@ export class DioramaEngine {
       this.safeHouse.resetContextHint();
       this.safeHouse.syncWithStore();
       this.snapCameraForSafeHouse();
-      this.renderPass.scene = this.safeHouse.scene;
+      if (this.renderPass) {
+        this.renderPass.scene = this.safeHouse.scene;
+      }
 
       this.suppressCameraModeEvent = true;
       gameEvents.emit('camera-mode', this.cameraMode);
@@ -1185,7 +1249,9 @@ export class DioramaEngine {
       this.district.rebuild();
       this.district.resetContextHint();
       this.snapCameraForDistrict();
-      this.renderPass.scene = this.district.scene;
+      if (this.renderPass) {
+        this.renderPass.scene = this.district.scene;
+      }
 
       this.suppressCameraModeEvent = true;
       gameEvents.emit('camera-mode', this.cameraMode);
@@ -1218,10 +1284,17 @@ export class DioramaEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(w, h);
-    // CRITICAL: composer.setSize() resets every pass to full resolution; restore half-res bloom right after!
-    this.setBloomHalfSize(w, h);
+    if (this.composer && (w !== this.composerWidth || h !== this.composerHeight || dpr !== this.composerDpr)) {
+      if (dpr !== this.composerDpr) {
+        this.composer.setPixelRatio(dpr);
+      }
+      this.composer.setSize(w, h);
+      // CRITICAL: composer.setSize() resets every pass to full resolution; restore half-res bloom right after!
+      this.setBloomHalfSize(w, h);
+      this.composerWidth = w;
+      this.composerHeight = h;
+      this.composerDpr = dpr;
+    }
   }
 
   private updateCameraRig(lerpFactor: number): void {
@@ -1255,7 +1328,7 @@ export class DioramaEngine {
     const az = baseAzimuth + this.smoothPointer.x * 0.095 * parallaxDamp;
     const el = baseElevation - this.smoothPointer.y * 0.048 * parallaxDamp;
 
-    const lookTarget = this.currentLook.clone().add(this.currentPanOffset);
+    const lookTarget = this.scratchLookTarget.copy(this.currentLook).add(this.currentPanOffset);
     const horiz = Math.cos(el) * radius;
     this.camera.position.set(
       lookTarget.x + Math.sin(az) * horiz,
@@ -1277,13 +1350,13 @@ export class DioramaEngine {
 
     if (sx === 0 && sy === 0) return { moveX: 0, moveZ: 0 };
 
-    const forward = new THREE.Vector3();
+    const forward = this.scratchForward;
     this.camera.getWorldDirection(forward);
     forward.y = 0;
     forward.normalize();
 
-    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
-    const move = new THREE.Vector3().addScaledVector(right, sx).addScaledVector(forward, sy);
+    const right = this.scratchRight.crossVectors(forward, UP_VEC).normalize();
+    const move = this.scratchMove.set(0, 0, 0).addScaledVector(right, sx).addScaledVector(forward, sy);
     if (move.lengthSq() > 0) move.normalize();
     return { moveX: move.x, moveZ: move.z };
   }
@@ -1303,7 +1376,8 @@ export class DioramaEngine {
   }
 
   private syncWorldLabels(defs: WorldLabelDef[]): void {
-    const activeIds = new Set<string>();
+    const activeIds = this.activeLabelIds;
+    activeIds.clear();
     for (const def of defs) {
       activeIds.add(def.id);
       const clickClass = def.clickable && !def.className?.includes('is-clickable') ? ' is-clickable' : '';
@@ -1464,32 +1538,53 @@ export class DioramaEngine {
 
     const activeSceneObj = this.getActiveSceneObject();
     this.renderer.info.reset();
-    if (this.useBloom) {
+    if (this.useBloom && this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(activeSceneObj, this.camera);
     }
 
-    if (this.perfHudEnabled) {
-      this.perfAccumMs += rawFrameMs;
-      this.perfFrameCount++;
-      if (now - this.lastPerfEmitTime >= 350 && this.perfFrameCount > 0) {
-        const avgFrameMs = this.perfAccumMs / this.perfFrameCount;
-        const fps = Math.max(1, Math.round(1000 / Math.max(1, avgFrameMs)));
+    this.perfAccumMs += rawFrameMs;
+    this.perfFrameCount++;
+    const sampleIntervalMs = this.perfHudEnabled ? 350 : 480;
+    if (now - this.lastPerfEmitTime >= sampleIntervalMs && this.perfFrameCount > 0) {
+      const avgFrameMs = this.perfAccumMs / this.perfFrameCount;
+      const fps = Math.max(1, Math.round(1000 / Math.max(1, avgFrameMs)));
+      const calls = this.renderer.info.render.calls;
+      const triangles = this.renderer.info.render.triangles;
+      const geometries = this.renderer.info.memory.geometries;
+      const textures = this.renderer.info.memory.textures;
+      const activeLights = this.countActivePointLights(activeSceneObj);
+
+      (window as PerfSnapshotWindow).__PERF_SNAPSHOT__ = Object.freeze({
+        fps,
+        frameMs: Number(avgFrameMs.toFixed(2)),
+        calls,
+        triangles,
+        activeLights,
+        geometries,
+        textures,
+        quality: this.quality,
+        scene: this.activeScene,
+        floor: this.safeHouse.getActiveFloor(),
+        zone: this.safeHouse.getActiveZone(),
+      });
+
+      if (this.perfHudEnabled) {
         gameEvents.emit('perf-stats', {
           fps,
           frameMs: avgFrameMs,
-          calls: this.renderer.info.render.calls,
-          triangles: this.renderer.info.render.triangles,
-          geometries: this.renderer.info.memory.geometries,
-          textures: this.renderer.info.memory.textures,
-          activePointLights: this.countActivePointLights(activeSceneObj),
+          calls,
+          triangles,
+          geometries,
+          textures,
+          activePointLights: activeLights,
           quality: this.quality,
         });
-        this.perfAccumMs = 0;
-        this.perfFrameCount = 0;
-        this.lastPerfEmitTime = now;
       }
+      this.perfAccumMs = 0;
+      this.perfFrameCount = 0;
+      this.lastPerfEmitTime = now;
     }
   };
 
@@ -1517,9 +1612,10 @@ export class DioramaEngine {
     this.clearWorldLabels();
     this.safeHouse.dispose();
     this.district.dispose();
-    this.bloomPass.dispose();
-    this.composer.dispose();
+    this.disposeComposer();
+    this.renderer.renderLists.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    delete (window as PerfSnapshotWindow).__PERF_SNAPSHOT__;
   }
 }

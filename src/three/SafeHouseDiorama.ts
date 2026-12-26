@@ -43,7 +43,7 @@ import {
 } from './actors';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { DecorationRenderer, type DecorHitTarget } from './DecorationRenderer';
-import { disposeObject3D, disposeSceneChildren } from './dispose';
+import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
 import { HilltopEnvironment } from './HilltopEnvironment';
 import { createItemModel } from './itemModels';
 import {
@@ -116,6 +116,7 @@ interface CutawayWall {
   spanMin: number; // x range (if 'z') or z range (if 'x')
   spanMax: number;
   mountedSlotId?: string;
+  mountedAnchor?: THREE.Object3D | null;
   guardSlotIds?: string[];
   minScaleY: number;
 }
@@ -137,6 +138,7 @@ interface FlyingItem3D {
 
 interface SteamPuff {
   mesh: THREE.Mesh;
+  baseRadius: number;
   vy: number;
   life: number;
   maxLife: number;
@@ -252,6 +254,12 @@ export class SafeHouseDiorama {
   private yardInteractiveMeshes: THREE.Object3D[] = [];
   private groundInteractiveMeshes: THREE.Object3D[] = [];
   private basementInteractiveMeshes: THREE.Object3D[] = [];
+  private readonly interactiveMeshesCache: THREE.Object3D[] = [];
+  private interactiveMeshesDirty = true;
+  private lastInteractiveFloor: SafeHouseFloor | null = null;
+  private lastInteractiveZone: SafeHouseZone | null = null;
+  private lastInteractiveCatOutdoors = false;
+  private lastInteractiveDecorVersion = -1;
   private cutawayWalls: CutawayWall[] = [];
 
   private activeFloor: SafeHouseFloor = 'ground';
@@ -264,12 +272,15 @@ export class SafeHouseDiorama {
   private lastPorchSignature = '__init__';
   private lastSyncedWeatherMode: WeatherVisualMode | null = null;
   private lastSyncedIsApoc: boolean | null = null;
+  private cachedPowerDays = 0;
+  private lastBlackoutSelfPowered: boolean | null = null;
   private lastContextHint = '';
 
   private playerGroup!: THREE.Group;
   private gearRig!: SurvivorGearRig;
   private cartCtrl!: { group: THREE.Group; setFillTier: (tier: 0 | 1 | 2) => void };
   private catGroup!: THREE.Group;
+  private catTail: THREE.Object3D | null = null;
   private catMeshes: THREE.Mesh[] = [];
   private catOutdoors = false;
   private dogGroup!: THREE.Group;
@@ -324,6 +335,11 @@ export class SafeHouseDiorama {
 
   private flyingItems: FlyingItem3D[] = [];
   private steamPuffs: SteamPuff[] = [];
+  private readonly steamPuffGeo = markShared(new THREE.SphereGeometry(1, 7, 6));
+  private readonly pendingTimers = new Set<number>();
+  private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpCatTreePos = new THREE.Vector3();
+  private readonly tmpCatDesiredPos = new THREE.Vector3();
   private hotpotSteamTimer = 0;
   private bathSteamTimer = 0;
   private greenhouseBounce = 0;
@@ -424,11 +440,12 @@ export class SafeHouseDiorama {
 
     // Initialize active floor & spatial zone cleanly from store without elevator/door SFX
     const initState = gameStore.getState();
+    this.cachedPowerDays = gameStore.getMetrics().powerDays;
     this.activeFloor = initState.safeHouseFloor;
     this.activeZone = initState.safeHouseZone;
     this.applyFloorVisibility();
     this.applyZoneVisibility(true);
-    this.applyZoneLighting(0);
+    this.applyZoneLighting(0, gameStore.getWeatherVisualMode(), this.cachedPowerDays);
 
     const initialPose =
       this.activeFloor === 'basement'
@@ -481,21 +498,55 @@ export class SafeHouseDiorama {
   }
 
   public getInteractiveMeshes(): THREE.Object3D[] {
+    const decorVersion = this.decorRenderer.interactiveVersion;
+    if (
+      !this.interactiveMeshesDirty &&
+      this.lastInteractiveFloor === this.activeFloor &&
+      this.lastInteractiveZone === this.activeZone &&
+      this.lastInteractiveCatOutdoors === this.catOutdoors &&
+      this.lastInteractiveDecorVersion === decorVersion
+    ) {
+      return this.interactiveMeshesCache;
+    }
+
+    const out = this.interactiveMeshesCache;
+    out.length = 0;
+
     if (this.activeFloor === 'basement') {
-      return [...this.basementInteractiveMeshes, ...this.decorRenderer.interactiveMeshes];
+      for (let i = 0; i < this.basementInteractiveMeshes.length; i++) {
+        out.push(this.basementInteractiveMeshes[i]);
+      }
+    } else if (this.activeZone === 'yard') {
+      for (let i = 0; i < this.yardInteractiveMeshes.length; i++) {
+        out.push(this.yardInteractiveMeshes[i]);
+      }
+      if (this.catOutdoors) {
+        for (let i = 0; i < this.catMeshes.length; i++) {
+          out.push(this.catMeshes[i]);
+        }
+      }
+    } else {
+      for (let i = 0; i < this.groundInteractiveMeshes.length; i++) {
+        out.push(this.groundInteractiveMeshes[i]);
+      }
+      if (!this.catOutdoors) {
+        for (let i = 0; i < this.catMeshes.length; i++) {
+          out.push(this.catMeshes[i]);
+        }
+      }
     }
-    if (this.activeZone === 'yard') {
-      return [
-        ...this.yardInteractiveMeshes,
-        ...(this.catOutdoors ? this.catMeshes : []),
-        ...this.decorRenderer.interactiveMeshes,
-      ];
+
+    const decorMeshes = this.decorRenderer.interactiveMeshes;
+    for (let i = 0; i < decorMeshes.length; i++) {
+      out.push(decorMeshes[i]);
     }
-    return [
-      ...this.groundInteractiveMeshes,
-      ...(this.catOutdoors ? [] : this.catMeshes),
-      ...this.decorRenderer.interactiveMeshes,
-    ];
+
+    this.interactiveMeshesDirty = false;
+    this.lastInteractiveFloor = this.activeFloor;
+    this.lastInteractiveZone = this.activeZone;
+    this.lastInteractiveCatOutdoors = this.catOutdoors;
+    this.lastInteractiveDecorVersion = decorVersion;
+    return out;
   }
 
   public getPlayerFocusState(): PlayerFocusState {
@@ -812,6 +863,8 @@ export class SafeHouseDiorama {
     this.lastContextHint = '';
     this.lastSyncedWeatherMode = null;
     this.lastSyncedIsApoc = null;
+    this.lastBlackoutSelfPowered = null;
+    this.cachedPowerDays = gameStore.getMetrics().powerDays;
     this.doorGroup.position.x = this.doorAnchorPos.x;
     this.applyFloorVisibility();
     this.applyFloorAtmosphere();
@@ -851,15 +904,71 @@ export class SafeHouseDiorama {
     }
   }
 
+  private clearSteamPuffs(): void {
+    for (let i = 0; i < this.steamPuffs.length; i++) {
+      const p = this.steamPuffs[i];
+      p.mesh.parent?.remove(p.mesh);
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.steamPuffs.length = 0;
+  }
+
+  private resetHiddenIndoorAnimations(): void {
+    this.clearSteamPuffs();
+    for (const c3d of this.containers3D.values()) {
+      if (c3d.floor === 'ground' && c3d.bouncePhase > 0) {
+        c3d.bouncePhase = 0;
+        c3d.group.scale.set(1, 1, 1);
+      }
+    }
+    if (this.greenhouseBounce > 0) {
+      this.greenhouseBounce = 0;
+      for (const r of this.greenhouseRacks) {
+        r.scale.set(0.86, 0.96, 0.92);
+      }
+    }
+    if (this.workshopBounce > 0) {
+      this.workshopBounce = 0;
+      this.workshopGroup?.scale.set(1, 1, 1);
+    }
+    if (this.spaBounce > 0) {
+      this.spaBounce = 0;
+      this.spaGroup?.scale.set(1, 1, 1);
+    }
+    if (this.elevatorBounce > 0 && (this.activeFloor !== 'ground' || this.activeZone === 'yard')) {
+      this.groundElevatorGroup?.scale.set(1, 1, 1);
+    }
+  }
+
+  private resetHiddenBasementAnimations(): void {
+    for (const c3d of this.containers3D.values()) {
+      if (c3d.floor === 'basement' && c3d.bouncePhase > 0) {
+        c3d.bouncePhase = 0;
+        c3d.group.scale.set(1, 1, 1);
+      }
+    }
+    if (this.elevatorBounce > 0 && this.activeFloor !== 'basement') {
+      this.basementElevatorGroup?.scale.set(1, 1, 1);
+    }
+  }
+
   private applyFloorVisibility(): void {
     const isGround = this.activeFloor === 'ground';
     this.groundFloorGroup.visible = isGround;
     this.basementFloorGroup.visible = !isGround;
+    if (!isGround) {
+      this.resetHiddenIndoorAnimations();
+    } else {
+      this.resetHiddenBasementAnimations();
+    }
   }
 
   private applyZoneVisibility(immediate: boolean): void {
     const isYard = this.activeZone === 'yard';
     this.indoorGroundGroup.visible = !isYard;
+    if (isYard) {
+      this.resetHiddenIndoorAnimations();
+    }
 
     if (immediate) {
       this.shellAnimState = 'idle';
@@ -882,16 +991,16 @@ export class SafeHouseDiorama {
     }
   }
 
-  private applyZoneLighting(t: number): void {
+  private applyZoneLighting(t: number, weatherMode?: WeatherVisualMode, powerDays?: number): void {
     const isGround = this.activeFloor === 'ground';
     const isYard = this.activeZone === 'yard';
-    const weatherMode = gameStore.getWeatherVisualMode();
-    const metrics = gameStore.getMetrics();
-    const hasPower = metrics.powerDays > 0;
-    const blackoutSelfPowered = weatherMode === 'blackout' && metrics.powerDays >= 4;
+    const resolvedWeather = weatherMode ?? gameStore.getWeatherVisualMode();
+    const resolvedPowerDays = powerDays ?? this.cachedPowerDays;
+    const hasPower = resolvedPowerDays > 0;
+    const blackoutSelfPowered = resolvedWeather === 'blackout' && resolvedPowerDays >= 4;
 
     if (!isGround || isYard) {
-      // Strictly cull all 5 indoor ground PointLights when outside in the yards!
+      // Strictly cull all 5 indoor ground PointLights when outside in the yards or in basement!
       if (this.loungeLight) this.loungeLight.intensity = 0;
       if (this.airlockLight) this.airlockLight.intensity = 0;
       if (this.medbayLight) this.medbayLight.intensity = 0;
@@ -957,6 +1066,7 @@ export class SafeHouseDiorama {
         this.targetMap.set(child, target);
       }
     });
+    this.interactiveMeshesDirty = true;
   }
 
   private buildLighting(): void {
@@ -981,7 +1091,7 @@ export class SafeHouseDiorama {
     this.scene.add(rim);
   }
 
-  private createFloorMaterials() {
+  private makeIndustrialFloorMaterial(): THREE.MeshStandardMaterial {
     const industrialFloorTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
       ctx.fillStyle = '#333d4a';
       ctx.fillRect(0, 0, w, h);
@@ -999,25 +1109,10 @@ export class SafeHouseDiorama {
         }
       }
     });
+    return new THREE.MeshStandardMaterial({ map: industrialFloorTex, roughness: 0.44, metalness: 0.16 });
+  }
 
-    const coldTileTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
-      ctx.fillStyle = '#b4dced';
-      ctx.fillRect(0, 0, w, h);
-      const step = 64;
-      for (let y = 0; y < h; y += step) {
-        for (let x = 0; x < w; x += step) {
-          const alt = ((x + y) / step) % 2 === 0;
-          ctx.fillStyle = alt ? '#c7eaf7' : '#b7e1f2';
-          ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-          ctx.strokeStyle = 'rgba(72, 134, 168, 0.34)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-          ctx.fillRect(x + 5, y + 5, step - 10, 3);
-        }
-      }
-    });
-
+  private createGroundFloorMaterials() {
     const greenhouseFloorTex = makeRoomFloorTexture(256, 256, 2.5, 2, (ctx, w, h) => {
       ctx.fillStyle = '#475955';
       ctx.fillRect(0, 0, w, h);
@@ -1055,11 +1150,35 @@ export class SafeHouseDiorama {
     });
 
     return {
-      industrial: new THREE.MeshStandardMaterial({ map: industrialFloorTex, roughness: 0.44, metalness: 0.16 }),
-      cold: new THREE.MeshStandardMaterial({ map: coldTileTex, roughness: 0.22, metalness: 0.08 }),
+      industrial: this.makeIndustrialFloorMaterial(),
       greenhouse: new THREE.MeshStandardMaterial({ map: greenhouseFloorTex, roughness: 0.44, metalness: 0.06 }),
       ceramic: new THREE.MeshStandardMaterial({ map: ceramicTileTex, roughness: 0.24, metalness: 0.04 }),
       oakLounge: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.2, 1.8), roughness: 0.3, metalness: 0.05 }),
+    };
+  }
+
+  private createBasementFloorMaterials() {
+    const coldTileTex = makeRoomFloorTexture(256, 256, 2, 2, (ctx, w, h) => {
+      ctx.fillStyle = '#b4dced';
+      ctx.fillRect(0, 0, w, h);
+      const step = 64;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const alt = ((x + y) / step) % 2 === 0;
+          ctx.fillStyle = alt ? '#c7eaf7' : '#b7e1f2';
+          ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+          ctx.strokeStyle = 'rgba(72, 134, 168, 0.34)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+          ctx.fillRect(x + 5, y + 5, step - 10, 3);
+        }
+      }
+    });
+
+    return {
+      industrial: this.makeIndustrialFloorMaterial(),
+      cold: new THREE.MeshStandardMaterial({ map: coldTileTex, roughness: 0.22, metalness: 0.08 }),
       oakVault: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(3.4, 1.3), roughness: 0.34, metalness: 0.05 }),
       oakDry: new THREE.MeshStandardMaterial({ map: cloneWoodTexture(2.0, 1.5), roughness: 0.38, metalness: 0.06 }),
     };
@@ -1220,24 +1339,20 @@ export class SafeHouseDiorama {
     g.add(pad, glowRing, centerPlate);
 
     // Rear tall hydraulic columns + overhead gantry sign + beacon (front posts kept low for zero occlusion!)
+    const pistonMat = new THREE.MeshStandardMaterial({ color: 0xd5e3ef, roughness: 0.18, metalness: 0.88 });
+    const bollardCapMat = new THREE.MeshStandardMaterial({
+      color: 0xfff2cc,
+      emissive: direction === 'down' ? 0x52eaff : 0xffbd4f,
+      emissiveIntensity: 2.6,
+    });
     for (const px of [-0.96, 0.96]) {
       const rearCol = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 2.55, 12), steelMid);
       rearCol.position.set(px, 1.28, -0.92);
-      const piston = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.042, 0.042, 2.2, 10),
-        new THREE.MeshStandardMaterial({ color: 0xd5e3ef, roughness: 0.18, metalness: 0.88 })
-      );
+      const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 2.2, 10), pistonMat);
       piston.position.set(px, 1.15, -0.78);
       const frontBollard = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.56, 10), steelDark);
       frontBollard.position.set(px, 0.28, 0.92);
-      const bollardCap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.048, 10, 8),
-        new THREE.MeshStandardMaterial({
-          color: 0xfff2cc,
-          emissive: direction === 'down' ? 0x52eaff : 0xffbd4f,
-          emissiveIntensity: 2.6,
-        })
-      );
+      const bollardCap = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), bollardCapMat);
       bollardCap.position.set(px, 0.58, 0.92);
       g.add(rearCol, piston, frontBollard, bollardCap);
     }
@@ -1272,14 +1387,16 @@ export class SafeHouseDiorama {
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     );
     clickBox.position.set(0, 1.2, 0);
+    clickBox.castShadow = false;
+    clickBox.receiveShadow = false;
 
     pad.userData.noMerge = true;
     clickBox.userData.noMerge = true;
     g.add(gantry, signFace, beacon, clickBox);
     g.traverse((o) => {
       if (o instanceof THREE.Mesh && o !== clickBox) {
-        const m = o.material as THREE.MeshStandardMaterial | undefined;
-        o.castShadow = (m?.emissiveIntensity ?? 0) < 1.5;
+        const isMainSteel = o.material === steelDark || o.material === steelMid;
+        o.castShadow = isMainSteel;
         o.receiveShadow = true;
       }
     });
@@ -1304,8 +1421,8 @@ export class SafeHouseDiorama {
     });
     const warmWainscotMat = new THREE.MeshStandardMaterial({ color: 0xb68151, roughness: 0.44, metalness: 0.05 });
     const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x323d4c, roughness: 0.44, metalness: 0.44 });
-    const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x222b38, roughness: 0.84, metalness: 0.1 });
-    const floors = this.createFloorMaterials();
+    const darkBaseMat = new THREE.MeshLambertMaterial({ color: 0x222b38 });
+    const floors = this.createGroundFloorMaterials();
 
     // ==================== 1. Permanent House Foundation Pedestal (always visible in Yard & Interior!) ====================
     const plinthGroup = new THREE.Group();
@@ -1777,19 +1894,20 @@ export class SafeHouseDiorama {
     this.addFairyStrand(staticArchGroup, -9.5, -3.6, -5.14, 3.24, 7, bulbGeo, bulbMat, wireMat);
 
     // Twin warm brass pendant lamps over Living Lounge hotpot!
+    const pendantCordMat = new THREE.MeshStandardMaterial({ color: 0x252a32 });
+    const pendantShadeMat = new THREE.MeshStandardMaterial({
+      color: 0xd99b38,
+      roughness: 0.3,
+      metalness: 0.45,
+      side: THREE.DoubleSide,
+    });
     for (const [lx, lz] of [
       [-2.45, 2.65],
       [-0.95, 3.05],
     ]) {
-      const cord = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 1.55, 6),
-        new THREE.MeshStandardMaterial({ color: 0x252a32 })
-      );
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.55, 6), pendantCordMat);
       cord.position.set(lx, 4.14, lz);
-      const shade = new THREE.Mesh(
-        new THREE.ConeGeometry(0.34, 0.25, 14, 1, true),
-        new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.3, metalness: 0.45, side: THREE.DoubleSide })
-      );
+      const shade = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.25, 14, 1, true), pendantShadeMat);
       shade.position.set(lx, 3.36, lz);
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), bulbMat);
       bulb.position.set(lx, 3.25, lz);
@@ -1868,7 +1986,7 @@ export class SafeHouseDiorama {
     this.doorGroup.add(doorFrame, doorSlab, peephole, hazard, doorLampOut, doorLampIn);
     this.doorGroup.traverse((o) => {
       if (o instanceof THREE.Mesh) {
-        o.castShadow = true;
+        o.castShadow = o === doorFrame || o === doorSlab;
         o.receiveShadow = true;
       }
     });
@@ -1947,13 +2065,15 @@ export class SafeHouseDiorama {
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     );
     backDoorHitbox.position.y = 1.24;
+    backDoorHitbox.castShadow = false;
+    backDoorHitbox.receiveShadow = false;
     backDoorHitbox.userData.noMerge = true;
 
     this.backDoorGroup.add(bdSill, bdHeader, bdJambN, bdJambS, lintelIn, lintelOut, backDoorHitbox);
     this.backDoorGroup.traverse((o) => {
       if (o instanceof THREE.Mesh && o !== backDoorHitbox) {
         const m = o.material as THREE.MeshStandardMaterial | undefined;
-        o.castShadow = !m?.transparent && (m?.emissiveIntensity ?? 0) < 1.5;
+        o.castShadow = o.material !== handleAluMat && !m?.transparent && (m?.emissiveIntensity ?? 0) < 1.5;
         o.receiveShadow = true;
       }
     });
@@ -1991,7 +2111,7 @@ export class SafeHouseDiorama {
     });
     const capTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c3643, roughness: 0.42, metalness: 0.52 });
     const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x1b222c, roughness: 0.86, metalness: 0.14 });
-    const floors = this.createFloorMaterials();
+    const floors = this.createBasementFloorMaterials();
 
     // ==================== 1. Heavy Ribbed Reinforced-Concrete Bunker Slab (20.0 × 0.72 × 10.6) ====================
     const mainBase = new THREE.Mesh(optimizeRoundedBox(20.0, 0.72, 10.6, 2, 0.08), darkBaseMat);
@@ -2015,16 +2135,12 @@ export class SafeHouseDiorama {
     }
 
     // ==================== 1B. Mountain Bedrock Cavern Framing (batched Lambert, castShadow = false!) ====================
-    const bedrockDarkMat = new THREE.MeshStandardMaterial({
+    const bedrockDarkMat = new THREE.MeshLambertMaterial({
       color: 0x262d38,
-      roughness: 0.9,
-      metalness: 0.08,
       flatShading: true,
     });
-    const bedrockMidMat = new THREE.MeshStandardMaterial({
+    const bedrockMidMat = new THREE.MeshLambertMaterial({
       color: 0x323b48,
-      roughness: 0.86,
-      metalness: 0.1,
       flatShading: true,
     });
     const bedrockGeo = new THREE.DodecahedronGeometry(1.0, 0);
@@ -2351,14 +2467,13 @@ export class SafeHouseDiorama {
           metalness: 0.08,
           depthWrite: false,
         });
+        const freezerHandleMat = new THREE.MeshStandardMaterial({ color: 0xeaf4fc, roughness: 0.2, metalness: 0.88 });
         for (const dx of [-0.42, 0.42]) {
           const door = new THREE.Mesh(new RoundedBoxGeometry(0.78, 1.88, 0.04, 2, 0.02), glassMat);
           door.position.set(dx, 1.28, 0.44);
-          const handle = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.025, 0.025, 0.55, 8),
-            new THREE.MeshStandardMaterial({ color: 0xeaf4fc, roughness: 0.2, metalness: 0.88 })
-          );
+          const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.55, 8), freezerHandleMat);
           handle.position.set(dx < 0 ? dx + 0.31 : dx - 0.31, 1.3, 0.48);
+          handle.userData.noCastShadow = true;
           group.add(door, handle);
         }
 
@@ -2399,8 +2514,10 @@ export class SafeHouseDiorama {
         });
         const crossV = new THREE.Mesh(new RoundedBoxGeometry(0.085, 0.24, 0.04, 1, 0.01), redMat);
         crossV.position.set(0, 2.1, 0.41);
+        crossV.userData.noCastShadow = true;
         const crossH = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.085, 0.04, 1, 0.01), redMat);
         crossH.position.set(0, 2.1, 0.41);
+        crossH.userData.noCastShadow = true;
 
         const ledBar = new THREE.Mesh(
           new RoundedBoxGeometry(1.42, 0.085, 0.1, 2, 0.025),
@@ -2502,7 +2619,7 @@ export class SafeHouseDiorama {
       group.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           const m = o.material as THREE.MeshStandardMaterial | undefined;
-          const skipShadow = Boolean(m?.transparent || (m?.emissiveIntensity ?? 0) > 1.0);
+          const skipShadow = Boolean(o.userData.noCastShadow || m?.transparent || (m?.emissiveIntensity ?? 0) > 1.0);
           o.castShadow = !skipShadow;
           o.receiveShadow = true;
         }
@@ -2571,12 +2688,15 @@ export class SafeHouseDiorama {
     this.catGroup = createToyOrangeCat();
     this.catGroup.position.copy(this.catHomePos);
     this.catGroup.rotation.y = 0.78;
+    this.catTail = this.catGroup.getObjectByName('cat_tail') ?? null;
     const catHitbox = new THREE.Mesh(
       new THREE.BoxGeometry(0.74, 0.8, 0.78),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
     );
     catHitbox.position.set(0, 0.4, 0);
     catHitbox.name = 'cat_click_hitbox';
+    catHitbox.castShadow = false;
+    catHitbox.receiveShadow = false;
     this.catGroup.add(catHitbox);
     root.add(this.catGroup);
     this.catMeshes = [];
@@ -2606,6 +2726,8 @@ export class SafeHouseDiorama {
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
       );
       radioHitbox.position.set(0.02, 0.36, 0.04);
+      radioHitbox.castShadow = false;
+      radioHitbox.receiveShadow = false;
       radioGroup.add(radioHitbox);
     }
 
@@ -2629,6 +2751,7 @@ export class SafeHouseDiorama {
         }
       }
     });
+    this.interactiveMeshesDirty = true;
     root.add(this.workshopGroup);
 
     // Consolidated warm-balanced PointLight serving 1F Medbay, Workshop & Central Elevator Hub
@@ -2821,6 +2944,8 @@ export class SafeHouseDiorama {
     );
     dogHitbox.position.set(0, 0.46, 0);
     dogHitbox.name = 'dog_click_hitbox';
+    dogHitbox.castShadow = false;
+    dogHitbox.receiveShadow = false;
     this.dogGroup.add(dogHitbox);
     root.add(this.dogGroup);
     this.registerInteractive('yard', this.dogGroup, {
@@ -2869,9 +2994,11 @@ export class SafeHouseDiorama {
       [-20.05, -3.65, 0.52, 1.22],
     ];
     for (const [px, pz, rad, stretchZ] of puddles) {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.02, 20), puddleMat.clone());
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.02, 20), puddleMat);
       p.scale.set(1.05, 1, stretchZ);
       p.position.set(px, -0.03, pz);
+      p.castShadow = false;
+      p.receiveShadow = true;
       root.add(p);
       this.streetPuddles.push(p);
     }
@@ -2930,6 +3057,7 @@ export class SafeHouseDiorama {
         }
       });
     }
+    this.interactiveMeshesDirty = true;
 
     // 5. Expanded 3D Disaster Weather VFX across the full hilltop estate (clipped out of indoor house when roof is open!)
     this.weatherCtrl = new WeatherController({
@@ -3097,6 +3225,7 @@ export class SafeHouseDiorama {
           this.targetMap.delete(o);
         });
       }
+      this.interactiveMeshesDirty = true;
       disposeSceneChildren(this.porchGroup);
       this.porchBoxIds = [];
 
@@ -3122,16 +3251,21 @@ export class SafeHouseDiorama {
     const isApoc = state.phase === 'apocalypse';
     const weatherMode = gameStore.getWeatherVisualMode();
     const isBloodMoon = weatherMode === 'blood_moon';
-    const hasPower = gameStore.getMetrics().powerDays > 0;
+    const powerDays = gameStore.getMetrics().powerDays;
+    this.cachedPowerDays = powerDays;
+    const hasPower = powerDays > 0;
+    const blackoutSelfPowered = weatherMode === 'blackout' && powerDays >= 4;
 
     if (
       weatherMode !== this.lastSyncedWeatherMode ||
       hasPower !== this.lastHilltopPower ||
-      isApoc !== this.lastSyncedIsApoc
+      isApoc !== this.lastSyncedIsApoc ||
+      blackoutSelfPowered !== this.lastBlackoutSelfPowered
     ) {
       this.lastSyncedWeatherMode = weatherMode;
       this.lastHilltopPower = hasPower;
       this.lastSyncedIsApoc = isApoc;
+      this.lastBlackoutSelfPowered = blackoutSelfPowered;
 
       this.overturnedCart.visible = isApoc;
       for (const z of this.streetZombies) {
@@ -3145,7 +3279,7 @@ export class SafeHouseDiorama {
       if (this.activeFloor === 'basement') {
         this.applyFloorAtmosphere();
       }
-      this.applyZoneLighting(performance.now() * 0.0025);
+      this.applyZoneLighting(performance.now() * 0.0025, weatherMode, powerDays);
     }
 
     // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden & Outdoor Orange Cat Cross-Zone Sync
@@ -3765,7 +3899,8 @@ export class SafeHouseDiorama {
         });
       }
 
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        this.pendingTimers.delete(timerId);
         if (this.activeFloor !== launchFloor) return;
         const item = ITEM_MAP[tr.itemId];
         if (launchInYard) {
@@ -3811,6 +3946,7 @@ export class SafeHouseDiorama {
           );
         }
       }, Math.round(idx * 80 + duration * 820));
+      this.pendingTimers.add(timerId);
     });
   }
 
@@ -3928,13 +4064,17 @@ export class SafeHouseDiorama {
     vy: number,
     maxLife: number
   ): void {
+    const baseRadius = 0.08 + Math.random() * 0.055;
     const puff = new THREE.Mesh(
-      new THREE.SphereGeometry(0.08 + Math.random() * 0.055, 8, 8),
+      this.steamPuffGeo,
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: baseOpacity, depthWrite: false })
     );
     puff.position.set(x, y, z);
+    puff.scale.setScalar(baseRadius);
+    puff.castShadow = false;
+    puff.receiveShadow = false;
     this.indoorGroundGroup.add(puff);
-    this.steamPuffs.push({ mesh: puff, vy, life: 0, maxLife, baseOpacity });
+    this.steamPuffs.push({ mesh: puff, baseRadius, vy, life: 0, maxLife, baseOpacity });
   }
 
   private isInBackPondWater(x: number, z: number): boolean {
@@ -4341,19 +4481,21 @@ export class SafeHouseDiorama {
 
       // Keep any wall-mounted decoration cleanly tucked away while its backing feature wall is cut down
       if (w.mountedSlotId) {
-        const hostDecorGroup =
-          w.floor === 'ground' ? this.decorRenderer.groundGroup : this.decorRenderer.basementGroup;
-        const mountedAnchor = hostDecorGroup.getObjectByName(`decor_slot_${w.mountedSlotId}`);
-        if (mountedAnchor) {
-          mountedAnchor.visible = isDecor || w.pivot.scale.y > 0.68;
+        if (w.mountedAnchor === undefined) {
+          const hostDecorGroup =
+            w.floor === 'ground' ? this.decorRenderer.groundGroup : this.decorRenderer.basementGroup;
+          w.mountedAnchor = hostDecorGroup.getObjectByName(`decor_slot_${w.mountedSlotId}`) ?? null;
+        }
+        if (w.mountedAnchor) {
+          w.mountedAnchor.visible = isDecor || w.pivot.scale.y > 0.68;
         }
       }
     }
   }
 
   private updateOrangeCat(dt: number, t: number): void {
-    const catTreePos = this.decorRenderer.getCatTreeWorldPos('ground');
-    let desiredPos = this.catHomePos.clone();
+    const catTreePos = this.decorRenderer.getCatTreeWorldPos('ground', this.tmpCatTreePos);
+    const desiredPos = this.tmpCatDesiredPos.copy(this.catHomePos);
     let desiredYaw = 0.78;
 
     if (catTreePos) {
@@ -4391,8 +4533,7 @@ export class SafeHouseDiorama {
     }
 
     this.catGroup.scale.set(1 + Math.sin(t) * 0.025, 1 - Math.sin(t) * 0.025, 1 + Math.sin(t) * 0.025);
-    const tail = this.catGroup.getObjectByName('cat_tail');
-    if (tail) tail.rotation.z = Math.sin(t * (dist > 0.08 ? 3.2 : 1.8)) * 0.28;
+    if (this.catTail) this.catTail.rotation.z = Math.sin(t * (dist > 0.08 ? 3.2 : 1.8)) * 0.28;
   }
 
   private updateOutdoorOrangeCat(dt: number, t: number): void {
@@ -4406,8 +4547,83 @@ export class SafeHouseDiorama {
     const desiredYaw = distToPlayer < 2.6 ? Math.atan2(p.x - catPos.x, p.z - catPos.z) : 0.42;
     this.catGroup.rotation.y = this.lerpAngle(this.catGroup.rotation.y, desiredYaw, Math.min(1, dt * 4.5));
     this.catGroup.scale.set(1 + Math.sin(t * 1.1) * 0.028, 1 - Math.sin(t * 1.1) * 0.028, 1 + Math.sin(t * 1.1) * 0.028);
-    const tail = this.catGroup.getObjectByName('cat_tail');
-    if (tail) tail.rotation.z = Math.sin(t * (distToPlayer < 2.6 ? 2.8 : 1.6)) * 0.26;
+    if (this.catTail) this.catTail.rotation.z = Math.sin(t * (distToPlayer < 2.6 ? 2.8 : 1.6)) * 0.26;
+  }
+
+  private updateYardElectricDefense(dt: number, t: number, weatherMode: WeatherVisualMode, hasPower: boolean): void {
+    // Exterior Apocalypse shambling zombies, High-Voltage Electric Fence Zaps & Blood Moon Horde drama!
+    if (gameStore.getState().phase === 'apocalypse') {
+      const isBloodMoon = weatherMode === 'blood_moon';
+      const speedMult = isBloodMoon ? 1.4 : 1.0;
+
+      for (const z of this.streetZombies) {
+        if (!z.group.visible) continue;
+        z.group.position.z += z.dir * z.speed * speedMult * dt;
+        if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
+        if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
+        z.group.position.x = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(z.group.position.x, z.baseX, Math.min(1, dt * 0.65)),
+          -20.8,
+          -18.5
+        );
+        z.group.position.y =
+          -0.04 + Math.abs(Math.sin(t * (isBloodMoon ? 4.4 : 3.0) + z.baseZ)) * (isBloodMoon ? 0.08 : 0.06);
+        z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
+      }
+
+      // High-Voltage Electric Fence Zap when a zombie brushes too close to the relocated west perimeter fence (x = -18.08)!
+      if (hasPower) {
+        this.fenceZapClock += dt;
+        const zapInterval = isBloodMoon ? 3.2 : 6.8;
+        if (this.fenceZapClock >= zapInterval) {
+          this.fenceZapClock = 0;
+          const visibleZombies = this.streetZombies.filter((z) => z.group.visible);
+          if (visibleZombies.length > 0) {
+            visibleZombies.sort((a, b) => b.group.position.x - a.group.position.x);
+            const candidateCount = Math.min(3, visibleZombies.length);
+            const victim = visibleZombies[Math.floor(Math.random() * candidateCount)];
+            const zapPos = new THREE.Vector3(
+              -18.08,
+              1.15,
+              THREE.MathUtils.clamp(victim.group.position.z, -5.6, 5.6)
+            );
+            this.hilltopEnv.triggerFenceZap(zapPos);
+            sfx.playElectricZap();
+            victim.group.position.x = Math.max(-20.8, victim.group.position.x - 0.45);
+            this.onFloatMsg(
+              zapPos.clone().add(new THREE.Vector3(0, 0.9, 0)),
+              '⚡ 高压电网击退丧尸！',
+              '#78f6ff'
+            );
+          }
+        }
+      }
+
+      this.doorThumpClock += dt;
+      const thumpInterval = isBloodMoon ? 5.5 : 11.0;
+      if (this.doorThumpClock > thumpInterval) {
+        this.doorThumpClock = 0;
+        if (isBloodMoon) {
+          sfx.playDoorThud();
+          this.doorShakeTimer = 0.25;
+          this.onFloatMsg(
+            new THREE.Vector3(-18.0, 2.75, 2.9),
+            '🛡️ 尸潮冲击山顶铁门！防爆墙与电网稳如泰山',
+            '#ff9aa8'
+          );
+        } else {
+          this.onFloatMsg(new THREE.Vector3(-18.0, 2.6, 2.9), '砰！山顶高压防线稳如泰山', '#9ce0ff');
+        }
+      }
+    }
+
+    if (this.doorShakeTimer > 0) {
+      this.doorShakeTimer = Math.max(0, this.doorShakeTimer - dt);
+      const shakeAmp = (this.doorShakeTimer / 0.25) * 0.05;
+      this.doorGroup.position.x = this.doorAnchorPos.x + Math.sin(this.doorShakeTimer * 75) * shakeAmp;
+    } else if (this.doorGroup.position.x !== this.doorAnchorPos.x) {
+      this.doorGroup.position.x = this.doorAnchorPos.x;
+    }
   }
 
   private updateGuardDog(dt: number, t: number, weatherMode: WeatherVisualMode): void {
@@ -4807,22 +5023,23 @@ export class SafeHouseDiorama {
       }
     }
 
-    if (this.activeFloor === 'basement' || this.activeZone === 'interior') {
+    const t = performance.now() * 0.0025;
+    const weatherMode = gameStore.getWeatherVisualMode();
+    const isGround = this.activeFloor === 'ground';
+    const isIndoorGround = isGround && this.activeZone === 'interior' && this.indoorGroundGroup.visible;
+    const powerDays = this.cachedPowerDays;
+    const hasPower = powerDays > 0;
+    const blackoutSelfPowered = weatherMode === 'blackout' && powerDays >= 4;
+
+    if (this.activeFloor === 'basement' || isIndoorGround) {
       this.updateCutawayWalls(dt);
     }
     this.gearRig.update(dt);
 
-    // 3. DecorationRenderer per-frame animations (Yard, Interior & Basement!)
-    this.decorRenderer.update(dt, this.activeFloor, this.activeZone, gameStore.getWeatherVisualMode());
+    // 3. DecorationRenderer per-frame animations (strictly skips off-floor & hidden indoor slots!)
+    this.decorRenderer.update(dt, this.activeFloor, this.activeZone, weatherMode);
 
-    // 4. Floor-specific living ambient animations, Hilltop Electric Perimeter, Yards & 3D Disaster Weather VFX
-    const t = performance.now() * 0.0025;
-    const weatherMode = gameStore.getWeatherVisualMode();
-    const isGround = this.activeFloor === 'ground';
-    const isIndoorGround = isGround && this.activeZone === 'interior';
-    const metrics = gameStore.getMetrics();
-    const hasPower = metrics.powerDays > 0;
-
+    // 4. Floor-specific & zone-culled ambient animations, Hilltop Electric Perimeter, Yards & 3D Disaster Weather VFX
     if (isGround) {
       const modeChanged = this.weatherCtrl.getMode() !== weatherMode;
       if (modeChanged) {
@@ -4837,48 +5054,33 @@ export class SafeHouseDiorama {
         if (modeChanged) {
           this.yardsCtrl.syncGardenSlots(gameStore.getState().gardenSlots, weatherMode);
         }
+        this.applyZoneLighting(t, weatherMode, powerDays);
       }
       this.hilltopEnv.update(dt);
       this.yardsCtrl.update(dt, t);
-      this.exteriorCtrl.update(dt, t);
-    }
-    this.weatherCtrl.update(dt, isGround);
+      if (this.exteriorShellGroup.visible) {
+        this.exteriorCtrl.update(dt, t);
+      }
 
-    // Zone-isolated Ground PointLights (3 active outside, 6 active inside, NEVER > 6!) + B1 Lights
-    const blackoutSelfPowered = weatherMode === 'blackout' && metrics.powerDays >= 4;
-    this.applyZoneLighting(t);
-
-    if (this.vaultLight && !isGround) {
-      const b1FireplaceLit = this.decorRenderer.hasLitFireplaceOnFloor('basement');
-      this.vaultLight.intensity = b1FireplaceLit ? 3.35 + Math.sin(t * 11.2) * 0.14 : 3.1;
-    }
-    for (const uLight of this.b1UtilityLights) {
-      uLight.intensity = blackoutSelfPowered ? 2.85 + Math.sin(t * 3.8) * 0.35 : 2.6;
-    }
-
-    // Subtle elevator pad idle float pulse
-    const padFloat = 0.09 + Math.sin(t * 1.6) * 0.014;
-    if (isIndoorGround) {
-      this.groundElevatorPad.position.y = padFloat;
-    } else if (!isGround) {
-      this.basementElevatorPad.position.y = padFloat;
-    }
-
-    if (isGround) {
       this.syncOrangeCatZone(weatherMode);
       this.updateGuardDog(dt, t, weatherMode);
+      this.updateYardElectricDefense(dt, t, weatherMode, hasPower);
 
       if (this.catOutdoors) {
         this.updateOutdoorOrangeCat(dt, t);
       }
 
       if (isIndoorGround) {
+        // Keep hearth flicker & blackout indoor glow alive (active PointLights <= 6!)
+        this.applyZoneLighting(t, weatherMode, powerDays);
+        this.groundElevatorPad.position.y = 0.09 + Math.sin(t * 1.6) * 0.014;
+
         // Orange cat (breathing + cat tree playfulness!) — indoors when not sunbathing outside
         if (!this.catOutdoors) {
           this.updateOrangeCat(dt, t);
         }
 
-        // Rising hotpot & spa bathtub steam puffs — paused when activeZone === 'yard'!
+        // Rising hotpot & spa bathtub steam puffs — skipped completely when indoorGroundGroup is hidden!
         this.hotpotSteamTimer += dt;
         if (this.hotpotSteamTimer > 0.24) {
           this.hotpotSteamTimer = 0;
@@ -4906,97 +5108,32 @@ export class SafeHouseDiorama {
             1.6
           );
         }
-      }
 
-      // Exterior Apocalypse shambling zombies, High-Voltage Electric Fence Zaps & Blood Moon Horde drama!
-      if (gameStore.getState().phase === 'apocalypse') {
-        const isBloodMoon = weatherMode === 'blood_moon';
-        const speedMult = isBloodMoon ? 1.4 : 1.0;
-
-        for (const z of this.streetZombies) {
-          if (!z.group.visible) continue;
-          z.group.position.z += z.dir * z.speed * speedMult * dt;
-          if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
-          if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
-          z.group.position.x = THREE.MathUtils.clamp(
-            THREE.MathUtils.lerp(z.group.position.x, z.baseX, Math.min(1, dt * 0.65)),
-            -20.8,
-            -18.5
-          );
-          z.group.position.y =
-            -0.04 + Math.abs(Math.sin(t * (isBloodMoon ? 4.4 : 3.0) + z.baseZ)) * (isBloodMoon ? 0.08 : 0.06);
-          z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
-        }
-
-        // High-Voltage Electric Fence Zap when a zombie brushes too close to the relocated west perimeter fence (x = -18.08)!
-        if (hasPower) {
-          this.fenceZapClock += dt;
-          const zapInterval = isBloodMoon ? 3.2 : 6.8;
-          if (this.fenceZapClock >= zapInterval) {
-            this.fenceZapClock = 0;
-            const visibleZombies = this.streetZombies.filter((z) => z.group.visible);
-            if (visibleZombies.length > 0) {
-              visibleZombies.sort((a, b) => b.group.position.x - a.group.position.x);
-              const candidateCount = Math.min(3, visibleZombies.length);
-              const victim = visibleZombies[Math.floor(Math.random() * candidateCount)];
-              const zapPos = new THREE.Vector3(
-                -18.08,
-                1.15,
-                THREE.MathUtils.clamp(victim.group.position.z, -5.6, 5.6)
-              );
-              this.hilltopEnv.triggerFenceZap(zapPos);
-              sfx.playElectricZap();
-              victim.group.position.x = Math.max(-20.8, victim.group.position.x - 0.45);
-              this.onFloatMsg(
-                zapPos.clone().add(new THREE.Vector3(0, 0.9, 0)),
-                '⚡ 高压电网击退丧尸！',
-                '#78f6ff'
-              );
-            }
-          }
-        }
-
-        this.doorThumpClock += dt;
-        const thumpInterval = isBloodMoon ? 5.5 : 11.0;
-        if (this.doorThumpClock > thumpInterval) {
-          this.doorThumpClock = 0;
-          if (isBloodMoon) {
-            sfx.playDoorThud();
-            this.doorShakeTimer = 0.25;
-            this.onFloatMsg(
-              new THREE.Vector3(-18.0, 2.75, 2.9),
-              '🛡️ 尸潮冲击山顶铁门！防爆墙与电网稳如泰山',
-              '#ff9aa8'
-            );
-          } else {
-            this.onFloatMsg(new THREE.Vector3(-18.0, 2.6, 2.9), '砰！山顶高压防线稳如泰山', '#9ce0ff');
+        for (let i = this.steamPuffs.length - 1; i >= 0; i--) {
+          const p = this.steamPuffs[i];
+          p.life += dt;
+          p.mesh.position.y += p.vy * dt;
+          p.mesh.scale.setScalar(p.baseRadius * (1 + p.life * 1.05));
+          (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, p.baseOpacity * (1 - p.life / p.maxLife));
+          if (p.life >= p.maxLife) {
+            p.mesh.parent?.remove(p.mesh);
+            (p.mesh.material as THREE.Material).dispose();
+            this.steamPuffs.splice(i, 1);
           }
         }
       }
-
-      if (this.doorShakeTimer > 0) {
-        this.doorShakeTimer = Math.max(0, this.doorShakeTimer - dt);
-        const shakeAmp = (this.doorShakeTimer / 0.25) * 0.05;
-        this.doorGroup.position.x = this.doorAnchorPos.x + Math.sin(this.doorShakeTimer * 75) * shakeAmp;
-      } else {
-        this.doorGroup.position.x = this.doorAnchorPos.x;
+    } else {
+      // Basement B1 only (ground/yard/hilltop/dog/electric defense completely skipped!)
+      if (this.vaultLight) {
+        const b1FireplaceLit = this.decorRenderer.hasLitFireplaceOnFloor('basement');
+        this.vaultLight.intensity = b1FireplaceLit ? 3.35 + Math.sin(t * 11.2) * 0.14 : 3.1;
       }
-    }
-
-    // Update & clean up steam puffs even if player stepped outside or switched to basement
-    for (let i = this.steamPuffs.length - 1; i >= 0; i--) {
-      const p = this.steamPuffs[i];
-      p.life += dt;
-      p.mesh.position.y += p.vy * dt;
-      p.mesh.scale.setScalar(1 + p.life * 1.05);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, p.baseOpacity * (1 - p.life / p.maxLife));
-      if (p.life >= p.maxLife) {
-        p.mesh.parent?.remove(p.mesh);
-        p.mesh.geometry.dispose();
-        (p.mesh.material as THREE.Material).dispose();
-        this.steamPuffs.splice(i, 1);
+      for (let i = 0; i < this.b1UtilityLights.length; i++) {
+        this.b1UtilityLights[i].intensity = blackoutSelfPowered ? 2.85 + Math.sin(t * 3.8) * 0.35 : 2.6;
       }
+      this.basementElevatorPad.position.y = 0.09 + Math.sin(t * 1.6) * 0.014;
     }
+    this.weatherCtrl.update(dt, isGround);
 
     // 5. Parabolic 3D flying stocking items (same-floor containers + cross-floor elevator shaft!)
     for (let i = this.flyingItems.length - 1; i >= 0; i--) {
@@ -5012,9 +5149,9 @@ export class SafeHouseDiorama {
       }
       f.elapsed += dt;
       const u = Math.min(1, f.elapsed / f.duration);
-      const pos = new THREE.Vector3().lerpVectors(f.start, f.end, u);
-      pos.y += Math.sin(u * Math.PI) * f.arcHeight;
-      f.mesh.position.copy(pos);
+      this.tmpVec.lerpVectors(f.start, f.end, u);
+      this.tmpVec.y += Math.sin(u * Math.PI) * f.arcHeight;
+      f.mesh.position.copy(this.tmpVec);
       f.mesh.rotation.y += dt * 9;
       f.mesh.scale.setScalar(0.76 * (1 - u * 0.26));
 
@@ -5022,54 +5159,70 @@ export class SafeHouseDiorama {
         f.hostGroup.remove(f.mesh);
         disposeObject3D(f.mesh);
         if (f.crossFloor) {
-          this.elevatorBounce = 1.0;
+          if (isIndoorGround || !isGround) {
+            this.elevatorBounce = 1.0;
+          }
         } else {
           const c3d = this.containers3D.get(f.targetContainerId);
-          if (c3d) c3d.bouncePhase = 1.0;
+          if (c3d && c3d.floor === this.activeFloor && (c3d.floor === 'basement' || isIndoorGround)) {
+            c3d.bouncePhase = 1.0;
+          }
         }
         this.flyingItems.splice(i, 1);
       }
     }
 
-    for (const c3d of this.containers3D.values()) {
-      if (c3d.bouncePhase > 0) {
+    // Active-zone container & room station bounce animations (strictly skipped when hidden or idle!)
+    if (isIndoorGround || !isGround) {
+      for (const c3d of this.containers3D.values()) {
+        if (c3d.floor !== this.activeFloor || c3d.bouncePhase <= 0) continue;
         c3d.bouncePhase = Math.max(0, c3d.bouncePhase - dt * 4.5);
-        const s = 1 + Math.sin(c3d.bouncePhase * Math.PI) * 0.08;
-        c3d.group.scale.set(s, 1 / Math.sqrt(s), s);
-      } else {
-        c3d.group.scale.set(1, 1, 1);
+        if (c3d.bouncePhase === 0) {
+          c3d.group.scale.set(1, 1, 1);
+        } else {
+          const s = 1 + Math.sin(c3d.bouncePhase * Math.PI) * 0.08;
+          c3d.group.scale.set(s, 1 / Math.sqrt(s), s);
+        }
       }
-    }
 
-    if (this.greenhouseBounce > 0) {
-      this.greenhouseBounce = Math.max(0, this.greenhouseBounce - dt * 4.2);
-      const s = 1 + Math.sin(this.greenhouseBounce * Math.PI) * 0.06;
-      for (const r of this.greenhouseRacks) {
-        r.scale.set(0.86 * s, 0.96 / Math.sqrt(s), 0.92 * s);
+      if (isIndoorGround) {
+        if (this.greenhouseBounce > 0) {
+          this.greenhouseBounce = Math.max(0, this.greenhouseBounce - dt * 4.2);
+          const s = this.greenhouseBounce === 0 ? 1 : 1 + Math.sin(this.greenhouseBounce * Math.PI) * 0.06;
+          for (const r of this.greenhouseRacks) {
+            r.scale.set(0.86 * s, 0.96 / Math.sqrt(s), 0.92 * s);
+          }
+        }
+        if (this.workshopBounce > 0) {
+          this.workshopBounce = Math.max(0, this.workshopBounce - dt * 4.2);
+          if (this.workshopBounce === 0) {
+            this.workshopGroup.scale.set(1, 1, 1);
+          } else {
+            const s = 1 + Math.sin(this.workshopBounce * Math.PI) * 0.06;
+            this.workshopGroup.scale.set(s, 1 / Math.sqrt(s), s);
+          }
+        }
+        if (this.spaBounce > 0) {
+          this.spaBounce = Math.max(0, this.spaBounce - dt * 4.0);
+          if (this.spaBounce === 0) {
+            this.spaGroup.scale.set(1, 1, 1);
+          } else {
+            const s = 1 + Math.sin(this.spaBounce * Math.PI) * 0.05;
+            this.spaGroup.scale.set(s, 1 / Math.sqrt(s), s);
+          }
+        }
       }
-    }
-    if (this.workshopBounce > 0) {
-      this.workshopBounce = Math.max(0, this.workshopBounce - dt * 4.2);
-      const s = 1 + Math.sin(this.workshopBounce * Math.PI) * 0.06;
-      this.workshopGroup.scale.set(s, 1 / Math.sqrt(s), s);
-    } else {
-      this.workshopGroup.scale.set(1, 1, 1);
-    }
-    if (this.spaBounce > 0) {
-      this.spaBounce = Math.max(0, this.spaBounce - dt * 4.0);
-      const s = 1 + Math.sin(this.spaBounce * Math.PI) * 0.05;
-      this.spaGroup.scale.set(s, 1 / Math.sqrt(s), s);
-    } else {
-      this.spaGroup.scale.set(1, 1, 1);
-    }
-    if (this.elevatorBounce > 0) {
-      this.elevatorBounce = Math.max(0, this.elevatorBounce - dt * 4.0);
-      const s = 1 + Math.sin(this.elevatorBounce * Math.PI) * 0.06;
-      const activeElev = this.activeFloor === 'ground' ? this.groundElevatorGroup : this.basementElevatorGroup;
-      activeElev.scale.set(s, 1 / Math.sqrt(s), s);
-    } else {
-      this.groundElevatorGroup.scale.set(1, 1, 1);
-      this.basementElevatorGroup.scale.set(1, 1, 1);
+
+      if (this.elevatorBounce > 0) {
+        this.elevatorBounce = Math.max(0, this.elevatorBounce - dt * 4.0);
+        const activeElev = isGround ? this.groundElevatorGroup : this.basementElevatorGroup;
+        if (this.elevatorBounce === 0) {
+          activeElev.scale.set(1, 1, 1);
+        } else {
+          const s = 1 + Math.sin(this.elevatorBounce * Math.PI) * 0.06;
+          activeElev.scale.set(s, 1 / Math.sqrt(s), s);
+        }
+      }
     }
 
     // 6. Contextual proximity prompt (deduplicated to avoid 60fps DOM writes) + E / R actions
@@ -5332,7 +5485,7 @@ export class SafeHouseDiorama {
         }
 
         // 1F Airlock: Armored Vault Door -> Step out to Front Yard
-        if (p.distanceTo(new THREE.Vector3(-9.1, 0, 2.9)) < 1.65) {
+        if (Math.hypot(p.x + 9.1, p.y, p.z - 2.9) < 1.65) {
           const canRepair = state.doorIntegrity < 100 && gameStore.getTotalItemCount('armor_plate') > 0;
           const repairSuffix = canRepair
             ? ' · [F] 用钢板加固装甲门'
@@ -5346,7 +5499,7 @@ export class SafeHouseDiorama {
         }
 
         // 1F Spa / East Hall: Back Garden Glass Sliding Door -> Step out to Back Yard
-        if (p.distanceTo(new THREE.Vector3(9.1, 0, 0.55)) < 1.65) {
+        if (Math.hypot(p.x - 9.1, p.y, p.z - 0.55) < 1.65) {
           return {
             hint: '[E / 点击玻璃后门] 推开玻璃移门步入东侧后院园林（山泉池塘与盆栽露台）',
             action: () => this.setZone('yard', 'back'),
@@ -5527,23 +5680,51 @@ export class SafeHouseDiorama {
   }
 
   public dispose(): void {
+    for (const timerId of this.pendingTimers) {
+      window.clearTimeout(timerId);
+    }
+    this.pendingTimers.clear();
     for (const unsub of this.eventUnsubscribers) {
       unsub();
     }
     this.eventUnsubscribers.length = 0;
+
+    this.decorRenderer.dispose();
+    this.clearSteamPuffs();
+    this.steamPuffGeo.dispose();
+
+    for (const f of this.flyingItems) {
+      f.hostGroup.remove(f.mesh);
+      disposeObject3D(f.mesh);
+    }
+    this.flyingItems.length = 0;
+
     this.weatherCtrl?.dispose();
     this.hilltopEnv?.dispose();
     this.exteriorCtrl?.dispose();
     this.yardsCtrl?.dispose();
-    for (const p of this.steamPuffs) {
-      p.mesh.geometry.dispose();
-      (p.mesh.material as THREE.Material).dispose();
+
+    if (this.sunDir?.shadow.map) {
+      this.sunDir.shadow.map.dispose();
+      this.sunDir.shadow.map = null;
     }
-    this.steamPuffs.length = 0;
-    for (const f of this.flyingItems) {
-      disposeObject3D(f.mesh);
-    }
-    this.flyingItems.length = 0;
+
     disposeSceneChildren(this.scene);
+
+    this.targetMap.clear();
+    this.yardInteractiveMeshes.length = 0;
+    this.groundInteractiveMeshes.length = 0;
+    this.basementInteractiveMeshes.length = 0;
+    this.interactiveMeshesCache.length = 0;
+    this.interactiveMeshesDirty = true;
+    this.containers3D.clear();
+    this.cutawayWalls.length = 0;
+    this.streetZombies.length = 0;
+    this.streetPuddles.length = 0;
+    this.catMeshes.length = 0;
+    this.dogPaws.length = 0;
+    this.greenhouseRacks.length = 0;
+    this.b1UtilityLights.length = 0;
+    this.lastContainerSignatures.clear();
   }
 }

@@ -266,6 +266,10 @@ export class NeighborhoodDiorama {
   private droppedPacks: DroppedPack3D[] = [];
   private combatVfx: CombatTempVfx[] = [];
   private droppedInteractiveMeshes: THREE.Object3D[] = [];
+  private readonly interactiveQueryCache: THREE.Object3D[] = [];
+  private readonly focusPosScratch = new THREE.Vector3();
+  private readonly scratchVecA = new THREE.Vector3();
+  private readonly scratchVecB = new THREE.Vector3();
   private gearCounterPos = new THREE.Vector3(SHOP_MAP.hardware.centerX + 2.0, 0, SHOP_MAP.hardware.centerZ + 0.65);
   private gearCounterRing: THREE.Mesh | null = null;
   private droppedPackCounter = 0;
@@ -336,6 +340,8 @@ export class NeighborhoodDiorama {
       this.sunDir.shadow.mapSize.set(sz, sz);
       this.sunDir.shadow.map?.dispose();
       this.sunDir.shadow.map = null;
+      this.sunDir.shadow.mapPass?.dispose();
+      this.sunDir.shadow.mapPass = null;
     }
     this.sunDir.castShadow = true;
   }
@@ -397,6 +403,15 @@ export class NeighborhoodDiorama {
     this.buildStreetPedestalAndRoads(staticStreetGroup);
     this.buildHomeGateFacade();
     const vista = buildWestCliffAndHilltopVista(this.scene, this.isApoc);
+    // Keep distant west cliff & hilltop vista props completely out of the shadow-caster pass
+    const vistaGroup = this.scene.getObjectByName('district_west_cliff_vista');
+    if (vistaGroup) {
+      vistaGroup.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = false;
+        }
+      });
+    }
     this.cliffSnowGroup = vista.cliffSnowGroup;
     this.hilltopWarmMats = vista.hilltopWarmMats;
     this.hilltopFenceMats = vista.hilltopFenceMats;
@@ -471,10 +486,13 @@ export class NeighborhoodDiorama {
   }
 
   public getInteractiveMeshes(): THREE.Object3D[] {
+    const result = this.interactiveQueryCache;
+    result.length = 0;
     if (this.activeShop === null) {
-      return [...this.streetInteractiveMeshes, ...this.droppedInteractiveMeshes];
+      result.push(...this.streetInteractiveMeshes, ...this.droppedInteractiveMeshes);
+      return result;
     }
-    const result: THREE.Object3D[] = [...this.homeGateMeshes, ...this.droppedInteractiveMeshes];
+    result.push(...this.homeGateMeshes, ...this.droppedInteractiveMeshes);
     for (const shop of this.shops) {
       if (shop.def.id === this.activeShop) {
         result.push(...shop.interiorInteractiveMeshes);
@@ -507,7 +525,7 @@ export class NeighborhoodDiorama {
     activeShop: ShopId | null;
   } {
     return {
-      position: this.playerGroup.position.clone(),
+      position: this.focusPosScratch.copy(this.playerGroup.position),
       locationId: this.currentLocationId,
       activeShop: this.activeShop,
     };
@@ -2415,11 +2433,12 @@ export class NeighborhoodDiorama {
       aisle.goodsGroup.add(m);
     }
 
-    const goodsVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const goodsVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.65 });
+    let goodsVCMatte: THREE.MeshLambertMaterial | null = null;
+    let goodsVCMetal: THREE.MeshStandardMaterial | null = null;
     const tempMeshes: THREE.Mesh[] = [];
     aisle.goodsGroup.traverse((o) => {
       if (o instanceof THREE.Mesh && o.geometry instanceof THREE.BufferGeometry) {
+        o.castShadow = false;
         tempMeshes.push(o);
       }
     });
@@ -2436,7 +2455,13 @@ export class NeighborhoodDiorama {
         delete clonedGeo.userData.shared;
         colorizeGeo(clonedGeo, srcMat.color.getHex());
         m.geometry = clonedGeo;
-        m.material = srcMat.metalness > 0.35 ? goodsVCMetal : goodsVCMatte;
+        if (srcMat.metalness > 0.35) {
+          goodsVCMetal ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.65 });
+          m.material = goodsVCMetal;
+        } else {
+          goodsVCMatte ??= new THREE.MeshLambertMaterial({ vertexColors: true });
+          m.material = goodsVCMatte;
+        }
       }
     }
 
@@ -2445,6 +2470,11 @@ export class NeighborhoodDiorama {
     aisle.group.visible = true;
     aisle.goodsGroup.userData.noMerge = false;
     mergeStaticSubtree(aisle.goodsGroup);
+    aisle.goodsGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = false;
+      }
+    });
     aisle.goodsGroup.userData.noMerge = wasNoMerge;
     aisle.group.visible = wasVisible;
   }
@@ -4157,11 +4187,17 @@ export class NeighborhoodDiorama {
       this.shopBackLight.intensity = 0;
     }
 
-    // Gentle pulses on special station floor beacons
+    // Gentle pulses on visible special station floor beacons only
     const pulseScale = 0.98 + Math.sin(nowSec * 3.6) * 0.06;
-    if (this.gearCounterRing) this.gearCounterRing.scale.setScalar(pulseScale);
-    if (this.clinicStation) this.clinicStation.ring.scale.setScalar(pulseScale);
-    if (this.breakerStation) this.breakerStation.ring.scale.setScalar(pulseScale);
+    if (this.gearCounterRing && this.shopMap.get('hardware')?.interiorGroup.visible) {
+      this.gearCounterRing.scale.setScalar(pulseScale);
+    }
+    if (this.clinicStation && this.shopMap.get('pharmacy')?.interiorGroup.visible) {
+      this.clinicStation.ring.scale.setScalar(pulseScale);
+    }
+    if (this.breakerStation && this.shopMap.get('outdoor_depot')?.interiorGroup.visible) {
+      this.breakerStation.ring.scale.setScalar(pulseScale);
+    }
 
     for (const c of this.blueprintCrates) {
       if (c.group.visible && c.beacon.visible) {
@@ -4250,8 +4286,9 @@ export class NeighborhoodDiorama {
       const f = this.flyingItems[i];
       f.elapsed += safeDt;
       const u = Math.min(1, f.elapsed / f.duration);
-      const end = this.cartCtrl.group.position.clone().add(new THREE.Vector3(0, 0.6, 0));
-      const pos = new THREE.Vector3().lerpVectors(f.start, end, u);
+      const end = this.scratchVecA.copy(this.cartCtrl.group.position);
+      end.y += 0.6;
+      const pos = this.scratchVecB.lerpVectors(f.start, end, u);
       pos.y += Math.sin(u * Math.PI) * 1.35;
       f.mesh.position.copy(pos);
       f.mesh.rotation.y += safeDt * 10;
@@ -4292,10 +4329,12 @@ export class NeighborhoodDiorama {
     for (const a of this.aisles) {
       if (a.bouncePhase > 0) {
         a.bouncePhase = Math.max(0, a.bouncePhase - safeDt * 5);
-        const s = 1 + Math.sin(a.bouncePhase * Math.PI) * 0.07;
-        a.group.scale.set(s, 1 / Math.sqrt(s), s);
-      } else {
-        a.group.scale.set(1, 1, 1);
+        if (a.bouncePhase <= 0) {
+          a.group.scale.set(1, 1, 1);
+        } else {
+          const s = 1 + Math.sin(a.bouncePhase * Math.PI) * 0.07;
+          a.group.scale.set(s, 1 / Math.sqrt(s), s);
+        }
       }
     }
 
@@ -4304,7 +4343,7 @@ export class NeighborhoodDiorama {
       if (!this.activeAlarm.landed) {
         this.activeAlarm.throwElapsed += safeDt;
         const u = Math.min(1, this.activeAlarm.throwElapsed / this.activeAlarm.throwDuration);
-        const pos = new THREE.Vector3().lerpVectors(this.activeAlarm.startPos, this.activeAlarm.pos, u);
+        const pos = this.scratchVecA.lerpVectors(this.activeAlarm.startPos, this.activeAlarm.pos, u);
         pos.y += Math.sin(u * Math.PI) * 1.45;
         this.activeAlarm.mesh.position.copy(pos);
         this.activeAlarm.mesh.rotation.y += safeDt * 12;
@@ -4378,13 +4417,18 @@ export class NeighborhoodDiorama {
 
       if (z.shopId !== null) {
         const shopRt = this.shopMap.get(z.shopId);
-        z.group.visible = Boolean(shopRt && shopRt.revealProgress > 0.18);
+        const visible = Boolean(shopRt && shopRt.revealProgress > 0.18);
+        z.group.visible = visible;
+        if (!visible) {
+          z.cone.visible = false;
+          continue;
+        }
       } else {
         z.group.visible = true;
       }
 
       if (z.knockbackVel.lengthSq() > 0.01) {
-        const stepPos = z.group.position.clone().addScaledVector(z.knockbackVel, safeDt);
+        const stepPos = this.scratchVecA.copy(z.group.position).addScaledVector(z.knockbackVel, safeDt);
         this.clampZombiePos(z, stepPos);
         z.group.position.x = stepPos.x;
         z.group.position.z = stepPos.z;
@@ -4393,10 +4437,12 @@ export class NeighborhoodDiorama {
 
       if (z.hitFlashTimer > 0) {
         z.hitFlashTimer = Math.max(0, z.hitFlashTimer - safeDt);
-        const s = 1 + Math.sin((z.hitFlashTimer / 0.2) * Math.PI) * 0.14;
-        z.group.scale.set(s, 1 / Math.sqrt(s), s);
-      } else {
-        z.group.scale.set(1, 1, 1);
+        if (z.hitFlashTimer <= 0) {
+          z.group.scale.set(1, 1, 1);
+        } else {
+          const s = 1 + Math.sin((z.hitFlashTimer / 0.2) * Math.PI) * 0.14;
+          z.group.scale.set(s, 1 / Math.sqrt(s), s);
+        }
       }
 
       z.overlay.update(safeDt);
@@ -4411,7 +4457,7 @@ export class NeighborhoodDiorama {
       z.overlay.setStunned(false);
       z.cone.visible = z.group.visible;
 
-      const target = z.home.clone();
+      const target = this.scratchVecA.copy(z.home);
       const bloodMoonMult = weatherMode === 'blood_moon' && z.shopId === null ? 1.18 : 1.0;
       let speed = z.speed * bloodMoonMult;
 
@@ -4457,7 +4503,7 @@ export class NeighborhoodDiorama {
       const deltaVec = target.sub(z.group.position).setY(0);
       if (deltaVec.length() > 0.15) {
         deltaVec.normalize();
-        const nextPos = z.group.position.clone().add(deltaVec.multiplyScalar(speed * safeDt));
+        const nextPos = this.scratchVecB.copy(z.group.position).addScaledVector(deltaVec, speed * safeDt);
         this.clampZombiePos(z, nextPos);
         z.group.position.x = nextPos.x;
         z.group.position.z = nextPos.z;
@@ -4867,5 +4913,30 @@ export class NeighborhoodDiorama {
     }
     this.droppedPacks.length = 0;
     disposeSceneChildren(this.scene);
+    this.interactiveMeshes.length = 0;
+    this.interactiveQueryCache.length = 0;
+    this.targetMap.clear();
+    this.shops.length = 0;
+    this.shopMap.clear();
+    this.aisles.length = 0;
+    this.blueprintCrates.length = 0;
+    this.secretStashes.length = 0;
+    this.sideDoors.length = 0;
+    this.breakerStation = null;
+    this.clinicStation = null;
+    this.zombies.length = 0;
+    this.droppedInteractiveMeshes.length = 0;
+    this.gearCounterRing = null;
+    this.streetInteractiveMeshes.length = 0;
+    this.homeGateMeshes.length = 0;
+    this.streetLights.length = 0;
+    this.streetBulbEntries.length = 0;
+    this.puddleMeshes.length = 0;
+    this.cliffSnowGroup = null;
+    this.hilltopWarmMats.length = 0;
+    this.hilltopFenceMats.length = 0;
+    this.hilltopSearchlightPivot = null;
+    this.hilltopSearchlightConeMat = null;
+    this.hilltopFencePulses.length = 0;
   }
 }
