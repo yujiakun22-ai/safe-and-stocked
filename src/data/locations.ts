@@ -160,6 +160,39 @@ export interface DistrictStreetStashDef {
  */
 export const HOME_GATE_POS = { x: -12.1, z: 3.9 } as const;
 
+export const CABLEWAY_DISTRICT_POS = { x: -12.45, z: 1.45 } as const;
+export const CABLEWAY_HILLTOP_POS = { x: -15.15, z: -5.58 } as const;
+
+export type ClueSource = 'pond_drift' | 'radio' | 'watchtower' | 'dog_dig';
+
+export interface ClueStashDef {
+  id: string;
+  shopId: ShopId | null;
+  locationId: DistrictLocationId;
+  title: string;
+  hint: string;
+  x: number;
+  z: number;
+  rewardItems: ItemId[];
+  rewardCash: number;
+}
+
+export interface TreasureClueState {
+  stashId: string;
+  source: ClueSource;
+  discoveredDay: number;
+  claimed: boolean;
+}
+
+export interface CablewayStatus {
+  boxesCount: number;
+  totalItems: number;
+  maxBoxes: number;
+  powerBoostActive: boolean;
+  activeCluesCount: number;
+  claimedCluesTotal: number;
+}
+
 /**
  * Crossroads Commercial District bounds (pedestal x ∈ [-13.6, +24.8], z ∈ [-8.2, +15.8]):
  * - Main East-West Boulevard: North sidewalk z ∈ [+0.8, +2.3], Asphalt road z ∈ [+2.3, +5.5], South sidewalk z ∈ [+5.5, +7.0]
@@ -1208,6 +1241,109 @@ export const SHOP_MAP: Record<ShopId, ShopBuildingDef> = SHOP_BUILDINGS.reduce(
     return acc;
   },
   {} as Record<ShopId, ShopBuildingDef>
+);
+
+/**
+ * 8 reachable, non-overlapping golden treasure caches across all 7 shops (front-zone walkable even on
+ * Pre-Apocalypse Days -3..-1, never behind an apocOnlyDoor shutter) + the SE Open-Air Night-Market Plaza.
+ */
+export const CLUE_STASH_POOL: ClueStashDef[] = [
+  {
+    id: 'clue_supermarket_cold',
+    shopId: 'supermarket',
+    locationId: 'supermarket',
+    title: '仓储超市·冰鲜角密封军粮箱',
+    hint: '社区仓储超市前厅冰鲜冷饮柜与熟食柜之间的内侧过道旁，藏着一只密封军粮补给箱！',
+    x: -7.05,
+    z: -3.25,
+    rewardItems: ['beef_rolls', 'hotpot_base', 'water_jug', 'decor_materials'],
+    rewardCash: 320,
+  },
+  {
+    id: 'clue_pharmacy_rx',
+    shopId: 'pharmacy',
+    locationId: 'pharmacy',
+    title: '24H药房·柜台前急救暗箱',
+    hint: '24H 仁心大药房前厅玻璃处方台正前方，有人悄悄塞进了一只红十字封条急救暗箱！',
+    x: 1.05,
+    z: -2.65,
+    rewardItems: ['medkit', 'antibiotics', 'n95_mask', 'decor_materials'],
+    rewardCash: 340,
+  },
+  {
+    id: 'clue_hardware_rack',
+    shopId: 'hardware',
+    locationId: 'hardware',
+    title: '五金建材·货架旁防暴建材箱',
+    hint: '铁匠铺五金建材前厅装甲钢板区与 DIY 装备铺之间靠北隔断墙旁，停着一只防暴建材箱！',
+    x: 11.45,
+    z: -3.3,
+    rewardItems: ['armor_plate', 'battery_pack', 'decor_materials', 'repair_toolbox'],
+    rewardCash: 380,
+  },
+  {
+    id: 'clue_outdoor_solar',
+    shopId: 'outdoor_depot',
+    locationId: 'outdoor_depot',
+    title: '极光能源站·太阳能储能秘匣',
+    hint: '极光户外能源站东侧光伏储能展示柜与净水架之间的墙边，藏着一只极地储能秘匣！',
+    x: 23.75,
+    z: -1.48,
+    rewardItems: ['solar_module', 'battery_pack', 'water_jug', 'self_hotpot'],
+    rewardCash: 420,
+  },
+  {
+    id: 'clue_snack_kitchen',
+    shopId: 'snack_mart',
+    locationId: 'snack_mart',
+    title: '深夜食堂·后厨保温珍味箱',
+    hint: '深夜食堂便利店西侧关东煮厨台与冰饮冷柜之间的过道里，留着一只暖烘烘的保温珍味箱！',
+    x: -9.65,
+    z: 9.62,
+    rewardItems: ['beef_rolls', 'hotpot_base', 'self_hotpot', 'fresh_strawberry'],
+    rewardCash: 280,
+  },
+  {
+    id: 'clue_pet_lounge',
+    shopId: 'pet_cafe',
+    locationId: 'pet_cafe',
+    title: '橘猫生活馆·猫窝旁暖心礼箱',
+    hint: '橘猫萌宠生活馆东侧掌机零食架与猫咪洗护角之间，摆着一只贴满猫爪封条的暖心礼箱！',
+    x: 3.55,
+    z: 9.65,
+    rewardItems: ['cat_can', 'game_cart', 'decor_materials', 'fresh_strawberry'],
+    rewardCash: 260,
+  },
+  {
+    id: 'clue_bath_studio',
+    shopId: 'bath_living',
+    locationId: 'bath_living',
+    title: '暖居洗护坊·试香台限定建材匣',
+    hint: '暖居洗护百货坊西侧北欧样板角与卷纸墙之间的展厅空地，藏着一只限定装潢建材礼匣！',
+    x: 10.05,
+    z: 9.65,
+    rewardItems: ['decor_materials', 'shampoo_set', 'fluffy_towel', 'toilet_paper'],
+    rewardCash: 300,
+  },
+  {
+    id: 'clue_plaza_nightmarket',
+    shopId: null,
+    locationId: 'plaza',
+    title: '老街夜市广场·角落应急秘宝箱',
+    hint: '商业街东南角露天老街夜市广场西南侧灯光下，小吃摊与长椅之间藏着一只应急秘宝箱！',
+    x: 19.65,
+    z: 12.45,
+    rewardItems: ['water_jug', 'medkit', 'hotpot_base', 'decor_materials'],
+    rewardCash: 240,
+  },
+];
+
+export const CLUE_STASH_MAP: Record<string, ClueStashDef> = CLUE_STASH_POOL.reduce(
+  (acc, def) => {
+    acc[def.id] = def;
+    return acc;
+  },
+  {} as Record<string, ClueStashDef>
 );
 
 /**

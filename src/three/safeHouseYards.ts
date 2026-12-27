@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
+import { CABLEWAY_HILLTOP_POS, type CablewayStatus } from '../data/locations';
 import {
   FARM_PLOT_DEFS,
   GARDEN_SLOT_DEFS,
@@ -11,7 +12,7 @@ import {
 } from '../data/yard';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
-import { getConcreteWallTexture, getWoodFloorTexture } from './materials';
+import { getConcreteWallTexture, getHazardStripeTexture, getWoodFloorTexture } from './materials';
 
 export type FishingVisualPhase = 'idle' | 'waiting' | 'bite';
 
@@ -26,12 +27,14 @@ export interface SafeHouseYardsController {
   gardenHitbox: THREE.Mesh;
   springSluiceHitbox: THREE.Mesh;
   pondDriftHitbox: THREE.Mesh;
+  cablewayLandingHitbox: THREE.Mesh;
   syncFarmPlots: (plots: FarmPlotState[], canopyClosed: boolean) => void;
   triggerPlotBounce: (plotId?: string) => void;
   setFishingVisual: (phase: FishingVisualPhase) => void;
   syncGardenSlots: (slots: GardenSlotState[], weatherMode: WeatherVisualMode) => void;
   triggerGardenBounce: (slotId?: string) => void;
   syncSpringSystem: (status: SpringWaterStatus) => void;
+  syncCablewayCrates: (status: CablewayStatus) => void;
   setWeatherAndPower: (mode: WeatherVisualMode, hasPower: boolean) => void;
   update: (dt: number, t: number) => void;
   dispose: () => void;
@@ -1177,6 +1180,243 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   );
   wateringCan.position.set(-10.94, 0.62, -2.26);
   staticGroup.add(handle1, handle2, wateringCan);
+
+  // --- A2. Front Yard Supply Cableway Unload Platform at CABLEWAY_HILLTOP_POS (-15.15, 0, -5.58) ---
+  // Centered in the sunlit north lawn corridor: clear of Watchtower silhouette, closed farm canopy (z >= -4.85), & north curb (z = -6.07)!
+  const cwX = CABLEWAY_HILLTOP_POS.x;
+  const cwZ = CABLEWAY_HILLTOP_POS.z;
+  const cwPadX = cwX;
+  const cwPadZ = cwZ;
+  const cwPalletX = cwX;
+  const cwPalletZ = cwZ;
+
+  const cwSandstoneMat = new THREE.MeshLambertMaterial({
+    map: getConcreteWallTexture(),
+    color: 0xe3d2b8,
+  });
+  const cwHazardMat = new THREE.MeshLambertMaterial({
+    map: getHazardStripeTexture(),
+  });
+  const cwSteelDarkMat = new THREE.MeshLambertMaterial({ color: 0x3b4754 });
+  const cwSteelMidMat = new THREE.MeshLambertMaterial({ color: 0x566677 });
+  const cwBrassMat = new THREE.MeshLambertMaterial({ color: 0xdca74c });
+
+  // Warm-sandstone pallet deck slab (y ∈ [0, 0.12], z ∈ [-6.07, -5.09] cleanly between north curb & farm canopy!)
+  addBox(1.36, 0.12, 0.98, cwPadX, 0.06, cwPadZ, cwSandstoneMat, 0.028);
+  // Subtle inset sandstone top apron lip
+  addBox(1.24, 0.02, 0.86, cwPadX, 0.124, cwPadZ, flagstoneMat, 0.012);
+  // Yellow-black hazard safety edge trims framing all 4 sides of the unload deck
+  addBox(1.38, 0.064, 0.045, cwPadX, 0.088, cwPadZ + 0.478, cwHazardMat, 0.008);
+  addBox(1.38, 0.064, 0.045, cwPadX, 0.088, cwPadZ - 0.478, cwHazardMat, 0.008);
+  addBox(0.045, 0.064, 0.92, cwPadX - 0.668, 0.088, cwPadZ, cwHazardMat, 0.008);
+  addBox(0.045, 0.064, 0.92, cwPadX + 0.668, 0.088, cwPadZ, cwHazardMat, 0.008);
+
+  // Wooden cargo pallet rack seated on the sandstone deck (top surface y = 0.21)
+  for (const rz of [-0.28, 0, 0.28]) {
+    addBox(0.92, 0.048, 0.09, cwPalletX, 0.156, cwPalletZ + rz, darkTimberMat, 0.008);
+  }
+  for (const sx of [-0.36, -0.18, 0, 0.18, 0.36]) {
+    addBox(0.145, 0.028, 0.74, cwPalletX + sx, 0.194, cwPalletZ, timberMat, 0.006);
+  }
+  // Low wooden corner cargo stops on the pallet corners
+  for (const [bx, bz] of [
+    [-0.44, -0.35],
+    [0.44, -0.35],
+    [-0.44, 0.35],
+    [0.44, 0.35],
+  ]) {
+    addBox(0.055, 0.14, 0.055, cwPalletX + bx, 0.24, cwPalletZ + bz, darkTimberMat, 0.008);
+  }
+
+  // Twin matte-steel winch posts along the north edge of the pad + overhead pulley arch
+  const cwGantryZ = cwPadZ - 0.34;
+  const cwPostLeftX = cwPadX - 0.56;
+  const cwPostRightX = cwPadX + 0.56;
+  for (const px of [cwPostLeftX, cwPostRightX]) {
+    addBox(0.22, 0.06, 0.22, px, 0.15, cwGantryZ, cwSteelMidMat, 0.012);
+    addBox(0.11, 2.34, 0.11, px, 1.32, cwGantryZ, cwSteelDarkMat, 0.018);
+    // Angled knee gussets supporting top crossbar
+    const gusset = new THREE.Mesh(optimizeRoundedBox(0.065, 0.42, 0.065, 1, 0.01), cwSteelMidMat);
+    gusset.position.set(px + (px < cwPadX ? 0.16 : -0.16), 2.26, cwGantryZ);
+    gusset.rotation.z = px < cwPadX ? -0.76 : 0.76;
+    gusset.castShadow = false;
+    gusset.receiveShadow = true;
+    staticGroup.add(gusset);
+  }
+
+  // Side mechanical hand-winch drum & crank handle mounted on the west steel post
+  addBox(0.18, 0.32, 0.22, cwPostLeftX + 0.12, 0.96, cwGantryZ + 0.06, cwSteelMidMat, 0.015);
+  const winchDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.18, 10), cwBrassMat);
+  winchDrum.rotation.z = Math.PI * 0.5;
+  winchDrum.position.set(cwPostLeftX + 0.14, 0.96, cwGantryZ + 0.12);
+  winchDrum.castShadow = false;
+  winchDrum.receiveShadow = true;
+  const winchHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 6), cwSteelDarkMat);
+  winchHandle.position.set(cwPostLeftX + 0.26, 1.03, cwGantryZ + 0.12);
+  winchHandle.rotation.x = 0.42;
+  winchHandle.castShadow = false;
+  staticGroup.add(winchDrum, winchHandle);
+
+  // Overhead gantry crossbar + cantilevered hoist boom meeting HilltopEnvironment's overhead cable feed at (cwX, 2.52, cwZ)
+  addBox(1.34, 0.13, 0.15, cwPadX, 2.48, cwGantryZ, cwSteelDarkMat, 0.02);
+  addBox(0.96, 0.055, 0.165, cwPadX, 2.48, cwGantryZ, cwHazardMat, 0.008);
+  addSnow(1.32, 0.06, 0.22, cwPadX, 2.58, cwGantryZ);
+
+  // Forward hoist boom extending from arch center (cwPadX, 2.48, cwGantryZ) -> pulley head (cwX, 2.52, cwZ)
+  const hoistBoom = new THREE.Mesh(optimizeRoundedBox(0.12, 0.11, 0.46, 1, 0.018), cwSteelDarkMat);
+  hoistBoom.position.set((cwPadX + cwX) * 0.5, 2.5, (cwGantryZ + cwZ) * 0.5);
+  hoistBoom.rotation.y = Math.atan2(cwX - cwPadX, cwZ - cwGantryZ);
+  hoistBoom.castShadow = false;
+  hoistBoom.receiveShadow = true;
+  staticGroup.add(hoistBoom);
+
+  // Overhead butter-brass pulley sheave + compact hanging hoist cable & hook at (cwX, 2.52, cwZ)
+  const pulleyWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.085, 10), cwBrassMat);
+  pulleyWheel.rotation.z = Math.PI * 0.5;
+  pulleyWheel.position.set(cwX, 2.52, cwZ);
+  pulleyWheel.castShadow = false;
+  const pulleyHousing = new THREE.Mesh(optimizeRoundedBox(0.14, 0.18, 0.16, 1, 0.02), cwSteelMidMat);
+  pulleyHousing.position.set(cwX, 2.54, cwZ);
+  pulleyHousing.castShadow = false;
+  const hoistCable = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 6), cwSteelDarkMat);
+  hoistCable.position.set(cwX, 2.3, cwZ);
+  hoistCable.castShadow = false;
+  const hoistHookBar = new THREE.Mesh(optimizeRoundedBox(0.12, 0.065, 0.075, 1, 0.015), cwBrassMat);
+  hoistHookBar.position.set(cwX, 2.12, cwZ);
+  hoistHookBar.castShadow = false;
+  staticGroup.add(pulleyWheel, pulleyHousing, hoistCable, hoistHookBar);
+
+  // Beacon collar atop gantry arch center
+  const beaconCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.125, 0.09, 8), cwSteelMidMat);
+  beaconCollar.position.set(cwPadX, 2.58, cwGantryZ);
+  beaconCollar.castShadow = false;
+  staticGroup.add(beaconCollar);
+
+  // Subtle flagstone stepping path linking Driveway -> Watchtower -> North Corridor Cableway Unload Platform
+  const cwPathSteps: Array<[number, number]> = [
+    [-17.16, -0.35],
+    [-17.16, -1.45],
+    [-17.16, -2.55],
+    [-17.16, -3.65],
+    [-17.05, -5.25],
+    [-16.25, -5.45],
+  ];
+  cwPathSteps.forEach(([sx, sz], i) => {
+    addBox(0.56, 0.028, 0.42, sx, 0.014, sz, i % 2 === 0 ? flagstoneMat : flagstoneAltMat, 0.014, ((i % 3) - 1) * 0.08);
+  });
+
+  // Dynamic butter-gold arrival indicator dome (noDedupe = true, ZERO PointLights!)
+  const cablewayBeaconMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xd0c7b8,
+      emissive: 0xffc84a,
+      emissiveIntensity: 0.04,
+    })
+  );
+  cablewayBeaconMat.userData.noDedupe = true;
+  const cablewayBeaconDome = new THREE.Mesh(ownShared(new THREE.SphereGeometry(0.115, 10, 8)), cablewayBeaconMat);
+  cablewayBeaconDome.scale.set(1, 1.15, 1);
+  cablewayBeaconDome.position.set(cwPadX, 2.7, cwGantryZ);
+  cablewayBeaconDome.castShadow = false;
+  cablewayBeaconDome.receiveShadow = false;
+  cablewayBeaconDome.userData.noMerge = true;
+  root.add(cablewayBeaconDome);
+
+  // Dynamic Cableway Supply Crates Stack (userData.noMerge = true on pivot, dirty-checked by boxesCount 0..9!)
+  const cablewayCratesPivot = new THREE.Group();
+  cablewayCratesPivot.name = 'SafeHouseCablewayCratesPivot';
+  cablewayCratesPivot.position.set(cwPalletX, 0.208, cwPalletZ);
+  cablewayCratesPivot.userData.noMerge = true;
+  root.add(cablewayCratesPivot);
+
+  const cablewayCratesGroup = new THREE.Group();
+  cablewayCratesGroup.name = 'SafeHouseCablewayCratesGroup';
+  cablewayCratesPivot.add(cablewayCratesGroup);
+
+  const cwCrateBodyGeo = ownShared(optimizeRoundedBox(0.25, 0.21, 0.26, 1, 0.024));
+  const cwCrateTapeGeo = ownShared(new THREE.BoxGeometry(0.258, 0.014, 0.056));
+  const cwCrateLabelGeo = ownShared(new THREE.BoxGeometry(0.095, 0.062, 0.008));
+  const cwCrateStripeGeo = ownShared(new THREE.BoxGeometry(0.072, 0.016, 0.01));
+
+  const cwCrateMats = [
+    ownShared(new THREE.MeshLambertMaterial({ color: 0xdcb179 })), // warm cardboard clay
+    ownShared(new THREE.MeshLambertMaterial({ color: 0xf2cf7e })), // butter yellow crate
+    ownShared(new THREE.MeshLambertMaterial({ color: 0x7ec486 })), // sage mint crate
+    ownShared(new THREE.MeshLambertMaterial({ color: 0xe4846b })), // coral supply box
+    ownShared(new THREE.MeshLambertMaterial({ color: 0x8ab8d6 })), // sky-slate parcel
+  ];
+  const cwCrateTapeMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xf7eedb }));
+  const cwCrateLabelMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xfffaf0 }));
+  const cwCrateStampMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xe26b52 }));
+
+  // Tidy 9-crate 2-tier stack positions fitting cleanly inside the 0.94 × 0.74 wooden pallet!
+  const cwCrateSlots: Array<{ x: number; y: number; z: number; yaw: number; colorIdx: number }> = [
+    { x: -0.28, y: 0.105, z: -0.16, yaw: 0.04, colorIdx: 0 },
+    { x: 0.0, y: 0.105, z: -0.16, yaw: -0.05, colorIdx: 1 },
+    { x: 0.28, y: 0.105, z: -0.16, yaw: 0.03, colorIdx: 2 },
+    { x: -0.28, y: 0.105, z: 0.16, yaw: -0.06, colorIdx: 3 },
+    { x: 0.0, y: 0.105, z: 0.16, yaw: 0.05, colorIdx: 4 },
+    { x: 0.28, y: 0.105, z: 0.16, yaw: -0.04, colorIdx: 0 },
+    // Tier 2 (B1 power-boosted capacity crates 7..9!)
+    { x: -0.18, y: 0.315, z: -0.04, yaw: 0.08, colorIdx: 1 },
+    { x: 0.18, y: 0.315, z: -0.05, yaw: -0.09, colorIdx: 3 },
+    { x: 0.0, y: 0.315, z: 0.14, yaw: 0.06, colorIdx: 2 },
+  ];
+
+  let lastCablewayBoxCount = -1;
+  let cablewayBoxesCount = 0;
+  let cablewayBouncePhase = 0;
+
+  const syncCablewayCrates = (status: CablewayStatus): void => {
+    const nextCount = Math.min(9, Math.max(0, Math.floor(status.boxesCount)));
+    if (nextCount === lastCablewayBoxCount) return;
+
+    const increased = lastCablewayBoxCount >= 0 && nextCount > lastCablewayBoxCount;
+    lastCablewayBoxCount = nextCount;
+    cablewayBoxesCount = nextCount;
+    if (increased) {
+      cablewayBouncePhase = 1.0;
+    }
+
+    disposeSceneChildren(cablewayCratesGroup);
+
+    if (nextCount > 0) {
+      for (let i = 0; i < nextCount; i++) {
+        const slot = cwCrateSlots[i];
+        const crateNode = new THREE.Group();
+        crateNode.position.set(slot.x, slot.y, slot.z);
+        crateNode.rotation.y = slot.yaw;
+
+        const body = new THREE.Mesh(cwCrateBodyGeo, cwCrateMats[slot.colorIdx % cwCrateMats.length]);
+        body.castShadow = false;
+        body.receiveShadow = true;
+
+        const tape = new THREE.Mesh(cwCrateTapeGeo, cwCrateTapeMat);
+        tape.position.set(0, 0.106, 0);
+        tape.castShadow = false;
+
+        const label = new THREE.Mesh(cwCrateLabelGeo, cwCrateLabelMat);
+        label.position.set(0.035, 0.015, 0.132);
+        label.castShadow = false;
+
+        const stamp = new THREE.Mesh(cwCrateStripeGeo, cwCrateStampMat);
+        stamp.position.set(0.035, 0.03, 0.134);
+        stamp.castShadow = false;
+
+        crateNode.add(body, tape, label, stamp);
+        cablewayCratesGroup.add(crateNode);
+      }
+      mergeStaticSubtree(cablewayCratesGroup);
+
+      cablewayBeaconMat.color.setHex(0xfff3c4);
+      cablewayBeaconMat.emissive.setHex(0xffc84a);
+      cablewayBeaconMat.emissiveIntensity = 0.65;
+    } else {
+      cablewayBeaconMat.color.setHex(0xd0c7b8);
+      cablewayBeaconMat.emissive.setHex(0xffc84a);
+      cablewayBeaconMat.emissiveIntensity = 0.04;
+    }
+  };
 
   // --- B. Phase 1 Pet Sun-Lawn Corner (x ∈ [-16.4, -12.0], z ∈ [+4.2, +5.9]) ---
   // Cozy Timber Pet Kennel Silhouette (x = -15.4, z = 5.15, facing east)
@@ -2832,8 +3072,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   addStoneLantern(16.62, 4.92);
 
   // ==================== 5. BLIZZARD YARD SNOW BLANKETS (merged, visible ONLY in 'blizzard') ====================
-  // Front Yard lawn snow patches
-  addSnow(6.8, 0.055, 1.5, -14.1, 0.028, -5.45);
+  // Front Yard lawn snow patches (trimmed cleanly east of x = -14.35 so North Cableway Unload Platform stays crisp!)
+  addSnow(3.65, 0.055, 1.5, -12.525, 0.028, -5.45);
   addSnow(2.8, 0.055, 1.6, -16.2, 0.028, 4.95);
   addSnow(5.4, 0.055, 0.85, -13.9, 0.028, 0.65);
   // South border snow strip
@@ -2893,7 +3133,15 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   gardenHitbox.receiveShadow = false;
   gardenHitbox.userData.noMerge = true;
 
-  root.add(farmToolsHitbox, pondHitbox, springSluiceHitbox, pondDriftHitbox, gardenHitbox);
+  // Invisible generous click hitbox covering Front Yard Cableway Unload Platform (zero overlap with plot_0/plot_1!)
+  const cablewayLandingHitbox = new THREE.Mesh(new THREE.BoxGeometry(1.48, 2.55, 1.06), invisibleHitMat);
+  cablewayLandingHitbox.position.set(cwPadX, 1.28, cwPadZ);
+  cablewayLandingHitbox.name = 'cableway_landing_hitbox';
+  cablewayLandingHitbox.castShadow = false;
+  cablewayLandingHitbox.receiveShadow = false;
+  cablewayLandingHitbox.userData.noMerge = true;
+
+  root.add(farmToolsHitbox, pondHitbox, springSluiceHitbox, pondDriftHitbox, gardenHitbox, cablewayLandingHitbox);
 
   // ==================== 7. LIVE FARM SYNC, WEATHER, BLACKOUT & ANIMATION ====================
   let currentMode: WeatherVisualMode = 'clear_pre';
@@ -3294,6 +3542,20 @@ export function createSafeHouseYards(): SafeHouseYardsController {
       gardenLampMat.emissiveIntensity = lampBase + Math.sin(t * 2.3) * 0.05;
     }
 
+    // Gently pulse Cableway Unload Platform arrival indicator dome when cargo crates await pickup!
+    if (cablewayBoxesCount > 0) {
+      cablewayBeaconMat.emissiveIntensity = 0.62 + Math.sin(t * 3.4) * 0.22;
+    }
+    if (cablewayBouncePhase > 0) {
+      cablewayBouncePhase = Math.max(0, cablewayBouncePhase - dt * 4.0);
+      if (cablewayBouncePhase === 0) {
+        cablewayCratesPivot.scale.set(1, 1, 1);
+      } else {
+        const wave = Math.sin(cablewayBouncePhase * Math.PI * 2) * cablewayBouncePhase;
+        cablewayCratesPivot.scale.set(1 - wave * 0.08, 1 + wave * 0.18, 1 - wave * 0.08);
+      }
+    }
+
     if (anyRipePlot) {
       ripeBorderMat.emissiveIntensity = 0.28 + Math.sin(t * 2.8) * 0.06;
       ripeSparkleMat.emissiveIntensity = 0.45 + Math.sin(t * 3.4) * 0.08;
@@ -3383,12 +3645,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     gardenHitbox,
     springSluiceHitbox,
     pondDriftHitbox,
+    cablewayLandingHitbox,
     syncFarmPlots,
     triggerPlotBounce,
     setFishingVisual,
     syncGardenSlots,
     triggerGardenBounce,
     syncSpringSystem,
+    syncCablewayCrates,
     setWeatherAndPower,
     update,
     dispose: () => {
@@ -3403,6 +3667,9 @@ export function createSafeHouseYards(): SafeHouseYardsController {
       gardenSlotHitboxes.clear();
       pondFishActors.length = 0;
       biteDroplets.length = 0;
+      lastCablewayBoxCount = -1;
+      cablewayBoxesCount = 0;
+      cablewayBouncePhase = 0;
     },
   };
 }

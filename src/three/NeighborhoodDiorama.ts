@@ -4,6 +4,8 @@ import type { WeatherVisualMode } from '../data/disasters';
 import { ARMOR_MAP, WEAPON_MAP } from '../data/gear';
 import { ITEM_MAP, type ContainerKind, type ItemId } from '../data/items';
 import {
+  CABLEWAY_DISTRICT_POS,
+  CLUE_STASH_POOL,
   DISTRICT_ROADS,
   HOME_GATE_POS,
   PLAZA_STALLS,
@@ -12,6 +14,7 @@ import {
   STREET_STASHES,
   getShopAtPosition,
   getShopZoneAtPosition,
+  type ClueStashDef,
   type DistrictLocationId,
   type PlazaStallDef,
   type ShopBuildingDef,
@@ -61,7 +64,9 @@ export interface DistrictInteractiveTarget {
     | 'breaker_switch'
     | 'side_door'
     | 'secret_stash'
-    | 'dropped_pack';
+    | 'dropped_pack'
+    | 'cableway_dispatch'
+    | 'clue_stash';
   id: string;
   shopId?: ShopId;
 }
@@ -103,6 +108,21 @@ interface SecretStash3D {
   group: THREE.Group;
   lid: THREE.Mesh;
   beacon: THREE.Mesh;
+}
+
+interface ClueStash3D {
+  def: ClueStashDef;
+  pos: THREE.Vector3;
+  group: THREE.Group;
+  beaconCone: THREE.Mesh;
+  gem: THREE.Mesh;
+  haloRing: THREE.Mesh;
+  hitBox: THREE.Mesh;
+  roofMarker: THREE.Group | null;
+  roofCone: THREE.Mesh | null;
+  roofRing: THREE.Mesh | null;
+  roofSparkle: THREE.Group | null;
+  phase: number;
 }
 
 interface SideDoor3D {
@@ -258,6 +278,8 @@ export class NeighborhoodDiorama {
   private aisles: Aisle3D[] = [];
   private blueprintCrates: BlueprintCrate3D[] = [];
   private secretStashes: SecretStash3D[] = [];
+  private clueStashes: ClueStash3D[] = [];
+  private readonly activeClueIdSet = new Set<string>();
   private sideDoors: SideDoor3D[] = [];
   private breakerStation: BreakerRuntime3D | null = null;
   private clinicStation: ClinicRuntime3D | null = null;
@@ -275,6 +297,10 @@ export class NeighborhoodDiorama {
   private droppedPackCounter = 0;
   private streetInteractiveMeshes: THREE.Object3D[] = [];
   private homeGateMeshes: THREE.Object3D[] = [];
+  private cablewayDispatchMeshes: THREE.Object3D[] = [];
+  private cablewayBeaconMat: THREE.MeshStandardMaterial | null = null;
+  private cablewayPadRing: THREE.Mesh | null = null;
+  private cablewayPadRingMat: THREE.MeshBasicMaterial | null = null;
   private ambientHemi!: THREE.HemisphereLight;
   private sunDir!: THREE.DirectionalLight;
   private shopFrontLight!: THREE.PointLight;
@@ -290,7 +316,11 @@ export class NeighborhoodDiorama {
   private hilltopSearchlightConeMat: THREE.MeshBasicMaterial | null = null;
   private hilltopFencePulses: { mesh: THREE.Mesh; t: number }[] = [];
   private cableCarGroup: THREE.Group | null = null;
+  private cableCarCargoMesh: THREE.Group | null = null;
   private cableCarCurve: THREE.CatmullRomCurve3 | null = null;
+  private cableDispatchTimer = 0;
+  private readonly cableDispatchDuration = 3.2;
+  private cableAmbientPhaseOffset = 0;
   private ridgeMistMeshes: THREE.Mesh[] = [];
   private ridgeMistMats: THREE.MeshBasicMaterial[] = [];
   private hilltopFenceHalfX = 2.25;
@@ -363,6 +393,8 @@ export class NeighborhoodDiorama {
     this.aisles = [];
     this.blueprintCrates = [];
     this.secretStashes = [];
+    this.clueStashes = [];
+    this.activeClueIdSet.clear();
     this.sideDoors = [];
     this.breakerStation = null;
     this.clinicStation = null;
@@ -374,6 +406,10 @@ export class NeighborhoodDiorama {
     this.gearCounterRing = null;
     this.streetInteractiveMeshes = [];
     this.homeGateMeshes = [];
+    this.cablewayDispatchMeshes = [];
+    this.cablewayBeaconMat = null;
+    this.cablewayPadRing = null;
+    this.cablewayPadRingMat = null;
     this.streetLights = [];
     this.streetBulbEntries = [];
     this.puddleMeshes = [];
@@ -384,7 +420,10 @@ export class NeighborhoodDiorama {
     this.hilltopSearchlightConeMat = null;
     this.hilltopFencePulses = [];
     this.cableCarGroup = null;
+    this.cableCarCargoMesh = null;
     this.cableCarCurve = null;
+    this.cableDispatchTimer = 0;
+    this.cableAmbientPhaseOffset = 0;
     this.ridgeMistMeshes = [];
     this.ridgeMistMats = [];
     this.hilltopFenceHalfX = 2.25;
@@ -431,12 +470,14 @@ export class NeighborhoodDiorama {
     this.hilltopSearchlightConeMat = vista.hilltopSearchlightConeMat;
     this.hilltopFencePulses = vista.hilltopFencePulses;
     this.cableCarGroup = vista.cableCarGroup;
+    this.cableCarCargoMesh = vista.cableCarCargoMesh;
     this.cableCarCurve = vista.cableCarCurve;
     this.ridgeMistMeshes = vista.ridgeMistMeshes;
     this.ridgeMistMats = vista.ridgeMistMats;
     this.hilltopFenceHalfX = vista.hilltopFenceHalfX;
     this.hilltopFenceHalfZ = vista.hilltopFenceHalfZ;
 
+    this.buildCablewayDispatchStation(staticStreetGroup);
     this.buildStreetLampsArchwaysAndPlazaProps(staticStreetGroup);
     mergeStaticSubtree(staticStreetGroup, { convertToLambert: true });
 
@@ -445,6 +486,10 @@ export class NeighborhoodDiorama {
 
     // All 7 Distinct Multi-Room Roof-Cutaway Shops
     this.buildAllShops();
+
+    // Cross-Location Golden Holographic Treasure Clue Stashes (outdoor + indoor + rooftop beacons)
+    this.buildClueStashes();
+    this.syncActiveClueStashes(0, 0);
 
     if (this.isApoc) {
       this.buildZombies();
@@ -508,6 +553,11 @@ export class NeighborhoodDiorama {
     result.length = 0;
     if (this.activeShop === null) {
       result.push(...this.streetInteractiveMeshes, ...this.droppedInteractiveMeshes);
+      for (const cs of this.clueStashes) {
+        if (cs.def.shopId === null && cs.group.visible) {
+          result.push(cs.hitBox);
+        }
+      }
       return result;
     }
     result.push(...this.homeGateMeshes, ...this.droppedInteractiveMeshes);
@@ -516,6 +566,11 @@ export class NeighborhoodDiorama {
         result.push(...shop.interiorInteractiveMeshes);
       } else {
         result.push(...shop.doorInteractiveMeshes);
+      }
+    }
+    for (const cs of this.clueStashes) {
+      if (cs.def.shopId === this.activeShop && cs.group.visible) {
+        result.push(cs.hitBox);
       }
     }
     return result;
@@ -918,6 +973,211 @@ export class NeighborhoodDiorama {
     const target: DistrictInteractiveTarget = { type: 'home_gate', id: 'home_gate' };
     this.registerInteractive(facadeGroup, target, this.homeGateMeshes);
     this.streetInteractiveMeshes.push(...this.homeGateMeshes);
+  }
+
+  /**
+   * Lower Cableway Cargo Loading Dock on the NW sidewalk corner at CABLEWAY_DISTRICT_POS (-12.45, 0, 1.45).
+   * Static architecture merges cleanly into staticStreetGroup (castShadow = false, 0 PointLights).
+   * Animated pulsing mint/gold beacon, loading apron ring & generous click hitbox stay dynamic (userData.noMerge = true).
+   */
+  private buildCablewayDispatchStation(staticStreetGroup: THREE.Group): void {
+    const dx = CABLEWAY_DISTRICT_POS.x;
+    const dz = CABLEWAY_DISTRICT_POS.z;
+
+    const dockStatic = new THREE.Group();
+    dockStatic.name = 'district_cableway_dock_static';
+
+    const dockVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const dockVCMetal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.28 });
+    const hazardMat = new THREE.MeshStandardMaterial({ map: getHazardStripeTexture(), roughness: 0.62 });
+
+    // 1. Matte warm concrete loading plinth tucked cleanly on NW sidewalk corner
+    const plinthCx = dx - 0.12;
+    const plinthCz = dz - 0.05;
+    const plinth = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(1.36, 0.24, 0.94, 1, 0.04), 0xe6dfd3),
+      dockVCMatte
+    );
+    plinth.position.set(plinthCx, 0.16, plinthCz);
+    dockStatic.add(plinth);
+
+    // 2. Hazard yellow-black bumper trim along south & east loading edges
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.12, 0.06), hazardMat);
+    frontBumper.position.set(plinthCx, 0.16, plinthCz + 0.47);
+    const eastBumper = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.94), hazardMat);
+    eastBumper.position.set(plinthCx + 0.68, 0.16, plinthCz);
+    dockStatic.add(frontBumper, eastBumper);
+
+    // 3. Dark-steel conveyor roller bed leading cargo cleanly west into the ascending cliff chute
+    const bedFrame = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(1.16, 0.09, 0.68, 1, 0.02), 0x46515d),
+      dockVCMetal
+    );
+    bedFrame.position.set(plinthCx - 0.05, 0.31, plinthCz);
+    dockStatic.add(bedFrame);
+
+    for (const side of [-1, 1]) {
+      const guideRail = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(1.18, 0.11, 0.06, 1, 0.015), 0x39434e),
+        dockVCMetal
+      );
+      guideRail.position.set(plinthCx - 0.05, 0.38, plinthCz + side * 0.33);
+      dockStatic.add(guideRail);
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const rx = plinthCx - 0.52 + i * 0.23;
+      const roller = new THREE.Mesh(
+        colorizeGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.58, 8), 0xd4dde5),
+        dockVCMetal
+      );
+      roller.rotation.x = Math.PI * 0.5;
+      roller.position.set(rx, 0.37, plinthCz);
+      dockStatic.add(roller);
+    }
+
+    // 4. Steel overhead gantry frame aligned with districtVista overhead rail (y = 2.22)
+    const gantryPostXs = [plinthCx - 0.46, plinthCx + 0.42];
+    const gantryPostZs = [plinthCz - 0.4, plinthCz + 0.4];
+    for (const px of gantryPostXs) {
+      for (const pz of gantryPostZs) {
+        const col = new THREE.Mesh(
+          colorizeGeo(new THREE.CylinderGeometry(0.044, 0.052, 2.04, 8), 0x4c5866),
+          dockVCMetal
+        );
+        col.position.set(px, 1.24, pz);
+        dockStatic.add(col);
+      }
+      const sideBeam = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.11, 0.12, 0.92, 1, 0.02), 0x46515d),
+        dockVCMetal
+      );
+      sideBeam.position.set(px, 2.22, plinthCz);
+      dockStatic.add(sideBeam);
+    }
+
+    for (const pz of gantryPostZs) {
+      const topBar = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.98, 0.11, 0.1, 1, 0.02), 0x46515d),
+        dockVCMetal
+      );
+      topBar.position.set(plinthCx - 0.02, 2.22, pz);
+      const goldTrim = new THREE.Mesh(
+        colorizeGeo(new THREE.BoxGeometry(0.86, 0.045, 0.04), 0xf2be49),
+        dockVCMatte
+      );
+      goldTrim.position.set(plinthCx - 0.02, 2.13, pz + (pz > plinthCz ? 0.05 : -0.05));
+      dockStatic.add(topBar, goldTrim);
+    }
+
+    // Center overhead trolley transfer beam & cute matte pastel-mint station header bar
+    const centerRail = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(1.06, 0.11, 0.16, 1, 0.02), 0x3b444e),
+      dockVCMetal
+    );
+    centerRail.position.set(plinthCx - 0.06, 2.22, plinthCz + 0.02);
+    const fasciaBack = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(1.06, 0.24, 0.08, 1, 0.03), 0xf5f0e4),
+      dockVCMatte
+    );
+    fasciaBack.position.set(plinthCx - 0.02, 2.34, plinthCz + 0.43);
+    const fasciaMint = new THREE.Mesh(
+      colorizeGeo(new THREE.BoxGeometry(0.92, 0.12, 0.04), 0x63cfa0),
+      dockVCMatte
+    );
+    fasciaMint.position.set(plinthCx - 0.02, 2.34, plinthCz + 0.47);
+    dockStatic.add(centerRail, fasciaBack, fasciaMint);
+
+    // 5. Tactile matte-clay control box pedestal at SE corner of dock
+    const ctrlX = dx + 0.44;
+    const ctrlZ = dz + 0.22;
+    const ctrlBody = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(0.34, 0.94, 0.34, 1, 0.04), 0xebe6dc),
+      dockVCMatte
+    );
+    ctrlBody.position.set(ctrlX, 0.53, ctrlZ);
+    const ctrlPanel = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(0.32, 0.14, 0.32, 1, 0.02), 0x4b5663),
+      dockVCMetal
+    );
+    ctrlPanel.position.set(ctrlX, 1.02, ctrlZ);
+    ctrlPanel.rotation.x = 0.22;
+    const btnGo = new THREE.Mesh(
+      colorizeGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 8), 0x63cfa0),
+      dockVCMatte
+    );
+    btnGo.position.set(ctrlX - 0.06, 1.09, ctrlZ + 0.05);
+    const btnGold = new THREE.Mesh(
+      colorizeGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 8), 0xf6c445),
+      dockVCMatte
+    );
+    btnGold.position.set(ctrlX + 0.07, 1.09, ctrlZ + 0.05);
+    const beaconMast = new THREE.Mesh(
+      colorizeGeo(new THREE.CylinderGeometry(0.022, 0.026, 0.22, 6), 0x505c6a),
+      dockVCMetal
+    );
+    beaconMast.position.set(ctrlX, 1.15, ctrlZ - 0.05);
+    dockStatic.add(ctrlBody, ctrlPanel, btnGo, btnGold, beaconMast);
+
+    dockStatic.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = false;
+        o.receiveShadow = true;
+      }
+    });
+    staticStreetGroup.add(dockStatic);
+
+    // 6. Dynamic pulsing mint/gold beacon orb atop control box (noDedupe, noMerge, 0 PointLights)
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0xd9f7eb,
+      emissive: 0x63cfa0,
+      emissiveIntensity: 0.62,
+      roughness: 0.3,
+    });
+    beaconMat.userData.noDedupe = true;
+    this.cablewayBeaconMat = beaconMat;
+
+    const beaconOrb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), beaconMat);
+    beaconOrb.position.set(ctrlX, 1.32, ctrlZ - 0.05);
+    beaconOrb.castShadow = false;
+    beaconOrb.userData.noMerge = true;
+    this.scene.add(beaconOrb);
+
+    // 7. Subtle animated loading apron ring on sidewalk directly in front of dock
+    const padRingMat = new THREE.MeshBasicMaterial({
+      color: 0x63cfa0,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    padRingMat.userData.noDedupe = true;
+    this.cablewayPadRingMat = padRingMat;
+
+    const padRing = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.62, 24), padRingMat);
+    padRing.rotation.x = -Math.PI / 2;
+    padRing.position.set(dx, 0.078, dz + 0.56);
+    padRing.castShadow = false;
+    padRing.userData.noMerge = true;
+    this.cablewayPadRing = padRing;
+    this.scene.add(padRing);
+
+    // 8. Invisible generous click hitbox registered as cableway_dispatch
+    const hitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 2.45, 1.85),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    hitBox.position.set(dx - 0.08, 1.22, dz + 0.05);
+    hitBox.castShadow = false;
+    hitBox.userData.noMerge = true;
+    this.scene.add(hitBox);
+
+    this.registerInteractive(
+      hitBox,
+      { type: 'cableway_dispatch', id: 'cableway_dispatch' },
+      this.cablewayDispatchMeshes
+    );
+    this.streetInteractiveMeshes.push(...this.cablewayDispatchMeshes);
   }
 
   /**
@@ -2655,6 +2915,248 @@ export class NeighborhoodDiorama {
   }
 
   /**
+   * Builds 1 lightweight Golden Holographic Treasure Clue Stash per entry in CLUE_STASH_POOL.
+   * - Matte butter-gold & mahogany supply treasure chest (static parts merged, castShadow = false, 0 PointLights)
+   * - Rotating translucent golden beacon cone + floating diamond gem + pulsing ground halo ring
+   * - For indoor shop clues (shopId !== null), attaches a lightweight rooftop golden beacon ring/sparkle marker
+   *   above that shop's roof while the shop is CLOSED so players spot active clue shops right from the street!
+   */
+  private buildClueStashes(): void {
+    const chestVCMatte = new THREE.MeshLambertMaterial({ vertexColors: true });
+
+    for (let i = 0; i < CLUE_STASH_POOL.length; i++) {
+      const def = CLUE_STASH_POOL[i];
+      const pos = new THREE.Vector3(def.x, 0, def.z);
+      const group = new THREE.Group();
+      group.name = `clue_stash_${def.id}`;
+      group.position.copy(pos);
+
+      // Static matte mahogany & butter-gold treasure chest (batched to 1 draw call!)
+      const chestStatic = new THREE.Group();
+      const body = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.76, 0.42, 0.54, 1, 0.05), 0x7d4c2c),
+        chestVCMatte
+      );
+      body.position.y = 0.25;
+      const lid = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.8, 0.14, 0.58, 1, 0.04), 0xf5c84c),
+        chestVCMatte
+      );
+      lid.position.y = 0.51;
+      const lidCrest = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.68, 0.06, 0.42, 1, 0.025), 0x8f5934),
+        chestVCMatte
+      );
+      lidCrest.position.y = 0.58;
+      const strapL = new THREE.Mesh(
+        colorizeGeo(new THREE.BoxGeometry(0.09, 0.48, 0.58), 0xf7d265),
+        chestVCMatte
+      );
+      strapL.position.set(-0.23, 0.3, 0);
+      const strapR = new THREE.Mesh(
+        colorizeGeo(new THREE.BoxGeometry(0.09, 0.48, 0.58), 0xf7d265),
+        chestVCMatte
+      );
+      strapR.position.set(0.23, 0.3, 0);
+      const clasp = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.16, 0.14, 0.08, 1, 0.02), 0xffdf78),
+        chestVCMatte
+      );
+      clasp.position.set(0, 0.42, 0.29);
+      chestStatic.add(body, lid, lidCrest, strapL, strapR, clasp);
+      chestStatic.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = false;
+          o.receiveShadow = true;
+        }
+      });
+      mergeStaticSubtree(chestStatic, { convertToLambert: true });
+      group.add(chestStatic);
+
+      // Rotating translucent golden beacon cone/pillar (AdditiveBlending, depthWrite = false, 0 PointLights!)
+      const coneMat = new THREE.MeshBasicMaterial({
+        color: 0xffdc6b,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      coneMat.userData.noDedupe = true;
+      const beaconCone = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.44, 2.35, 12, 1, true), coneMat);
+      beaconCone.position.y = 1.24;
+      beaconCone.castShadow = false;
+      beaconCone.userData.noMerge = true;
+
+      // Floating rotating golden gem accent inside beacon
+      const gemMat = new THREE.MeshStandardMaterial({
+        color: 0xfff5c7,
+        emissive: 0xf6c445,
+        emissiveIntensity: 0.65,
+        roughness: 0.28,
+      });
+      gemMat.userData.noDedupe = true;
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), gemMat);
+      gem.position.y = 1.12;
+      gem.castShadow = false;
+      gem.userData.noMerge = true;
+
+      // Pulsing golden ground halo ring
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: 0xffd559,
+        transparent: true,
+        opacity: 0.74,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      haloMat.userData.noDedupe = true;
+      const haloRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.72, 24), haloMat);
+      haloRing.rotation.x = -Math.PI / 2;
+      haloRing.position.y = 0.085;
+      haloRing.castShadow = false;
+      haloRing.userData.noMerge = true;
+
+      // Generous invisible click hitbox
+      const hitBox = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 1.9, 1.15),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      hitBox.position.y = 0.95;
+      hitBox.castShadow = false;
+      hitBox.userData.noMerge = true;
+
+      group.add(beaconCone, gem, haloRing, hitBox);
+      group.visible = false;
+      hitBox.visible = false;
+      this.scene.add(group);
+
+      const target: DistrictInteractiveTarget = def.shopId
+        ? { type: 'clue_stash', id: def.id, shopId: def.shopId }
+        : { type: 'clue_stash', id: def.id };
+      this.registerInteractive(hitBox, target);
+
+      // Lightweight rooftop golden beacon ring/sparkle marker for shop clues (visible while shop CLOSED!)
+      let roofMarker: THREE.Group | null = null;
+      let roofCone: THREE.Mesh | null = null;
+      let roofRing: THREE.Mesh | null = null;
+      let roofSparkle: THREE.Group | null = null;
+
+      if (def.shopId !== null) {
+        const shopDef = SHOP_MAP[def.shopId];
+        if (shopDef) {
+          roofMarker = new THREE.Group();
+          roofMarker.name = `clue_roof_marker_${def.id}`;
+          roofMarker.position.set(shopDef.centerX, shopDef.wallHeight + 0.78, shopDef.centerZ);
+          roofMarker.userData.noMerge = true;
+
+          const rRingMat = new THREE.MeshBasicMaterial({
+            color: 0xffd559,
+            transparent: true,
+            opacity: 0.84,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          });
+          rRingMat.userData.noDedupe = true;
+          roofRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.24, 24), rRingMat);
+          roofRing.rotation.x = -Math.PI / 2;
+          roofRing.position.y = 0.12;
+          roofRing.castShadow = false;
+
+          const rConeMat = new THREE.MeshBasicMaterial({
+            color: 0xffdc6b,
+            transparent: true,
+            opacity: 0.22,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          rConeMat.userData.noDedupe = true;
+          roofCone = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.72, 2.35, 12, 1, true), rConeMat);
+          roofCone.position.y = 1.28;
+          roofCone.castShadow = false;
+
+          roofSparkle = new THREE.Group();
+          roofSparkle.position.y = 1.78;
+          const rStarMat = new THREE.MeshStandardMaterial({
+            color: 0xfff6cf,
+            emissive: 0xf6c445,
+            emissiveIntensity: 0.72,
+            roughness: 0.26,
+          });
+          rStarMat.userData.noDedupe = true;
+          const rMainGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.25, 0), rStarMat);
+          rMainGem.castShadow = false;
+          const rSubL = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), rStarMat);
+          rSubL.position.set(-0.56, 0.08, 0);
+          rSubL.castShadow = false;
+          const rSubR = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), rStarMat);
+          rSubR.position.set(0.56, -0.06, 0);
+          rSubR.castShadow = false;
+          roofSparkle.add(rMainGem, rSubL, rSubR);
+
+          roofMarker.add(roofRing, roofCone, roofSparkle);
+          roofMarker.visible = false;
+          this.scene.add(roofMarker);
+        }
+      }
+
+      this.clueStashes.push({
+        def,
+        pos,
+        group,
+        beaconCone,
+        gem,
+        haloRing,
+        hitBox,
+        roofMarker,
+        roofCone,
+        roofRing,
+        roofSparkle,
+        phase: i * 1.17,
+      });
+    }
+  }
+
+  private syncActiveClueStashes(dt: number, nowSec: number): void {
+    this.activeClueIdSet.clear();
+    const activeClues = gameStore.getActiveTreasureClues();
+    for (let i = 0; i < activeClues.length; i++) {
+      this.activeClueIdSet.add(activeClues[i].def.id);
+    }
+
+    for (const cs of this.clueStashes) {
+      const isActive = this.activeClueIdSet.has(cs.def.id);
+      if (cs.def.shopId === null) {
+        cs.group.visible = isActive;
+        cs.hitBox.visible = isActive;
+      } else {
+        const shopRt = this.shopMap.get(cs.def.shopId);
+        const shopOpen = Boolean(shopRt && shopRt.interiorGroup.visible);
+        cs.group.visible = isActive && shopOpen;
+        cs.hitBox.visible = isActive && shopOpen;
+        if (cs.roofMarker) {
+          cs.roofMarker.visible = isActive && !shopOpen;
+        }
+      }
+
+      if (cs.group.visible && dt > 0) {
+        cs.beaconCone.rotation.y += dt * 1.15;
+        cs.gem.rotation.y += dt * 2.2;
+        cs.gem.position.y = 1.12 + Math.sin(nowSec * 3.4 + cs.phase) * 0.1;
+        cs.haloRing.scale.setScalar(0.94 + Math.sin(nowSec * 4.0 + cs.phase) * 0.1);
+      }
+      if (cs.roofMarker && cs.roofMarker.visible && dt > 0) {
+        if (cs.roofCone) cs.roofCone.rotation.y -= dt * 0.95;
+        if (cs.roofRing) cs.roofRing.scale.setScalar(0.95 + Math.sin(nowSec * 3.8 + cs.phase) * 0.09);
+        if (cs.roofSparkle) {
+          cs.roofSparkle.rotation.y += dt * 1.9;
+          cs.roofSparkle.position.y = 1.78 + Math.sin(nowSec * 3.2 + cs.phase) * 0.15;
+        }
+      }
+    }
+  }
+
+  /**
    * 4 Street Patrol Zombies (2 Main Boulevard well east of Home Gate, 1 Central Cross-Street, 1 East Side Street)
    * + 7 Shop Interior Backroom Zombies (1 per shop, hidden when shop roof is closed!).
    */
@@ -2775,6 +3277,44 @@ export class NeighborhoodDiorama {
     if (target.type === 'home_gate') {
       sfx.playOpenFridge();
       gameEvents.emit('travel-scene', 'SafeHouseScene');
+      return;
+    }
+
+    if (target.type === 'cableway_dispatch') {
+      const dist = Math.hypot(
+        this.playerGroup.position.x - CABLEWAY_DISTRICT_POS.x,
+        this.playerGroup.position.z - CABLEWAY_DISTRICT_POS.z
+      );
+      if (this.activeShop !== null) {
+        gameStore.notifyToast('走出门店前往西北人行道【🚡 山顶索道装货台】即可装车发往山顶！');
+        return;
+      }
+      if (dist <= 3.0) {
+        this.dispatchCablewayCargo();
+      } else {
+        gameStore.notifyToast('走近西北人行道【🚡 山顶索道装货台】按 [E] 或点击即可装车发往山顶！');
+      }
+      return;
+    }
+
+    if (target.type === 'clue_stash') {
+      const cs = this.clueStashes.find((c) => c.def.id === target.id);
+      if (!cs) return;
+      const isActive = gameStore.getActiveTreasureClues().some((entry) => entry.def.id === cs.def.id);
+      if (!isActive) return;
+      if (cs.def.shopId !== null && this.activeShop !== cs.def.shopId) {
+        gameStore.notifyToast(`走进【${SHOP_MAP[cs.def.shopId].name}】即可开启金色秘宝箱！`);
+        return;
+      }
+      if (cs.def.shopId === null && this.activeShop !== null) {
+        gameStore.notifyToast('走出门店前往东南【老街夜市小广场】即可开启金色秘宝箱！');
+        return;
+      }
+      if (this.playerGroup.position.distanceTo(cs.pos) < 3.1) {
+        this.claimClueStash(cs);
+      } else {
+        gameStore.notifyToast(`走近金色秘宝点【${cs.def.title}】按 [E] 或点击即可开启寻宝！`);
+      }
       return;
     }
 
@@ -2995,6 +3535,78 @@ export class NeighborhoodDiorama {
       );
     }
     gameStore.notifyToast(res.msg);
+  }
+
+  private dispatchCablewayCargo(): void {
+    const cartBefore = gameStore.getCartCount();
+    const statusBefore = gameStore.getCablewayStatus();
+    const res = gameStore.dispatchCartViaCableway();
+    const dockPos = new THREE.Vector3(CABLEWAY_DISTRICT_POS.x, 0, CABLEWAY_DISTRICT_POS.z);
+
+    if (!res.ok) {
+      const floatText =
+        cartBefore <= 0
+          ? '先搜刮物资再发索道！'
+          : statusBefore.boxesCount >= statusBefore.maxBoxes
+            ? '山顶索道仓已满，请先回山顶卸货！'
+            : res.message;
+      this.onFloatMsg(
+        dockPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
+        floatText,
+        cartBefore <= 0 ? '#ffe578' : '#ff9b8e'
+      );
+      gameStore.notifyToast(res.message || floatText);
+      return;
+    }
+
+    sfx.playElevatorHum();
+    sfx.playTreasureDiscover();
+    this.syncCartVisual();
+    this.spawnShockwaveRing(dockPos, 1.85, 0xf6c445, 0.46);
+    this.onFloatMsg(
+      dockPos.clone().add(new THREE.Vector3(0, 2.15, 0)),
+      `🚡 装车发往山顶！(+${res.dispatchedItems}件 → 第${res.boxCount}箱)`,
+      '#ffe578'
+    );
+    gameEvents.emit('cableway-dispatched', { boxCount: res.boxCount, itemCount: res.dispatchedItems });
+
+    // Trigger 3.2-second Loaded Uphill Cableway Launch Animation!
+    this.cableDispatchTimer = this.cableDispatchDuration;
+    if (this.cableCarCargoMesh) {
+      this.cableCarCargoMesh.visible = true;
+    }
+  }
+
+  private claimClueStash(cs: ClueStash3D): void {
+    const res = gameStore.claimClueStash(cs.def.id);
+    if (!res.ok) {
+      if (res.message) gameStore.notifyToast(res.message);
+      return;
+    }
+
+    sfx.playTreasureDiscover();
+    this.activeClueIdSet.delete(cs.def.id);
+    cs.group.visible = false;
+    cs.hitBox.visible = false;
+    if (cs.roofMarker) {
+      cs.roofMarker.visible = false;
+    }
+    this.syncCartVisual();
+    this.spawnShockwaveRing(cs.pos, 2.05, 0xffd559, 0.46);
+
+    const rewardSummary =
+      res.rewardSummary ??
+      `+¥${res.rewardCash}${res.addedItems.length > 0 ? ` +${res.addedItems.length}件稀有物资` : ''}`;
+    this.onFloatMsg(
+      cs.pos.clone().add(new THREE.Vector3(0, 1.75, 0)),
+      `🗺️ 秘宝到手！+¥${res.rewardCash}${res.addedItems.length > 0 ? ` +${res.addedItems.length}件` : ''}`,
+      '#ffe578'
+    );
+    gameEvents.emit('clue-claimed', {
+      stashId: cs.def.id,
+      title: cs.def.title,
+      rewardSummary,
+    });
   }
 
   private claimBlueprintCrate(crate: BlueprintCrate3D): void {
@@ -3465,6 +4077,41 @@ export class NeighborhoodDiorama {
       this.handleObjectClick({ type: 'home_gate', id: 'home_gate' });
       return true;
     }
+    if (chipId === 'lbl_cableway_dispatch') {
+      this.handleObjectClick({ type: 'cableway_dispatch', id: 'cableway_dispatch' });
+      return true;
+    }
+    if (chipId.startsWith('lbl_clue_roof_')) {
+      const stashId = chipId.slice('lbl_clue_roof_'.length);
+      const cs = this.clueStashes.find((c) => c.def.id === stashId);
+      if (cs && cs.def.shopId) {
+        const shop = SHOP_MAP[cs.def.shopId];
+        if (shop) {
+          const door = this.getShopMainDoorWorld(shop);
+          const dist = Math.hypot(this.playerGroup.position.x - door.x, this.playerGroup.position.z - door.z);
+          if (dist < 2.65) {
+            this.handleObjectClick({ type: 'shop_door', id: `door_${shop.id}`, shopId: shop.id });
+          } else {
+            gameStore.notifyToast(`🗺️ 【${shop.name}】内藏秘宝【${cs.def.title}】：${cs.def.hint}`);
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+    if (chipId.startsWith('lbl_clue_')) {
+      const stashId = chipId.slice('lbl_clue_'.length);
+      const cs = this.clueStashes.find((c) => c.def.id === stashId);
+      if (cs) {
+        this.handleObjectClick(
+          cs.def.shopId
+            ? { type: 'clue_stash', id: cs.def.id, shopId: cs.def.shopId }
+            : { type: 'clue_stash', id: cs.def.id }
+        );
+        return true;
+      }
+      return false;
+    }
     if (chipId === 'lbl_plaza_landmark') {
       gameStore.notifyToast('🏮 沿主干道或东侧辅道向东南即可逛【老街夜市小广场】露天摊位与应急补给箱！');
       return true;
@@ -3560,6 +4207,43 @@ export class NeighborhoodDiorama {
         className: 'chip-full',
         clickable: true,
       });
+
+      const cartCount = gameStore.getCartCount();
+      const cw = gameStore.getCablewayStatus();
+      labels.push({
+        id: 'lbl_cableway_dispatch',
+        position: new THREE.Vector3(CABLEWAY_DISTRICT_POS.x, 2.35, CABLEWAY_DISTRICT_POS.z),
+        text:
+          cartCount > 0
+            ? `🚡 索道发往山顶 [E] (${cartCount}件)`
+            : `🚡 山顶索道装货台 (${cw.boxesCount}/${cw.maxBoxes}箱)`,
+        className: cartCount > 0 ? 'chip-door' : cw.boxesCount > 0 ? 'chip-full' : 'chip-ice',
+        clickable: true,
+      });
+
+      for (const cs of this.clueStashes) {
+        if (!this.activeClueIdSet.has(cs.def.id)) continue;
+        if (cs.def.shopId === null) {
+          labels.push({
+            id: `lbl_clue_${cs.def.id}`,
+            position: cs.pos.clone().add(new THREE.Vector3(0, 1.85, 0)),
+            text: '🗺️ 秘宝点 [E]',
+            className: 'chip-door',
+            clickable: true,
+          });
+        } else {
+          const shopDef = SHOP_MAP[cs.def.shopId];
+          if (shopDef) {
+            labels.push({
+              id: `lbl_clue_roof_${cs.def.id}`,
+              position: new THREE.Vector3(shopDef.centerX, shopDef.wallHeight + 2.45, shopDef.centerZ),
+              text: '🗺️ 线索秘宝在店内',
+              className: 'chip-door',
+              clickable: true,
+            });
+          }
+        }
+      }
 
       for (const shop of SHOP_BUILDINGS) {
         const isSouth = shop.facing === 'north';
@@ -3728,6 +4412,17 @@ export class NeighborhoodDiorama {
       });
     }
 
+    for (const cs of this.clueStashes) {
+      if (cs.def.shopId !== this.activeShop || !this.activeClueIdSet.has(cs.def.id)) continue;
+      labels.push({
+        id: `lbl_clue_${cs.def.id}`,
+        position: cs.pos.clone().add(new THREE.Vector3(0, 1.85, 0)),
+        text: '🗺️ 秘宝点 [E]',
+        className: 'chip-door',
+        clickable: true,
+      });
+    }
+
     for (const sd of this.sideDoors) {
       if (sd.shopId !== this.activeShop) continue;
       const passable = this.isSideDoorPassable(sd.def);
@@ -3745,6 +4440,15 @@ export class NeighborhoodDiorama {
 
   private hitsStreetProp(x: number, z: number): boolean {
     const pad = 0.24;
+    // Lower Cableway Loading Dock plinth footprint (keeps south sidewalk & east approach 100% open!)
+    if (
+      x >= CABLEWAY_DISTRICT_POS.x - 0.85 &&
+      x <= CABLEWAY_DISTRICT_POS.x + 0.58 &&
+      z >= CABLEWAY_DISTRICT_POS.z - 0.56 &&
+      z <= CABLEWAY_DISTRICT_POS.z + 0.44
+    ) {
+      return true;
+    }
     for (const a of this.aisles) {
       if (a.shopId !== null) continue;
       if (Math.abs(x - a.pos.x) < a.halfW + pad && Math.abs(z - a.pos.z) < a.halfD + pad) {
@@ -4285,6 +4989,29 @@ export class NeighborhoodDiorama {
       }
     }
 
+    // Sync active/unclaimed golden treasure clues & animate beacons/rooftop rings
+    this.syncActiveClueStashes(dt, nowSec);
+
+    // Pulse Lower Cableway Dispatch Station beacon & loading apron ring
+    if (this.cablewayBeaconMat || this.cablewayPadRing) {
+      const cartCount = gameStore.getCartCount();
+      const cw = gameStore.getCablewayStatus();
+      const isFull = cw.boxesCount >= cw.maxBoxes;
+      const pulse = 0.5 + 0.5 * Math.sin(nowSec * (cartCount > 0 ? 5.2 : 2.6));
+      if (this.cablewayBeaconMat) {
+        const hex = isFull ? 0xeb6e63 : cartCount > 0 ? 0xf6c445 : 0x63cfa0;
+        this.cablewayBeaconMat.color.setHex(isFull ? 0xf7a49c : cartCount > 0 ? 0xfff0ba : 0xd9f7eb);
+        this.cablewayBeaconMat.emissive.setHex(hex);
+        this.cablewayBeaconMat.emissiveIntensity = 0.42 + pulse * (cartCount > 0 ? 0.5 : 0.26);
+      }
+      if (this.cablewayPadRing && this.cablewayPadRingMat) {
+        const ringHex = isFull ? 0xeb6e63 : cartCount > 0 ? 0xf6c445 : 0x63cfa0;
+        this.cablewayPadRingMat.color.setHex(ringHex);
+        this.cablewayPadRingMat.opacity = cartCount > 0 ? 0.55 + pulse * 0.3 : 0.38 + pulse * 0.18;
+        this.cablewayPadRing.scale.setScalar(0.95 + pulse * (cartCount > 0 ? 0.14 : 0.06));
+      }
+    }
+
     this.syncStreetLampBulbs(nowSec);
 
     if (this.hilltopSearchlightPivot) {
@@ -4308,15 +5035,43 @@ export class NeighborhoodDiorama {
       }
     }
     if (this.cableCarGroup && this.cableCarCurve) {
-      const t = 0.5 - 0.5 * Math.cos(nowSec * 0.16);
-      this.cableCarCurve.getPointAt(t, this.scratchVecA);
-      this.cableCarCurve.getTangentAt(t, this.scratchVecB);
-      this.cableCarGroup.position.copy(this.scratchVecA);
-      this.cableCarGroup.rotation.order = 'YXZ';
-      this.cableCarGroup.rotation.y = Math.atan2(this.scratchVecB.x, this.scratchVecB.z);
-      this.cableCarGroup.rotation.z = Math.sin(nowSec * 1.65) * 0.065;
-      this.cableCarGroup.rotation.x = Math.cos(nowSec * 1.15) * 0.03;
-      this.cableCarGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.45, t));
+      if (this.cableDispatchTimer > 0) {
+        this.cableDispatchTimer = Math.max(0, this.cableDispatchTimer - dt);
+        const u = 1 - this.cableDispatchTimer / this.cableDispatchDuration;
+        // Smooth ease-in-out climb from lower pylon (t = 0) to hilltop safehouse (t = 1)
+        const t = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+        this.cableCarCurve.getPointAt(t, this.scratchVecA);
+        this.cableCarCurve.getTangentAt(t, this.scratchVecB);
+        this.cableCarGroup.position.copy(this.scratchVecA);
+        this.cableCarGroup.rotation.order = 'YXZ';
+        this.cableCarGroup.rotation.y = Math.atan2(this.scratchVecB.x, this.scratchVecB.z);
+        this.cableCarGroup.rotation.z = Math.sin(u * Math.PI * 10) * 0.11 * (1 - u * 0.35);
+        this.cableCarGroup.rotation.x = Math.cos(u * Math.PI * 7) * 0.055;
+        this.cableCarGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.45, t));
+        if (this.cableCarCargoMesh) {
+          this.cableCarCargoMesh.visible = true;
+        }
+        if (this.cableDispatchTimer <= 0) {
+          if (this.cableCarCargoMesh) {
+            this.cableCarCargoMesh.visible = false;
+          }
+          // Resume gentle ambient loop seamlessly from summit (t = 1) descending back downhill
+          this.cableAmbientPhaseOffset = Math.PI - nowSec * 0.16;
+        }
+      } else {
+        const t = 0.5 - 0.5 * Math.cos(nowSec * 0.16 + this.cableAmbientPhaseOffset);
+        this.cableCarCurve.getPointAt(t, this.scratchVecA);
+        this.cableCarCurve.getTangentAt(t, this.scratchVecB);
+        this.cableCarGroup.position.copy(this.scratchVecA);
+        this.cableCarGroup.rotation.order = 'YXZ';
+        this.cableCarGroup.rotation.y = Math.atan2(this.scratchVecB.x, this.scratchVecB.z);
+        this.cableCarGroup.rotation.z = Math.sin(nowSec * 1.65) * 0.065;
+        this.cableCarGroup.rotation.x = Math.cos(nowSec * 1.15) * 0.03;
+        this.cableCarGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.45, t));
+        if (this.cableCarCargoMesh && this.cableCarCargoMesh.visible) {
+          this.cableCarCargoMesh.visible = false;
+        }
+      }
     }
     for (let i = 0; i < this.ridgeMistMeshes.length; i++) {
       const mesh = this.ridgeMistMeshes[i];
@@ -4730,8 +5485,24 @@ export class NeighborhoodDiorama {
       }
     }
 
-    // 1. Mountain-Road Checkpoint Return Gate
+    // 1. Lower Cableway Dispatch Station & Mountain-Road Checkpoint Return Gate
     const distHome = Math.hypot(p.x - HOME_GATE_POS.x, p.z - HOME_GATE_POS.z);
+    const distCableway = Math.hypot(p.x - CABLEWAY_DISTRICT_POS.x, p.z - CABLEWAY_DISTRICT_POS.z);
+    if (this.activeShop === null && distCableway <= 2.2 && (distHome >= 1.95 || distCableway < distHome)) {
+      const cartCount = gameStore.getCartCount();
+      const cw = gameStore.getCablewayStatus();
+      const hint =
+        cartCount > 0 && cw.boxesCount < cw.maxBoxes
+          ? `${outdoorMaskPrefix}[E / 点击装货台] 🚡 将购物车 ${cartCount} 件物资装车经索道发往山顶！（山顶仓 ${cw.boxesCount}/${cw.maxBoxes} 箱）`
+          : cw.boxesCount >= cw.maxBoxes
+            ? `${outdoorMaskPrefix}🚡 山顶索道仓已满（${cw.boxesCount}/${cw.maxBoxes} 箱），请先回山顶卸货！`
+            : `${outdoorMaskPrefix}[E / 点击装货台] 🚡 山顶索道装货台（${cw.boxesCount}/${cw.maxBoxes} 箱）· 先搜刮物资再发索道！`;
+      return {
+        hint,
+        action: () => this.dispatchCablewayCargo(),
+      };
+    }
+
     if (distHome < 1.95) {
       return {
         hint: `${outdoorMaskPrefix}[E / 点击盘山道检查站] 沿盘山道推车返回山顶暖光安全屋（当前推车 ${gameStore.getCartCount()} / ${gameStore.getState().cartCapacity} 件）`,
@@ -4745,6 +5516,17 @@ export class NeighborhoodDiorama {
     // 2. Inside an active physical shop
     if (this.activeShop !== null) {
       const shop = SHOP_MAP[this.activeShop];
+
+      // Golden Holographic Treasure Clue Stash inside shop (highest indoor priority!)
+      for (const cs of this.clueStashes) {
+        if (cs.def.shopId !== this.activeShop || !this.activeClueIdSet.has(cs.def.id)) continue;
+        if (p.distanceTo(cs.pos) < 2.35) {
+          return {
+            hint: `[E / 点击] 🗺️ 开启金色秘宝箱【${cs.def.title}】（线索寻宝奖励！）`,
+            action: () => this.claimClueStash(cs),
+          };
+        }
+      }
 
       // Special stations (Gear Counter / Pharmacy Clinic / Outdoor Breaker Switch)
       if (this.activeShop === 'hardware' && p.distanceTo(this.gearCounterPos) < 2.35) {
@@ -4873,7 +5655,17 @@ export class NeighborhoodDiorama {
       };
     }
 
-    // 3. Outside: check Open-Air Plaza Stalls, Street Stashes, Side Doors & Shop Entrances!
+    // 3. Outside: check Golden Treasure Clues, Open-Air Plaza Stalls, Street Stashes, Side Doors & Shop Entrances!
+    for (const cs of this.clueStashes) {
+      if (cs.def.shopId !== null || !this.activeClueIdSet.has(cs.def.id)) continue;
+      if (p.distanceTo(cs.pos) < 2.35) {
+        return {
+          hint: `${outdoorMaskPrefix}[E / 点击] 🗺️ 开启金色秘宝箱【${cs.def.title}】（线索寻宝奖励！）`,
+          action: () => this.claimClueStash(cs),
+        };
+      }
+    }
+
     for (const st of this.secretStashes) {
       if (st.shopId !== null) continue;
       if (p.distanceTo(st.pos) < 2.25) {
@@ -5013,6 +5805,8 @@ export class NeighborhoodDiorama {
     this.aisles.length = 0;
     this.blueprintCrates.length = 0;
     this.secretStashes.length = 0;
+    this.clueStashes.length = 0;
+    this.activeClueIdSet.clear();
     this.sideDoors.length = 0;
     this.breakerStation = null;
     this.clinicStation = null;
@@ -5021,6 +5815,10 @@ export class NeighborhoodDiorama {
     this.gearCounterRing = null;
     this.streetInteractiveMeshes.length = 0;
     this.homeGateMeshes.length = 0;
+    this.cablewayDispatchMeshes.length = 0;
+    this.cablewayBeaconMat = null;
+    this.cablewayPadRing = null;
+    this.cablewayPadRingMat = null;
     this.streetLights.length = 0;
     this.streetBulbEntries.length = 0;
     this.puddleMeshes.length = 0;
@@ -5031,7 +5829,10 @@ export class NeighborhoodDiorama {
     this.hilltopSearchlightConeMat = null;
     this.hilltopFencePulses.length = 0;
     this.cableCarGroup = null;
+    this.cableCarCargoMesh = null;
     this.cableCarCurve = null;
+    this.cableDispatchTimer = 0;
+    this.cableAmbientPhaseOffset = 0;
     this.ridgeMistMeshes.length = 0;
     this.ridgeMistMats.length = 0;
     this.hilltopFenceHalfX = 2.25;

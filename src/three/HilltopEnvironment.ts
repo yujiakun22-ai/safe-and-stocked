@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WeatherVisualMode } from '../data/disasters';
+import { CABLEWAY_HILLTOP_POS } from '../data/locations';
 import { ESTATE_BOUNDS } from '../data/rooms';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { disposeSceneChildren, markShared } from './dispose';
@@ -350,6 +351,7 @@ function setShadowFlags(root: THREE.Object3D, cast = true, receive = true): void
 export class HilltopEnvironment {
   public readonly group = new THREE.Group();
   public readonly gateInteractiveMeshes: THREE.Object3D[] = [];
+  public readonly watchtowerInteractiveMeshes: THREE.Object3D[] = [];
 
   private readonly onGateClick?: () => void;
 
@@ -400,6 +402,8 @@ export class HilltopEnvironment {
   // Animated nodes, supply cableway & electric pulse loop
   private watchtowerHead!: THREE.Group;
   private cableCarGroup: THREE.Group | null = null;
+  private cableCarCargoGroup: THREE.Group | null = null;
+  private cablewayHasCargo = false;
   private cableCarCurve: THREE.CatmullRomCurve3 | null = null;
   private readonly cableCarPosTmp = new THREE.Vector3();
   private readonly cableCarTanTmp = new THREE.Vector3();
@@ -1974,6 +1978,20 @@ export class HilltopEnvironment {
     this.watchtowerHead.userData.noMerge = true;
 
     towerGroup.add(this.watchtowerHead);
+
+    // Invisible generous click hitbox covering the West Guard Watchtower for mountain-valley clue scanning
+    const watchtowerClickBox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.85, 4.95, 1.85),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    watchtowerClickBox.name = 'watchtower_click_hitbox';
+    watchtowerClickBox.position.set(0, 2.48, 0);
+    watchtowerClickBox.castShadow = false;
+    watchtowerClickBox.receiveShadow = false;
+    watchtowerClickBox.userData.noMerge = true;
+    towerGroup.add(watchtowerClickBox);
+    this.watchtowerInteractiveMeshes.push(watchtowerClickBox);
+
     this.group.add(towerGroup);
     return towerGroup;
   }
@@ -4653,6 +4671,76 @@ export class HilltopEnvironment {
       }
     }
 
+    // --- Overhead Dark-Steel Cable Feed Bracket linking Pylon 0 across NW Perimeter Corner -> Front Yard Unload Platform ---
+    {
+      const p0Pos = pylonDefs[0].pos;
+      const landingPulley = new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 2.52, CABLEWAY_HILLTOP_POS.z);
+      const feedDir = new THREE.Vector3(landingPulley.x - p0Pos.x, 0, landingPulley.z - p0Pos.z).normalize();
+      const feedLat = new THREE.Vector3(-feedDir.z, 0, feedDir.x).normalize();
+
+      // Outrigger guide head straddling the west electric fence corner (x ≈ -18.0, y = 3.16m > 2.42m fence wire)
+      const bracketRootTop = new THREE.Vector3(p0Pos.x, 3.64, p0Pos.z);
+      const bracketRootLow = new THREE.Vector3(p0Pos.x, 2.68, p0Pos.z);
+      const guideHead = new THREE.Vector3(
+        THREE.MathUtils.lerp(p0Pos.x, landingPulley.x, 0.3),
+        3.16,
+        THREE.MathUtils.lerp(p0Pos.z, landingPulley.z, 0.3)
+      );
+
+      // Cantilevered dark-steel upper feed boom + lower diagonal knee brace + collar on Pylon 0
+      addStrut(cableGroup, bracketRootTop, guideHead, 0.044, 0x34404e);
+      addStrut(cableGroup, bracketRootLow, guideHead, 0.032, 0x4c5a6a);
+      addStrut(cableGroup, guideHead, landingPulley, 0.028, 0x3a4654);
+
+      const collar = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.46, 0.16, 0.46, 1, 0.025), 0x34404e),
+        this.metalVertexMat
+      );
+      collar.position.set(p0Pos.x, 3.62, p0Pos.z);
+      cableGroup.add(collar);
+
+      // Transverse guide crossbar + twin matte ceramic guide pulleys above the perimeter corner
+      const guideSpan = 0.28;
+      const guideLeft = guideHead.clone().addScaledVector(feedLat, guideSpan);
+      const guideRight = guideHead.clone().addScaledVector(feedLat, -guideSpan);
+      addStrut(cableGroup, guideLeft, guideRight, 0.036, 0x34404e);
+
+      const feedYaw = Math.atan2(feedDir.x, feedDir.z);
+      for (const sidePos of [guideLeft, guideRight]) {
+        const pulley = new THREE.Mesh(
+          paintGeometry(new THREE.CylinderGeometry(0.08, 0.08, 0.07, 8), 0xdccbb4),
+          this.matteVertexMat
+        );
+        pulley.rotation.set(0, feedYaw, Math.PI * 0.5);
+        pulley.position.set(sidePos.x, sidePos.y - 0.055, sidePos.z);
+        cableGroup.add(pulley);
+      }
+
+      // Twin taut dark-steel feeder cables routing from Pylon 0 sheaves -> corner guide pulleys -> Unload Platform pulley arch
+      const feedPairs: Array<[THREE.Vector3, THREE.Vector3, THREE.Vector3]> = [
+        [
+          backWireAnchors[0],
+          new THREE.Vector3(guideLeft.x, guideLeft.y - 0.06, guideLeft.z),
+          landingPulley.clone().addScaledVector(feedLat, 0.14),
+        ],
+        [
+          frontWireAnchors[0],
+          new THREE.Vector3(guideRight.x, guideRight.y - 0.06, guideRight.z),
+          landingPulley.clone().addScaledVector(feedLat, -0.14),
+        ],
+      ];
+      for (const [startPt, midPt, endPt] of feedPairs) {
+        const spanA = sampleCatenarySpans([startPt, midPt], 0);
+        const spanB = sampleCatenarySpans([midPt, endPt], 0);
+        const fullCurve = new THREE.CatmullRomCurve3([...spanA, ...spanB.slice(1)]);
+        const feedTube = new THREE.Mesh(
+          paintGeometry(new THREE.TubeGeometry(fullCurve, 14, 0.022, 5, false), 0x2a3542),
+          this.metalVertexMat
+        );
+        cableGroup.add(feedTube);
+      }
+    }
+
     // Build exact carrier path along the dramatic open canyon plunge (P1 -> P2 -> P3 -> P4) for the animated Supply Basket!
     const carrierPts = sampleCatenarySpans(frontWireAnchors, 1);
     this.cableCarCurve = new THREE.CatmullRomCurve3(carrierPts);
@@ -4705,21 +4793,40 @@ export class HilltopEnvironment {
       this.matteVertexMat
     );
     baseTrim.position.set(0, -0.95, 0);
-    basket.add(hull, rim, baseTrim);
+    const basketLamp = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), this.roadLampMat);
+    basketLamp.position.set(0, -0.34, 0);
+    basket.add(hull, rim, baseTrim, basketLamp);
 
-    // Cozy colorful cargo crates & fresh supply bundles stacked inside the basket!
+    // Toggleable colorful miniature supply crates inside the cable car basket (batched into 1 DC & toggled by setCablewayHasCargo!)
+    const cargoGroup = new THREE.Group();
+    cargoGroup.name = 'SupplyCableCarCargo';
+
     const crateYellow = new THREE.Mesh(
       paintGeometry(optimizeRoundedBox(0.24, 0.24, 0.26, 1, 0.03), 0xf0c24b),
       this.matteVertexMat
     );
     crateYellow.position.set(-0.11, -0.54, -0.14);
     crateYellow.rotation.y = 0.14;
+    const crateYellowTape = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(0.25, 0.016, 0.055), 0xfff5dc),
+      this.matteVertexMat
+    );
+    crateYellowTape.position.set(-0.11, -0.415, -0.14);
+    crateYellowTape.rotation.y = 0.14;
+
     const crateCoral = new THREE.Mesh(
       paintGeometry(optimizeRoundedBox(0.24, 0.22, 0.24, 1, 0.03), 0xdc6b54),
       this.matteVertexMat
     );
     crateCoral.position.set(0.11, -0.55, 0.14);
     crateCoral.rotation.y = -0.18;
+    const crateCoralTape = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(0.25, 0.016, 0.052), 0xfff5dc),
+      this.matteVertexMat
+    );
+    crateCoralTape.position.set(0.11, -0.435, 0.14);
+    crateCoralTape.rotation.y = -0.18;
+
     const crateMint = new THREE.Mesh(
       paintGeometry(optimizeRoundedBox(0.22, 0.19, 0.22, 1, 0.03), 0x6ab872),
       this.matteVertexMat
@@ -4730,13 +4837,18 @@ export class HilltopEnvironment {
       this.matteVertexMat
     );
     parcelCream.position.set(0.1, -0.57, -0.13);
-    const basketLamp = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), this.roadLampMat);
-    basketLamp.position.set(0, -0.34, 0);
-    basket.add(crateYellow, crateCoral, crateMint, parcelCream, basketLamp);
 
-    // Batch all static parts inside the cable car basket into ~2 draw calls, then protect from terrain merge!
+    cargoGroup.add(crateYellow, crateYellowTape, crateCoral, crateCoralTape, crateMint, parcelCream);
+    setShadowFlags(cargoGroup, false, true);
+    mergeStaticSubtree(cargoGroup);
+    cargoGroup.userData.noMerge = true;
+    cargoGroup.visible = this.cablewayHasCargo;
+    this.cableCarCargoGroup = cargoGroup;
+
+    // Batch all static parts inside the cable car basket into ~2 draw calls, then attach toggleable cargo & protect from terrain merge!
     setShadowFlags(basket, false, true);
     mergeStaticSubtree(basket);
+    basket.add(cargoGroup);
     basket.userData.noMerge = true;
     this.cableCarGroup = basket;
 
@@ -4762,6 +4874,13 @@ export class HilltopEnvironment {
     );
     // Forced-perspective dynamic scaling: 0.92 at summit -> 0.30 at valley floor!
     this.cableCarGroup.scale.setScalar(THREE.MathUtils.lerp(0.92, 0.3, t));
+  }
+
+  public setCablewayHasCargo(hasCargo: boolean): void {
+    this.cablewayHasCargo = hasCargo;
+    if (this.cableCarCargoGroup) {
+      this.cableCarCargoGroup.visible = hasCargo;
+    }
   }
 
   // ============================================================================
@@ -5130,8 +5249,10 @@ export class HilltopEnvironment {
     this.aqueductBranchFlowMesh = null;
     disposeSceneChildren(this.group);
     this.cableCarGroup = null;
+    this.cableCarCargoGroup = null;
     this.cableCarCurve = null;
     this.gateInteractiveMeshes.length = 0;
+    this.watchtowerInteractiveMeshes.length = 0;
     this.valleyLightMats.length = 0;
     this.miniAcFans.length = 0;
     this.pulseBeads.length = 0;

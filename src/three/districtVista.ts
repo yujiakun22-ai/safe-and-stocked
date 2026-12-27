@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HOME_GATE_POS } from '../data/locations';
+import { CABLEWAY_DISTRICT_POS, HOME_GATE_POS } from '../data/locations';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { markShared } from './dispose';
 import { getHilltopBeamAlphaTexture } from './districtTextures';
@@ -12,6 +12,7 @@ export interface HilltopVistaRefs {
   hilltopSearchlightConeMat: THREE.MeshBasicMaterial;
   hilltopFencePulses: { mesh: THREE.Mesh; t: number }[];
   cableCarGroup: THREE.Group;
+  cableCarCargoMesh: THREE.Group;
   cableCarCurve: THREE.CatmullRomCurve3;
   ridgeMistMeshes: THREE.Mesh[];
   ridgeMistMats: THREE.MeshBasicMaterial[];
@@ -1125,6 +1126,130 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     staticCliffGroup.add(cableMesh);
   }
 
+  // Sleek dark-steel loading guide rail & angled transfer chute linking Pylon 0 (-14.2, 0, 1.4)
+  // cleanly eastward toward CABLEWAY_DISTRICT_POS (-12.45, 0, 1.45) — 0 PointLights, castShadow = false
+  {
+    const p0 = pylonDefs[0].pos;
+    const chuteSteelDarkHex = 0x39434e;
+    const chuteSteelMidHex = 0x4e5a67;
+    const chuteRollerHex = 0xd2dce4;
+    const chuteGoldHex = 0xe6ac42;
+
+    const chuteGroup = new THREE.Group();
+    chuteGroup.name = 'district_cableway_loading_chute';
+
+    // 1. Angled dark-steel roller transfer chute rising gently from lower dock west edge toward Pylon 0
+    const chuteStart = new THREE.Vector3(CABLEWAY_DISTRICT_POS.x - 0.62, 0.44, CABLEWAY_DISTRICT_POS.z - 0.03);
+    const chuteEnd = new THREE.Vector3(p0.x + 0.12, 1.04, p0.z);
+    const chuteDelta = chuteEnd.clone().sub(chuteStart);
+    const chuteLen = chuteDelta.length();
+    const chuteHoriz = Math.hypot(chuteDelta.x, chuteDelta.z);
+    const chuteMid = chuteStart.clone().add(chuteEnd).multiplyScalar(0.5);
+
+    const chuteRamp = new THREE.Group();
+    chuteRamp.position.copy(chuteMid);
+    chuteRamp.rotation.order = 'YXZ';
+    chuteRamp.rotation.y = Math.atan2(chuteDelta.x, chuteDelta.z);
+    chuteRamp.rotation.x = -Math.atan2(chuteDelta.y, Math.max(0.05, chuteHoriz));
+
+    const chuteBed = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(0.62, 0.065, chuteLen + 0.1, 1, 0.015), chuteSteelMidHex),
+      cliffVCMetal
+    );
+    chuteBed.receiveShadow = true;
+    chuteRamp.add(chuteBed);
+
+    for (const side of [-1, 1]) {
+      const sideRail = new THREE.Mesh(
+        colorizeGeo(optimizeRoundedBox(0.065, 0.16, chuteLen + 0.12, 1, 0.015), chuteSteelDarkHex),
+        cliffVCMetal
+      );
+      sideRail.position.set(side * 0.31, 0.055, 0);
+      const accentTrim = new THREE.Mesh(
+        colorizeGeo(new THREE.BoxGeometry(0.024, 0.042, chuteLen + 0.02), chuteGoldHex),
+        cliffVCMatte
+      );
+      accentTrim.position.set(side * 0.345, 0.095, 0);
+      chuteRamp.add(sideRail, accentTrim);
+    }
+
+    const rollerCount = 5;
+    for (let i = 0; i < rollerCount; i++) {
+      const frac = (i / (rollerCount - 1) - 0.5) * (chuteLen * 0.8);
+      const roller = new THREE.Mesh(
+        colorizeGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.54, 8), chuteRollerHex),
+        cliffVCMetal
+      );
+      roller.rotation.z = Math.PI * 0.5;
+      roller.position.set(0, 0.055, frac);
+      chuteRamp.add(roller);
+    }
+    chuteGroup.add(chuteRamp);
+
+    // Twin grounded dark-steel chute support trestles (strictly zero floating legs)
+    for (const frac of [0.28, 0.72]) {
+      const pt = chuteStart.clone().lerp(chuteEnd, frac);
+      const legH = Math.max(0.28, pt.y - 0.02);
+      for (const lz of [-0.26, 0.26]) {
+        const leg = new THREE.Mesh(
+          colorizeGeo(new THREE.CylinderGeometry(0.032, 0.038, legH, 6), chuteSteelDarkHex),
+          cliffVCMetal
+        );
+        leg.position.set(pt.x, legH * 0.5, pt.z + lz);
+        chuteGroup.add(leg);
+      }
+      const tie = new THREE.Mesh(
+        colorizeGeo(new THREE.BoxGeometry(0.05, 0.05, 0.56), chuteSteelDarkHex),
+        cliffVCMetal
+      );
+      tie.position.set(pt.x, legH * 0.52, pt.z);
+      chuteGroup.add(tie);
+    }
+
+    // 2. Overhead dark-steel loading guide rail linking Pylon 0 transfer collar to lower dock gantry
+    const railStart = new THREE.Vector3(p0.x + 0.02, 2.22, p0.z);
+    const railEnd = new THREE.Vector3(CABLEWAY_DISTRICT_POS.x - 0.52, 2.22, CABLEWAY_DISTRICT_POS.z - 0.03);
+    const railDelta = railEnd.clone().sub(railStart);
+    const railLen = railDelta.length();
+    const railMid = railStart.clone().add(railEnd).multiplyScalar(0.5);
+
+    const railGroup = new THREE.Group();
+    railGroup.position.copy(railMid);
+    railGroup.rotation.y = Math.atan2(railDelta.x, railDelta.z);
+
+    const mainBeam = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(0.11, 0.13, railLen + 0.08, 1, 0.015), chuteSteelDarkHex),
+      cliffVCMetal
+    );
+    const lowerTrack = new THREE.Mesh(
+      colorizeGeo(new THREE.BoxGeometry(0.18, 0.04, railLen + 0.04), chuteSteelMidHex),
+      cliffVCMetal
+    );
+    lowerTrack.position.y = -0.075;
+    railGroup.add(mainBeam, lowerTrack);
+    chuteGroup.add(railGroup);
+
+    // Diagonal gusset brace & brass transfer guide sheave at Pylon 0 junction
+    const braceStart = new THREE.Vector3(p0.x + 0.12, 1.68, p0.z);
+    const braceEnd = railStart.clone().lerp(railEnd, 0.36);
+    const braceDelta = braceEnd.clone().sub(braceStart);
+    const gusset = new THREE.Mesh(
+      colorizeGeo(new THREE.CylinderGeometry(0.026, 0.028, braceDelta.length(), 6), chuteSteelDarkHex),
+      cliffVCMetal
+    );
+    gusset.position.copy(braceStart).add(braceEnd).multiplyScalar(0.5);
+    gusset.quaternion.setFromUnitVectors(upVec, braceDelta.clone().normalize());
+    const guidePulley = new THREE.Mesh(
+      colorizeGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.055, 8), chuteGoldHex),
+      cliffVCMetal
+    );
+    guidePulley.rotation.x = Math.PI * 0.5;
+    guidePulley.position.set(p0.x + 0.16, 2.13, p0.z + 0.08);
+    chuteGroup.add(gusset, guidePulley);
+
+    staticCliffGroup.add(chuteGroup);
+  }
+
   // Animated Hanging Matte-Clay Supply Cable Car Basket
   const cableCarGroup = new THREE.Group();
   cableCarGroup.name = 'district_supply_cable_car';
@@ -1173,6 +1298,38 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
   const basketLantern = new THREE.Mesh(new THREE.SphereGeometry(0.055, 7, 6), lampGlowMat);
   basketLantern.position.set(0, -0.78, 0.36);
   cableCarGroup.add(basketBody, basketRim, crateRed, crateMint, crateWater, basketLantern);
+
+  // Stacked Matte-Clay Dispatched Cargo Crates (cream, coral, mint, butter-yellow; shown during uphill launch!)
+  const cableCarCargoMesh = new THREE.Group();
+  cableCarCargoMesh.name = 'district_cable_car_cargo';
+  const cargoCrateSpecs: [number, number, number, number, number, number, number, number, number][] = [
+    // [x, y, z, w, h, d, rotY, boxHex, strapHex]
+    [-0.12, -0.46, 0.17, 0.26, 0.21, 0.24, 0.08, 0xf7f1e3, 0xd8b17b], // Cream
+    [0.13, -0.46, 0.16, 0.24, 0.2, 0.24, -0.1, 0xf28d77, 0xfbf5e8], // Coral
+    [-0.11, -0.46, -0.17, 0.25, 0.2, 0.24, 0.12, 0x6fd1ab, 0xfbf5e8], // Mint
+    [0.12, -0.45, -0.16, 0.25, 0.21, 0.24, -0.09, 0xf7cf5c, 0xd99e2e], // Butter-yellow
+    [0.0, -0.29, 0.16, 0.24, 0.17, 0.22, 0.14, 0xf9d86c, 0xfff8e6], // Top butter-yellow parcel
+  ];
+  for (const [cx, cy, cz, cw, ch, cd, cry, boxHex, strapHex] of cargoCrateSpecs) {
+    const crateGrp = new THREE.Group();
+    crateGrp.position.set(cx, cy, cz);
+    crateGrp.rotation.y = cry;
+    const boxMesh = new THREE.Mesh(
+      colorizeGeo(optimizeRoundedBox(cw, ch, cd, 1, 0.03), boxHex),
+      cliffVCMatte
+    );
+    const strap = new THREE.Mesh(
+      colorizeGeo(new THREE.BoxGeometry(cw + 0.014, ch * 0.22, cd + 0.014), strapHex),
+      cliffVCMatte
+    );
+    strap.position.y = ch * 0.12;
+    crateGrp.add(boxMesh, strap);
+    cableCarCargoMesh.add(crateGrp);
+  }
+  mergeStaticSubtree(cableCarCargoMesh, { convertToLambert: true });
+  cableCarCargoMesh.userData.noMerge = true;
+  cableCarCargoMesh.visible = false;
+  cableCarGroup.add(cableCarCargoMesh);
 
   cableCarGroup.position.copy(cableCarCurve.getPointAt(0));
 
@@ -1661,6 +1818,7 @@ export function buildWestCliffAndHilltopVista(scene: THREE.Scene, isApoc: boolea
     hilltopSearchlightConeMat,
     hilltopFencePulses,
     cableCarGroup,
+    cableCarCargoMesh,
     cableCarCurve,
     ridgeMistMeshes,
     ridgeMistMats,

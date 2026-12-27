@@ -24,7 +24,16 @@ import {
   type WeaponId,
 } from '../data/gear';
 import { ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
-import { SHOP_MAP, type ShopId } from '../data/locations';
+import {
+  CLUE_STASH_MAP,
+  CLUE_STASH_POOL,
+  SHOP_MAP,
+  type CablewayStatus,
+  type ClueSource,
+  type ClueStashDef,
+  type ShopId,
+  type TreasureClueState,
+} from '../data/locations';
 import type { SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import {
   DOWNHILL_CLUE_NOTES,
@@ -49,7 +58,7 @@ import {
   type PondDriftKind,
   type SpringWaterStatus,
 } from '../data/yard';
-import type { DayAdvancePayload } from '../events/gameEvents';
+import { gameEvents, type DayAdvancePayload } from '../events/gameEvents';
 
 export type GamePhase = 'pre' | 'apocalypse';
 export type SceneKey = 'SafeHouseScene' | 'DistrictScene' | 'SupermarketScene';
@@ -86,6 +95,8 @@ export interface DeliveryBox {
   items: Partial<Record<ItemId, number>>;
 }
 
+export type PorchBox = DeliveryBox;
+
 export interface LuxuryAsset {
   id: string;
   name: string;
@@ -112,6 +123,10 @@ export interface GameState {
   containers: Record<string, Partial<Record<ItemId, number>>>;
   porchBoxes: DeliveryBox[];
   pendingTomorrowBoxes: DeliveryBox[];
+  cablewayCargoBoxes: PorchBox[];
+  treasureClues: TreasureClueState[];
+  radioClueScannedToday: boolean;
+  watchtowerClueScannedToday: boolean;
   discovered: ItemId[];
   luxuryAssets: LuxuryAsset[];
   hotpotToday: boolean;
@@ -305,6 +320,10 @@ function createInitialState(): GameState {
       },
     ],
     pendingTomorrowBoxes: [],
+    cablewayCargoBoxes: [],
+    treasureClues: [],
+    radioClueScannedToday: false,
+    watchtowerClueScannedToday: false,
     discovered: starterDiscovered,
     luxuryAssets: [
       {
@@ -645,6 +664,74 @@ class GameStore {
             )
           )
         ).slice(0, DOWNHILL_CLUE_NOTES.length);
+      }
+
+      // Safe migration for M2 Interactive Supply Cableway Cargo & Treasure Clue Loop fields
+      if (!Array.isArray(parsed.cablewayCargoBoxes)) {
+        parsed.cablewayCargoBoxes = [];
+      } else {
+        const cleanedCargoBoxes: PorchBox[] = [];
+        for (const rawBox of parsed.cablewayCargoBoxes) {
+          if (!rawBox || typeof rawBox !== 'object' || !rawBox.items || typeof rawBox.items !== 'object') {
+            continue;
+          }
+          const cleanItems: Partial<Record<ItemId, number>> = {};
+          let boxTotal = 0;
+          for (const [rawId, rawQty] of Object.entries(rawBox.items)) {
+            const itemId = rawId as ItemId;
+            const q = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+            if (q > 0 && ITEM_MAP[itemId]) {
+              cleanItems[itemId] = q;
+              boxTotal += q;
+            }
+          }
+          if (boxTotal > 0) {
+            cleanedCargoBoxes.push({
+              id:
+                typeof rawBox.id === 'string' && rawBox.id.trim().length > 0
+                  ? rawBox.id
+                  : `cableway-box-migrated-${cleanedCargoBoxes.length + 1}`,
+              label:
+                typeof rawBox.label === 'string' && rawBox.label.trim().length > 0
+                  ? rawBox.label
+                  : `🚡 索道货箱 #${cleanedCargoBoxes.length + 1}`,
+              items: cleanItems,
+            });
+          }
+        }
+        parsed.cablewayCargoBoxes = cleanedCargoBoxes;
+      }
+
+      const validClueSources = new Set<ClueSource>(['pond_drift', 'radio', 'watchtower', 'dog_dig']);
+      if (!Array.isArray(parsed.treasureClues)) {
+        parsed.treasureClues = [];
+      } else {
+        const activeSeen = new Set<string>();
+        const cleanedClues: TreasureClueState[] = [];
+        for (const rawClue of parsed.treasureClues) {
+          if (!rawClue || typeof rawClue !== 'object') continue;
+          const stashId = typeof rawClue.stashId === 'string' ? rawClue.stashId : '';
+          if (!stashId || !(stashId in CLUE_STASH_MAP)) continue;
+          const claimed = Boolean(rawClue.claimed);
+          if (!claimed) {
+            if (activeSeen.has(stashId)) continue;
+            activeSeen.add(stashId);
+          }
+          const source: ClueSource = validClueSources.has(rawClue.source) ? rawClue.source : 'pond_drift';
+          const discoveredDay =
+            typeof rawClue.discoveredDay === 'number' && Number.isFinite(rawClue.discoveredDay)
+              ? Math.trunc(rawClue.discoveredDay)
+              : parsed.day;
+          cleanedClues.push({ stashId, source, discoveredDay, claimed });
+        }
+        parsed.treasureClues = cleanedClues;
+      }
+
+      if (typeof parsed.radioClueScannedToday !== 'boolean') {
+        parsed.radioClueScannedToday = false;
+      }
+      if (typeof parsed.watchtowerClueScannedToday !== 'boolean') {
+        parsed.watchtowerClueScannedToday = false;
       }
 
       if (!parsed.shopShelfStocksToday || typeof parsed.shopShelfStocksToday !== 'object') {
@@ -2840,20 +2927,41 @@ class GameStore {
     rewards.push(`幸福度 +${moodGain}%`);
 
     const clueNote = this.unlockNextClueNote();
-    if (clueNote) {
+    const liveClue =
+      this.getActiveTreasureClues().length < 3 ? this.discoverTreasureClueInternal('pond_drift') : null;
+    if (liveClue?.ok && liveClue.def) {
+      rewards.push(`🗺️ 秘宝线索：${liveClue.def.title}`);
+    } else if (clueNote) {
       rewards.push('🗺️ 发现山下线索');
     }
 
     this.emit();
 
-    const clueSuffix = clueNote ? ` ｜ ${clueNote}` : '';
+    if (liveClue?.ok && liveClue.def) {
+      gameEvents.emit('clue-discovered', {
+        stashId: liveClue.def.id,
+        source: 'pond_drift',
+        title: liveClue.def.title,
+        hint: liveClue.def.hint,
+      });
+    }
+
+    const effectiveClueNote =
+      clueNote ??
+      (liveClue?.ok && liveClue.def ? `🗺️ 山下秘宝坐标【${liveClue.def.title}】：${liveClue.def.hint}` : undefined);
+    const liveClueSuffix =
+      liveClue?.ok && liveClue.def
+        ? ` ｜ 🗺️ 解锁山下秘宝【${liveClue.def.title}】：${liveClue.def.hint}`
+        : clueNote
+          ? ` ｜ ${clueNote}`
+          : '';
     return {
       ok: true,
       kind,
       title,
       rewards,
-      clueNote,
-      message: `✨ 打捞起【${title}】！收获 ${rewards.join(' · ')}${clueSuffix}`,
+      clueNote: effectiveClueNote,
+      message: `✨ 打捞起【${title}】！收获 ${rewards.join(' · ')}${liveClueSuffix}`,
     };
   }
 
@@ -2893,16 +3001,429 @@ class GameStore {
     // Guaranteed clue on first fresh-fish dig if none discovered yet, otherwise 65% chance when clues remain
     const shouldRevealClue = this.state.discoveredClueNotes.length === 0 || Math.random() < 0.65;
     const clueNote = shouldRevealClue ? this.unlockNextClueNote() : undefined;
+    const liveClue =
+      this.getActiveTreasureClues().length < 3 ? this.discoverTreasureClueInternal('dog_dig') : null;
 
     this.emit();
 
-    const rewardText = `+¥${bonusCash} · ${dugItemName} ×1${clueNote ? ' · 🗺️新线索' : ''}`;
-    const clueSuffix = clueNote ? ` 还叼出一张防水纸条：${clueNote}` : '';
+    if (liveClue?.ok && liveClue.def) {
+      gameEvents.emit('clue-discovered', {
+        stashId: liveClue.def.id,
+        source: 'dog_dig',
+        title: liveClue.def.title,
+        hint: liveClue.def.hint,
+      });
+    }
+
+    const effectiveClueNote =
+      clueNote ??
+      (liveClue?.ok && liveClue.def ? `🗺️ 山下秘宝坐标【${liveClue.def.title}】：${liveClue.def.hint}` : undefined);
+    const rewardText = `+¥${bonusCash} · ${dugItemName} ×1${liveClue?.ok && liveClue.def ? ` · 🗺️${liveClue.def.title}` : clueNote ? ' · 🗺️新线索' : ''}`;
+    const clueSuffix =
+      liveClue?.ok && liveClue.def
+        ? ` 还叼出一张秘宝藏宝图：【${liveClue.def.title}】— ${liveClue.def.hint}`
+        : clueNote
+          ? ` 还叼出一张防水纸条：${clueNote}`
+          : '';
     return {
       ok: true,
       rewardText,
-      clueNote,
+      clueNote: effectiveClueNote,
       message: `🐕 ${GUARD_DOG_INFO.name}狼吞虎咽炫完山泉鲜鱼，开心得在前院疯狂刨土寻宝！挖出【${dugItemName} ×1 + ¥${bonusCash}】（幸福度 +10%）！${clueSuffix}`,
+    };
+  }
+
+  // ==================== M2: INTERACTIVE SUPPLY CABLEWAY CARGO & TREASURE CLUE LOOP ====================
+
+  public getCablewayStatus(): CablewayStatus {
+    const powerDays = this.getMetrics().powerDays;
+    const powerBoostActive = powerDays >= 8;
+    const maxBoxes = powerBoostActive ? 9 : 6;
+    const boxesCount = this.state.cablewayCargoBoxes.length;
+    let totalItems = 0;
+    for (const box of this.state.cablewayCargoBoxes) {
+      for (const qty of Object.values(box.items)) {
+        totalItems += qty ?? 0;
+      }
+    }
+    let activeCluesCount = 0;
+    let claimedCluesTotal = 0;
+    for (const clue of this.state.treasureClues) {
+      if (!CLUE_STASH_MAP[clue.stashId]) continue;
+      if (clue.claimed) {
+        claimedCluesTotal += 1;
+      } else {
+        activeCluesCount += 1;
+      }
+    }
+    return {
+      boxesCount,
+      totalItems,
+      maxBoxes,
+      powerBoostActive,
+      activeCluesCount,
+      claimedCluesTotal,
+    };
+  }
+
+  public dispatchCartViaCableway(): { ok: boolean; message: string; dispatchedItems: number; boxCount: number } {
+    const packedItems: Partial<Record<ItemId, number>> = {};
+    let dispatchedItems = 0;
+    for (const [rawId, rawQty] of Object.entries(this.state.cart)) {
+      const itemId = rawId as ItemId;
+      const qty = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+      if (qty > 0 && ITEM_MAP[itemId]) {
+        packedItems[itemId] = qty;
+        dispatchedItems += qty;
+      }
+    }
+
+    const status = this.getCablewayStatus();
+    if (dispatchedItems <= 0) {
+      return {
+        ok: false,
+        message: '🛒 随身购物车还是空的！先去商业街搜刮物资，再来索道装货台发往山顶吧！',
+        dispatchedItems: 0,
+        boxCount: status.boxesCount,
+      };
+    }
+
+    if (status.boxesCount >= status.maxBoxes) {
+      const boostHint = status.powerBoostActive ? '' : '（B1 电力储备 ≥8 天可自动扩容至 9 箱！）';
+      return {
+        ok: false,
+        message: `🚡 山顶索道卸货台已满（${status.boxesCount}/${status.maxBoxes} 箱），请先回山顶前院卸货入库！${boostHint}`,
+        dispatchedItems: 0,
+        boxCount: status.boxesCount,
+      };
+    }
+
+    const nextBoxNum = status.boxesCount + 1;
+    const cargoBox: PorchBox = {
+      id: `cableway-box-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: `🚡 索道货箱 #${nextBoxNum}`,
+      items: packedItems,
+    };
+    this.state.cablewayCargoBoxes.push(cargoBox);
+    this.state.cart = {};
+    this.emit();
+
+    const boxCount = this.state.cablewayCargoBoxes.length;
+    return {
+      ok: true,
+      message: `🚡 已装车发往山顶！共运送 ${dispatchedItems} 件物资（山顶待卸 ${boxCount}/${status.maxBoxes} 箱），推车已清空可继续扫货！`,
+      dispatchedItems,
+      boxCount,
+    };
+  }
+
+  public unboxCablewayCargo(): {
+    ok: boolean;
+    message: string;
+    moved: number;
+    overflow: number;
+    transfers: StockTransfer[];
+  } {
+    if (this.state.cablewayCargoBoxes.length === 0) {
+      const status = this.getCablewayStatus();
+      return {
+        ok: false,
+        message: `🚡 索道卸货台暂无待拆货箱（0/${status.maxBoxes} 箱），下山在检查站旁装货即可直运山顶！`,
+        moved: 0,
+        overflow: 0,
+        transfers: [],
+      };
+    }
+
+    const transferMap = new Map<string, StockTransfer>();
+    let movedToContainers = 0;
+    let overflowToCart = 0;
+    const leftoverItems: Partial<Record<ItemId, number>> = {};
+    let leftoverTotal = 0;
+
+    for (const box of this.state.cablewayCargoBoxes) {
+      for (const [rawId, rawQty] of Object.entries(box.items)) {
+        const itemId = rawId as ItemId;
+        let remaining = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+        const itemDef = ITEM_MAP[itemId];
+        if (!itemDef || remaining <= 0) continue;
+
+        // Same container-priority placement order as stockFromCart()
+        const matching = SAFE_HOUSE_CONTAINERS.filter((c) => c.kind === itemDef.category).sort((a, b) => {
+          const aHas = (this.state.containers[a.id]?.[itemId] ?? 0) > 0 ? 0 : 1;
+          const bHas = (this.state.containers[b.id]?.[itemId] ?? 0) > 0 ? 0 : 1;
+          if (aHas !== bHas) return aHas - bHas;
+          return this.getContainerCount(a.id) - this.getContainerCount(b.id);
+        });
+
+        for (const container of matching) {
+          if (remaining <= 0) break;
+          const used = this.getContainerCount(container.id);
+          const free = Math.max(0, container.capacity - used);
+          if (free <= 0) continue;
+
+          const move = Math.min(remaining, free);
+          this.state.containers[container.id][itemId] =
+            (this.state.containers[container.id][itemId] ?? 0) + move;
+          remaining -= move;
+          movedToContainers += move;
+          this.markDiscovered(itemId);
+
+          const tKey = `${itemId}::${container.id}`;
+          const existing = transferMap.get(tKey);
+          if (existing) {
+            existing.count += move;
+          } else {
+            transferMap.set(tKey, { itemId, count: move, targetContainerId: container.id });
+          }
+        }
+
+        if (remaining > 0) {
+          const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
+          const toCart = Math.min(remaining, cartFree);
+          if (toCart > 0) {
+            this.state.cart[itemId] = (this.state.cart[itemId] ?? 0) + toCart;
+            remaining -= toCart;
+            overflowToCart += toCart;
+            this.markDiscovered(itemId);
+          }
+        }
+
+        if (remaining > 0) {
+          leftoverItems[itemId] = (leftoverItems[itemId] ?? 0) + remaining;
+          leftoverTotal += remaining;
+        }
+      }
+    }
+
+    const transfers = Array.from(transferMap.values());
+    const overflow = overflowToCart + leftoverTotal;
+
+    if (movedToContainers === 0 && overflowToCart === 0) {
+      return {
+        ok: false,
+        message:
+          '📦 对应货架和随身推车都已塞满啦！请先在橱窗享用/整理或清理推车，索道货箱已完好保留在卸货台！',
+        moved: 0,
+        overflow: leftoverTotal,
+        transfers: [],
+      };
+    }
+
+    if (leftoverTotal > 0) {
+      this.state.cablewayCargoBoxes = [
+        {
+          id: `cableway-leftover-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          label: `🚡 索道暂存箱（余${leftoverTotal}件）`,
+          items: leftoverItems,
+        },
+      ];
+    } else {
+      this.state.cablewayCargoBoxes = [];
+    }
+
+    this.emit();
+
+    let message: string;
+    if (leftoverTotal > 0) {
+      const movedPart = movedToContainers > 0 ? `自动归仓 ${movedToContainers} 件` : '';
+      const cartPart = overflowToCart > 0 ? `转入推车 ${overflowToCart} 件` : '';
+      const doneParts = [movedPart, cartPart].filter(Boolean).join('、');
+      message = `🚡 索道卸货部分完成：已${doneParts}，剩余 ${leftoverTotal} 件因货架与推车均满已完好保留在卸货台！`;
+    } else if (overflowToCart > 0 && movedToContainers > 0) {
+      message = `🚡 索道卸货完毕！${movedToContainers} 件物资已自动归入 1F/B1 货架，货架满载的 ${overflowToCart} 件已安全转入随身推车！`;
+    } else if (overflowToCart > 0) {
+      message = `🚡 对应货架已满，已将全部 ${overflowToCart} 件索道物资安全转入随身推车！`;
+    } else {
+      message = `🚡 索道卸货完毕！共 ${movedToContainers} 件物资已自动归入 1F/B1 对应货架！`;
+    }
+
+    return {
+      ok: true,
+      message,
+      moved: movedToContainers,
+      overflow,
+      transfers,
+    };
+  }
+
+  public getActiveTreasureClues(): Array<{ state: TreasureClueState; def: ClueStashDef }> {
+    const active: Array<{ state: TreasureClueState; def: ClueStashDef }> = [];
+    for (const clue of this.state.treasureClues) {
+      if (clue.claimed) continue;
+      const def = CLUE_STASH_MAP[clue.stashId];
+      if (!def) continue;
+      active.push({ state: clue, def });
+    }
+    return active;
+  }
+
+  private discoverTreasureClueInternal(source: ClueSource): {
+    ok: boolean;
+    clue?: TreasureClueState;
+    def?: ClueStashDef;
+    message: string;
+  } {
+    const active = this.getActiveTreasureClues();
+    if (active.length >= 3) {
+      return {
+        ok: false,
+        message: '🗺️ 当前已有 3 处活跃山下秘宝线索待探索！先下山前往商业街开启秘宝箱再搜寻新线索吧！',
+      };
+    }
+
+    const activeIds = new Set(active.map((entry) => entry.def.id));
+    const seenIds = new Set(this.state.treasureClues.map((c) => c.stashId));
+
+    const unseenPool = CLUE_STASH_POOL.filter((def) => !seenIds.has(def.id) && !activeIds.has(def.id));
+    const recyclablePool = CLUE_STASH_POOL.filter((def) => !activeIds.has(def.id));
+    const candidatePool = unseenPool.length > 0 ? unseenPool : recyclablePool;
+
+    if (candidatePool.length === 0) {
+      return { ok: false, message: '🗺️ 暂无新的山下秘宝线索可解锁！' };
+    }
+
+    const def = candidatePool[Math.floor(Math.random() * candidatePool.length)];
+    const clue: TreasureClueState = {
+      stashId: def.id,
+      source,
+      discoveredDay: this.state.day,
+      claimed: false,
+    };
+    this.state.treasureClues.push(clue);
+
+    const sourceLabelMap: Record<ClueSource, string> = {
+      pond_drift: '山泉漂流瓶',
+      radio: '短波加密频段',
+      watchtower: '山顶哨塔望远镜',
+      dog_dig: '阿柴寻宝刨土',
+    };
+    return {
+      ok: true,
+      clue,
+      def,
+      message: `🗺️ 通过【${sourceLabelMap[source]}】锁定山下秘宝：【${def.title}】！${def.hint}`,
+    };
+  }
+
+  public discoverTreasureClue(source: ClueSource): {
+    ok: boolean;
+    clue?: TreasureClueState;
+    def?: ClueStashDef;
+    message: string;
+  } {
+    const res = this.discoverTreasureClueInternal(source);
+    if (res.ok) {
+      this.emit();
+    }
+    return res;
+  }
+
+  public scanRadioForClue(): { ok: boolean; def?: ClueStashDef; message: string } {
+    if (this.state.radioClueScannedToday) {
+      return {
+        ok: false,
+        message: '📡 今日已完成短波加密空投频段破译，明天换日后再来监听新坐标吧！',
+      };
+    }
+    const res = this.discoverTreasureClueInternal('radio');
+    if (!res.ok || !res.def) {
+      return { ok: false, message: res.message };
+    }
+
+    this.state.radioClueScannedToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 3);
+    this.emit();
+    return {
+      ok: true,
+      def: res.def,
+      message: `📡 成功破译加密空投频段！锁定山下秘宝【${res.def.title}】（幸福度 +3%）！${res.def.hint}`,
+    };
+  }
+
+  public scanWatchtowerForClue(): { ok: boolean; def?: ClueStashDef; message: string } {
+    if (this.state.watchtowerClueScannedToday) {
+      return {
+        ok: false,
+        message: '🔭 今日已完成山谷哨塔侦察，明天再来用望远镜扫描商业街吧！',
+      };
+    }
+    const res = this.discoverTreasureClueInternal('watchtower');
+    if (!res.ok || !res.def) {
+      return { ok: false, message: res.message };
+    }
+
+    this.state.watchtowerClueScannedToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 3);
+    this.emit();
+    return {
+      ok: true,
+      def: res.def,
+      message: `🔭 高倍望远镜锁定商业街金光坐标：【${res.def.title}】（幸福度 +3%）！${res.def.hint}`,
+    };
+  }
+
+  public claimClueStash(stashId: string): {
+    ok: boolean;
+    message: string;
+    rewardSummary?: string;
+    addedItems: ItemId[];
+    rewardCash: number;
+  } {
+    const clue = this.state.treasureClues.find((c) => c.stashId === stashId && !c.claimed);
+    const def = CLUE_STASH_MAP[stashId];
+    if (!clue || !def) {
+      return {
+        ok: false,
+        message: '🗺️ 该秘宝箱尚未解锁线索或已被开启啦！',
+        addedItems: [],
+        rewardCash: 0,
+      };
+    }
+
+    clue.claimed = true;
+    const rewardCash = Math.max(0, Math.trunc(def.rewardCash));
+    this.state.cash += rewardCash;
+
+    const addedItems: ItemId[] = [];
+    const overflowItems: Partial<Record<ItemId, number>> = {};
+    let overflowCount = 0;
+
+    for (const itemId of def.rewardItems) {
+      if (!ITEM_MAP[itemId]) continue;
+      this.markDiscovered(itemId);
+      addedItems.push(itemId);
+
+      const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
+      if (cartFree > 0) {
+        this.state.cart[itemId] = (this.state.cart[itemId] ?? 0) + 1;
+      } else {
+        overflowItems[itemId] = (overflowItems[itemId] ?? 0) + 1;
+        overflowCount += 1;
+      }
+    }
+
+    if (overflowCount > 0) {
+      this.state.cablewayCargoBoxes.push({
+        id: `clue-overflow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: `🗺️ 秘宝索道转运箱（${overflowCount}件）`,
+        items: overflowItems,
+      });
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + 6);
+    this.emit();
+
+    const itemNames = addedItems.map((id) => ITEM_MAP[id]?.name ?? id).join(' + ');
+    const overflowSuffix = overflowCount > 0 ? `（推车已满，${overflowCount} 件已自动装车直发山顶索道仓）` : '';
+    const rewardSummary = `+¥${rewardCash} · ${itemNames}${overflowSuffix}`;
+
+    return {
+      ok: true,
+      message: `🗺️ 开启秘宝箱【${def.title}】！收获 ${rewardSummary}（幸福度 +6%）！`,
+      rewardSummary,
+      addedItems,
+      rewardCash,
     };
   }
 
@@ -2990,8 +3511,16 @@ class GameStore {
     }
 
     let clueUnlocked = false;
+    let liveBottleClue: ClueStashDef | undefined;
     if (picked.id === 'drift_bottle') {
       clueUnlocked = Boolean(this.unlockNextClueNote());
+      if (this.getActiveTreasureClues().length < 3) {
+        const res = this.discoverTreasureClueInternal('pond_drift');
+        if (res.ok && res.def) {
+          liveBottleClue = res.def;
+          clueUnlocked = true;
+        }
+      }
     }
 
     const itemTexts: string[] = [];
@@ -3006,12 +3535,21 @@ class GameStore {
     this.state.mood = Math.min(100, this.state.mood + picked.moodBonus);
     this.emit();
 
+    if (liveBottleClue) {
+      gameEvents.emit('clue-discovered', {
+        stashId: liveBottleClue.id,
+        source: 'pond_drift',
+        title: liveBottleClue.title,
+        hint: liveBottleClue.hint,
+      });
+    }
+
     const rewardSummary = [
       ...itemTexts,
       picked.rewardCash > 0 ? `+¥${picked.rewardCash}` : '',
       `幸福度 +${picked.moodBonus}%`,
       picked.edible ? `🐟 鲜鱼库存 ${this.state.pondFishStock}` : '',
-      clueUnlocked ? '🗺️ 发现山下线索!' : '',
+      liveBottleClue ? `🗺️ 秘宝线索：${liveBottleClue.title}` : clueUnlocked ? '🗺️ 发现山下线索!' : '',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -3688,6 +4226,8 @@ class GameStore {
     this.state.dogPettedToday = false;
     this.state.dogFedToday = false;
     this.state.pondFishesCaughtToday = 0;
+    this.state.radioClueScannedToday = false;
+    this.state.watchtowerClueScannedToday = false;
     this.decorInteractedToday.clear();
 
     // Mountain Spring overnight auto-fill into B1 water_1 (+1 jug if open, +2 if maintained) when space permits

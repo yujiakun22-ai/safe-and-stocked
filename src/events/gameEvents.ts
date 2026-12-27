@@ -1,6 +1,6 @@
 import type { DecorationId } from '../data/decorations';
 import type { DisasterId, DisasterSettlement, WeatherVisualMode } from '../data/disasters';
-import type { DistrictLocationId } from '../data/locations';
+import type { ClueSource, DistrictLocationId } from '../data/locations';
 import type { RoomId, SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
 
@@ -86,6 +86,10 @@ type EventMap = {
   'trigger-pond-cast': void;
   'spring-water-changed': { action: 'toggle' | 'maintain' | 'drift' | 'b1_flush' };
   'dog-fish-dig': { rewardText: string };
+  'cableway-dispatched': { boxCount: number; itemCount: number };
+  'cableway-unboxed': { moved: number; overflow: number };
+  'clue-discovered': { stashId: string; source: ClueSource; title: string; hint: string };
+  'clue-claimed': { stashId: string; title: string; rewardSummary: string };
 };
 
 type Handler<T> = (payload: T) => void;

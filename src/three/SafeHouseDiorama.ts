@@ -5,6 +5,7 @@ import { CONTAINER_MAP, SAFE_HOUSE_CONTAINERS, type ContainerDef } from '../data
 import { DECORATION_MAP, DECOR_SLOT_MAP } from '../data/decorations';
 import type { WeatherVisualMode } from '../data/disasters';
 import { ITEM_MAP, type ItemId } from '../data/items';
+import { CABLEWAY_HILLTOP_POS } from '../data/locations';
 import {
   ESTATE_BOUNDS,
   ROOM_MAP,
@@ -84,6 +85,8 @@ export interface InteractiveTarget {
     | 'spring_sluice'
     | 'pond_drift'
     | 'b1_spring_intake'
+    | 'cableway_landing'
+    | 'watchtower'
     | 'peephole'
     | 'greenhouse'
     | 'workbench'
@@ -398,6 +401,8 @@ export class SafeHouseDiorama {
   private readonly doorAnchorPos = new THREE.Vector3(ESTATE_BOUNDS.frontDoorX, 0, ESTATE_BOUNDS.frontDoorZ);
   private readonly backDoorAnchorPos = new THREE.Vector3(ESTATE_BOUNDS.backDoorX, 0, ESTATE_BOUNDS.backDoorZ);
   private readonly hilltopGateAnchorPos = new THREE.Vector3(ESTATE_BOUNDS.gateX, 0, ESTATE_BOUNDS.gateZ);
+  private readonly cablewayLandingAnchorPos = new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 0, CABLEWAY_HILLTOP_POS.z);
+  private readonly watchtowerAnchorPos = new THREE.Vector3(ESTATE_BOUNDS.watchtowerX, 0, ESTATE_BOUNDS.watchtowerZ);
   private readonly securityAnchorPos = new THREE.Vector3(-9.25, 0, 1.2);
   private readonly hotpotAnchorPos = new THREE.Vector3(-1.8, 0.025, 2.85);
   private readonly catHomePos = new THREE.Vector3(-3.35, 0.04, 3.6);
@@ -481,6 +486,8 @@ export class SafeHouseDiorama {
       gameEvents.on('dog-fish-dig', (payload) => this.handleDogFishDigEvent(payload)),
       gameEvents.on('garden-changed', (payload) => this.handleGardenChangedEvent(payload)),
       gameEvents.on('spring-water-changed', (payload) => this.handleSpringWaterChangedEvent(payload)),
+      gameEvents.on('cableway-dispatched', () => this.syncCablewayVisuals()),
+      gameEvents.on('cableway-unboxed', () => this.syncWithStore()),
       gameEvents.on('trigger-pond-cast', () => this.handlePondFishingAction(true)),
       gameEvents.on('travel-scene', () => this.cancelFishing(true)),
       gameEvents.on('day-advanced', () => this.cancelFishing(true))
@@ -3145,6 +3152,11 @@ export class SafeHouseDiorama {
       id: 'back_garden_preview',
       object: this.yardsCtrl.gardenHitbox,
     });
+    this.registerInteractive('yard', this.yardsCtrl.cablewayLandingHitbox, {
+      type: 'cableway_landing',
+      id: 'cableway_landing',
+      object: this.yardsCtrl.cablewayLandingHitbox,
+    });
 
     // 2B. Guard Dog 「阿柴」 (always visible in Front Yard on ground floor, including overview!)
     this.dogGroup = createToyShibaDog();
@@ -3272,6 +3284,22 @@ export class SafeHouseDiorama {
           seenGateMeshes.add(child);
           this.yardInteractiveMeshes.push(child);
           this.targetMap.set(child, gateTarget);
+        }
+      });
+    }
+
+    const watchtowerTarget: InteractiveTarget = {
+      type: 'watchtower',
+      id: 'watchtower',
+      object: this.hilltopEnv.group,
+    };
+    const seenWatchtowerMeshes = new Set<THREE.Object3D>();
+    for (const obj of this.hilltopEnv.watchtowerInteractiveMeshes) {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh && !seenWatchtowerMeshes.has(child)) {
+          seenWatchtowerMeshes.add(child);
+          this.yardInteractiveMeshes.push(child);
+          this.targetMap.set(child, watchtowerTarget);
         }
       });
     }
@@ -3500,10 +3528,11 @@ export class SafeHouseDiorama {
       this.applyZoneLighting(performance.now() * 0.0025, weatherMode, powerDays);
     }
 
-    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden, Mountain Spring Water-Cycle & Outdoor Orange Cat Sync
+    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden, Mountain Spring Water-Cycle, Supply Cableway & Outdoor Orange Cat Sync
     this.yardsCtrl.syncFarmPlots(state.farmPlots, state.farmCanopyClosed);
     this.yardsCtrl.syncGardenSlots(state.gardenSlots, weatherMode);
     this.syncSpringVisuals(gameStore.getSpringWaterStatus());
+    this.syncCablewayVisuals();
     this.syncOrangeCatZone(weatherMode);
 
     // 6. Sync 3D decorations for active floor & zone
@@ -3710,6 +3739,97 @@ export class SafeHouseDiorama {
         '#a8e6ff'
       );
     }
+    gameStore.notifyToast(res.message);
+  }
+
+  private syncCablewayVisuals(): void {
+    const cwStatus = gameStore.getCablewayStatus();
+    this.yardsCtrl?.syncCablewayCrates(cwStatus);
+    this.hilltopEnv?.setCablewayHasCargo(cwStatus.boxesCount > 0);
+  }
+
+  private interactWithCablewayLanding(): void {
+    const cwStatus = gameStore.getCablewayStatus();
+    const floatPos = new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 1.62, CABLEWAY_HILLTOP_POS.z);
+
+    if (cwStatus.boxesCount === 0) {
+      sfx.playPop(1);
+      this.onFloatMsg(
+        floatPos,
+        `🚡 索道卸货台：在山下检查站旁装货可直运山顶 (上限${cwStatus.maxBoxes}箱)`,
+        '#cfefff'
+      );
+      gameStore.notifyToast(
+        `🚡 索道卸货台暂无货箱！在山下商业街西口检查站旁即可装货直运山顶（上限 ${cwStatus.maxBoxes} 箱${cwStatus.powerBoostActive ? ' · ⚡B1电力扩容生效中' : ''}）。`
+      );
+      return;
+    }
+
+    const prevTiers = new Map<string, number>();
+    for (const c of SAFE_HOUSE_CONTAINERS) {
+      prevTiers.set(c.id, gameStore.getContainerFillTier(c.id));
+    }
+
+    const res = gameStore.unboxCablewayCargo();
+    if (res.moved > 0) {
+      sfx.playUnbox();
+      sfx.playPop(4);
+      this.onFloatMsg(floatPos, `🚡 索道卸货！+${res.moved} 件物资自动归仓！`, '#ffe26a');
+      if (res.overflow > 0) {
+        this.onFloatMsg(
+          floatPos.clone().add(new THREE.Vector3(0, 0.48, 0)),
+          `🛒 另有 ${res.overflow} 件已转入推车/暂存`,
+          '#ffdf9e'
+        );
+      }
+
+      if (res.transfers.length > 0) {
+        const origin = new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 0.72, CABLEWAY_HILLTOP_POS.z);
+        this.launchFlying3DItems(origin, res.transfers, prevTiers);
+      }
+
+      this.syncWithStore();
+      gameEvents.emit('cableway-unboxed', { moved: res.moved, overflow: res.overflow });
+      return;
+    }
+
+    if (res.overflow > 0) {
+      sfx.playUnbox();
+      this.onFloatMsg(floatPos, `🚡 货架已满！+${res.overflow} 件转入推车`, '#ffe594');
+      this.syncWithStore();
+      gameEvents.emit('cableway-unboxed', { moved: res.moved, overflow: res.overflow });
+      return;
+    }
+
+    sfx.playPop(1);
+    this.onFloatMsg(floatPos, '📦 货架与推车均已爆仓，请先整理空间！', '#ffb899');
+    gameStore.notifyToast(res.message);
+  }
+
+  private interactWithWatchtower(): void {
+    const floatPos = new THREE.Vector3(ESTATE_BOUNDS.watchtowerX + 0.65, 2.35, ESTATE_BOUNDS.watchtowerZ);
+    if (gameStore.getState().watchtowerClueScannedToday) {
+      sfx.playPop(2);
+      this.onFloatMsg(floatPos, '🔭 今日已完成山谷侦察，明日可再次扫描！', '#b8e8ff');
+      gameStore.notifyToast('🔭 今日已完成山谷侦察，明日可再次扫描！下山进镇按金色提示寻找秘宝吧！');
+      return;
+    }
+
+    const res = gameStore.scanWatchtowerForClue();
+    if (res.ok && res.def) {
+      sfx.playTreasureDiscover();
+      this.onFloatMsg(floatPos, `🔭 望远镜锁定山下秘宝：${res.def.title}！`, '#ffe26a');
+      gameEvents.emit('clue-discovered', {
+        stashId: res.def.id,
+        source: 'watchtower',
+        title: res.def.title,
+        hint: res.def.hint,
+      });
+      return;
+    }
+
+    sfx.playPop(2);
+    this.onFloatMsg(floatPos, `🔭 ${res.message}`, '#ffd98e');
     gameStore.notifyToast(res.message);
   }
 
@@ -4076,6 +4196,12 @@ export class SafeHouseDiorama {
       case 'b1_spring_intake':
         this.interactWithB1SpringIntake();
         break;
+      case 'cableway_landing':
+        this.interactWithCablewayLanding();
+        break;
+      case 'watchtower':
+        this.interactWithWatchtower();
+        break;
       case 'back_garden_preview':
         this.openGardenModal();
         break;
@@ -4138,7 +4264,7 @@ export class SafeHouseDiorama {
         sfx.playMeow();
         break;
       case 'telescope':
-        sfx.playFullChime();
+        // Play treasure chime on fresh valley clue scan, otherwise play cozy telescope chime below
         break;
       case 'swing':
         sfx.playPop(4);
@@ -4164,7 +4290,32 @@ export class SafeHouseDiorama {
     } else if (decorDef.interactive === 'cat_tree') {
       this.onFloatMsg(floatPos, `🐾 橘猫撒欢 +${res.moodGain}%`, '#ffadcb');
     } else if (decorDef.interactive === 'telescope') {
+      if (gameStore.getState().watchtowerClueScannedToday) {
+        sfx.playFullChime();
+        this.onFloatMsg(floatPos, '🔭 今日已完成山谷侦察，明日可再次扫描！', '#b8e8ff');
+        gameStore.notifyToast(
+          res.moodGain > 0
+            ? `${res.msg}（🔭 今日已完成山谷侦察，明日可再次扫描！）`
+            : '🔭 今日已完成山谷侦察，明日可再次扫描！'
+        );
+        return;
+      }
+      const scan = gameStore.scanWatchtowerForClue();
+      if (scan.ok && scan.def) {
+        sfx.playTreasureDiscover();
+        this.onFloatMsg(floatPos, `🔭 望远镜锁定山下秘宝：${scan.def.title}！`, '#ffe26a');
+        gameEvents.emit('clue-discovered', {
+          stashId: scan.def.id,
+          source: 'watchtower',
+          title: scan.def.title,
+          hint: scan.def.hint,
+        });
+        return;
+      }
+      sfx.playFullChime();
       this.onFloatMsg(floatPos, `🔭 露台观景 +${res.moodGain}%`, '#b0e8ff');
+      gameStore.notifyToast(scan.message || res.msg);
+      return;
     } else if (decorDef.interactive === 'swing') {
       this.onFloatMsg(floatPos, `🪑 惬意摇秋千 +${res.moodGain}%`, '#ffdca8');
     } else if (decorDef.interactive === 'tea_table') {
@@ -4556,6 +4707,12 @@ export class SafeHouseDiorama {
         case 'b1_spring_intake':
           this.interactWithB1SpringIntake();
           return true;
+        case 'cableway_landing':
+          this.interactWithCablewayLanding();
+          return true;
+        case 'watchtower':
+          this.interactWithWatchtower();
+          return true;
         case 'back_garden':
         case 'back_garden_preview':
           this.openGardenModal();
@@ -4638,6 +4795,27 @@ export class SafeHouseDiorama {
         className: farmLabelClass,
         clickable: true,
       });
+
+      const cwStatus = gameStore.getCablewayStatus();
+      if (cwStatus.boxesCount > 0) {
+        labels.push({
+          id: 'lbl_cableway_landing',
+          position: new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 1.55, CABLEWAY_HILLTOP_POS.z),
+          text: `🚡 索道到货 ×${cwStatus.boxesCount}箱 [E/点]`,
+          className: 'chip-door',
+          clickable: true,
+        });
+      }
+
+      if (!state.watchtowerClueScannedToday && state.cameraMode === 'follow' && this.playerGroup.position.x < 2) {
+        labels.push({
+          id: 'lbl_watchtower',
+          position: new THREE.Vector3(-17.85, 2.15, -2.2),
+          text: '🔭 哨塔瞭望寻宝 [E]',
+          className: 'chip-door',
+          clickable: true,
+        });
+      }
 
       const springStatus = gameStore.getSpringWaterStatus();
       const canFeedDogFreshFish = springStatus.pondFishStock > 0 && !springStatus.dogFishDigDoneToday;
@@ -5812,7 +5990,10 @@ export class SafeHouseDiorama {
         }
       }
 
-      // 6. Nearest Individual Front Yard Raised Farm Bed (plot_0..plot_5)
+      // 6. Nearest Individual Front Yard Raised Farm Bed (plot_0..plot_5) vs NW Cableway Unload Platform & West Watchtower
+      const distCableway = Math.hypot(p.x - this.cablewayLandingAnchorPos.x, p.z - this.cablewayLandingAnchorPos.z);
+      const distWatchtower = Math.hypot(p.x - this.watchtowerAnchorPos.x, p.z - this.watchtowerAnchorPos.z);
+
       let closestPlotDef = null as (typeof FARM_PLOT_DEFS)[number] | null;
       let closestPlotDist = 1.48;
       for (const def of FARM_PLOT_DEFS) {
@@ -5822,6 +6003,29 @@ export class SafeHouseDiorama {
           closestPlotDef = def;
         }
       }
+
+      // 6A. Front Yard Supply Cableway Unload Platform (-16.9, -5.1, interact radius <= 2.4m)
+      if (distCableway <= 2.4 && (!closestPlotDef || distCableway <= closestPlotDist)) {
+        const cwSt = gameStore.getCablewayStatus();
+        return {
+          hint:
+            cwSt.boxesCount > 0
+              ? `[E / 点击索道卸货台] 拆箱收货（待领 ${cwSt.boxesCount} 箱 · ${cwSt.totalItems} 件物资自动归仓！）`
+              : `[E / 点击索道卸货台] 索道卸货台（在山下检查站旁装货直运山顶 · 上限 ${cwSt.maxBoxes} 箱）`,
+          action: () => this.interactWithCablewayLanding(),
+        };
+      }
+
+      // 6B. West Guard Watchtower (-18.75, -2.2, interact radius <= 2.8m from inside front yard NW path)
+      if (distWatchtower <= 2.8) {
+        return {
+          hint: state.watchtowerClueScannedToday
+            ? '[E / 点击哨塔] 今日已完成山谷侦察，明日可再次通过岗哨望远镜扫描山下秘宝！'
+            : '[E / 点击哨塔] 登上西侧岗哨塔望远镜侦察山谷，锁定 1 处山下商业街秘宝线索！',
+          action: () => this.interactWithWatchtower(),
+        };
+      }
+
       if (closestPlotDef) {
         const plot = state.farmPlots.find((fp) => fp.id === closestPlotDef!.id);
         const crop = plot?.cropId ? FARM_CROP_MAP[plot.cropId] : undefined;
@@ -6174,13 +6378,17 @@ export class SafeHouseDiorama {
     }
     if (nearestDecorSlotId) {
       const slotId = nearestDecorSlotId;
+      const decorId = state.placedDecorations[slotId];
+      const isTelescopeReady = decorId === 'furn_telescope' && !state.watchtowerClueScannedToday;
       return {
-        hint: `[E / 点击] 与【${nearestDecorName}】互动（提升安全屋治愈氛围！）`,
+        hint: isTelescopeReady
+          ? `[E / 点击] 透过【${nearestDecorName}】俯瞰山谷侦察山下秘宝线索！`
+          : `[E / 点击] 与【${nearestDecorName}】互动（提升安全屋治愈氛围！）`,
         action: () =>
           this.handleDecorClick({
             kind: 'decor',
             slotId,
-            decorId: state.placedDecorations[slotId],
+            decorId,
           }),
       };
     }

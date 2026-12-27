@@ -21,7 +21,7 @@ import {
 } from '../data/gear';
 import { DISASTERS, DISASTER_MAP, type WeatherVisualMode } from '../data/disasters';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
-import { SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
+import { CLUE_STASH_MAP, SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
 import {
   getRoomsByFloor,
   isOutdoorRoom,
@@ -290,6 +290,7 @@ export class UIController {
   private elRoomEventNarrative = document.getElementById('room-event-narrative')!;
   private elBtnRoomEventRefuse = document.getElementById('btn-room-event-refuse') as HTMLButtonElement;
   private elBtnRoomEventBarter = document.getElementById('btn-room-event-barter') as HTMLButtonElement;
+  private elBtnRoomEventClue: HTMLButtonElement;
   private elGearModal = document.getElementById('gear-modal')!;
   private elGearStatusLine = document.getElementById('gear-status-line')!;
   private elGearLocationBar = document.getElementById('gear-location-bar')!;
@@ -342,6 +343,18 @@ export class UIController {
   private elDayBannerExtra = document.getElementById('day-banner-extra')!;
 
   constructor() {
+    const existingClueBtn = document.getElementById('btn-room-event-clue') as HTMLButtonElement | null;
+    if (existingClueBtn) {
+      this.elBtnRoomEventClue = existingClueBtn;
+    } else {
+      const clueBtn = document.createElement('button');
+      clueBtn.id = 'btn-room-event-clue';
+      clueBtn.type = 'button';
+      clueBtn.className = 'room-event-btn room-event-btn-clue hidden';
+      this.elBtnRoomEventBarter.parentElement?.appendChild(clueBtn);
+      this.elBtnRoomEventClue = clueBtn;
+    }
+
     this.rebuildNavBarForScene(gameStore.getState().currentScene === 'SafeHouseScene');
     this.buildInspectorTabs();
     this.inspectorTabsBuilt = true;
@@ -379,6 +392,9 @@ export class UIController {
       }
       if (!this.elGardenModal.classList.contains('hidden')) {
         this.renderGardenModal();
+      }
+      if (!this.elRoomEventModal.classList.contains('hidden') && this.activeRoomEventSource === 'radio') {
+        this.syncRoomEventRadioClueButton();
       }
     });
 
@@ -452,6 +468,84 @@ export class UIController {
       }
       if (!this.elCodexModal.classList.contains('hidden')) {
         this.renderCodexModal();
+      }
+    });
+
+    gameEvents.on('cableway-dispatched', ({ boxCount, itemCount }) => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      this.showToast(`🚡 索道速运已发车！${itemCount} 件物资直运山顶（速运仓第 ${boxCount} 箱）`);
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+      if (this.activeContainerId) {
+        this.renderInspector(this.activeContainerId);
+      }
+    });
+
+    gameEvents.on('cableway-unboxed', ({ moved, overflow }) => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      if (moved > 0 && overflow > 0) {
+        this.showToast(`📦 索道卸货完成！${moved} 件物资已自动归仓，另有 ${overflow} 件暂留推车/卸货箱`);
+      } else if (moved > 0) {
+        this.showToast(`📦 索道卸货完成！${moved} 件物资已自动分拣入库！`);
+      } else if (overflow > 0) {
+        this.showToast(`📦 对应货架已满，${overflow} 件索道物资暂留推车/卸货箱内`);
+      }
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+      if (this.activeContainerId) {
+        this.renderInspector(this.activeContainerId);
+      }
+    });
+
+    gameEvents.on('clue-discovered', ({ stashId, source, title, hint }) => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      this.updateDistrictPillHighlights();
+      const def = CLUE_STASH_MAP[stashId];
+      const locLabel = def
+        ? this.getDistrictLocationDisplayName(def.shopId ?? def.locationId)
+        : '🏘️ 十字商业街';
+      const sourceLabel =
+        source === 'radio'
+          ? '📡 短波电台破译'
+          : source === 'watchtower'
+            ? '🔭 哨塔瞭望发现'
+            : source === 'pond_drift'
+              ? '🍾 漂流瓶发现'
+              : '🐕 阿柴刨出';
+      this.showToast(`${sourceLabel}山下秘宝线索【${locLabel}】${title}：${hint}`);
+      if (!this.elRoomEventModal.classList.contains('hidden') && this.activeRoomEventSource === 'radio') {
+        this.syncRoomEventRadioClueButton();
+      }
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+      if (!this.elGardenModal.classList.contains('hidden')) {
+        this.renderGardenModal();
+      }
+    });
+
+    gameEvents.on('clue-claimed', ({ title, rewardSummary }) => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      this.updateDistrictPillHighlights();
+      this.showToast(`🗺️ 山下秘宝到手【${title}】！${rewardSummary}`);
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+    });
+
+    gameEvents.on('game-reset', () => {
+      this.elRoomNavBar.querySelectorAll('.has-clue').forEach((el) => {
+        el.classList.remove('has-clue');
+      });
+      this.updateDistrictPillHighlights();
+      if (this.activeRoomEventSource === 'radio') {
+        this.syncRoomEventRadioClueButton();
       }
     });
 
@@ -832,6 +926,7 @@ export class UIController {
     });
     this.elBtnRoomEventRefuse.addEventListener('click', () => this.handleRoomEventAction('refuse'));
     this.elBtnRoomEventBarter.addEventListener('click', () => this.handleRoomEventAction('barter'));
+    this.elBtnRoomEventClue.addEventListener('click', () => this.handleRadioClueScan());
 
     document.getElementById('btn-close-inspector')!.addEventListener('click', () => this.closeInspector());
 
@@ -1190,6 +1285,11 @@ export class UIController {
         this.renderCombatSkillCooldowns();
       }
       this.rebuildNavBarForScene(inHome);
+      if (!inHome) {
+        this.notifyDistrictActiveClues();
+      }
+    } else if (!inHome) {
+      this.updateDistrictPillHighlights();
     }
 
     // Dynamic scene action bar: swap home actions (R/B) for commercial street combat skills (F/Space/Q)
@@ -1517,6 +1617,7 @@ export class UIController {
       btn.type = 'button';
       btn.className = 'room-nav-pill';
       btn.dataset.shop = loc.id;
+      btn.dataset.baseTitle = loc.title;
       btn.style.setProperty('--room-glow', loc.glowHex);
       btn.title = loc.title;
 
@@ -1527,7 +1628,12 @@ export class UIController {
       const label = document.createElement('span');
       label.textContent = `${loc.icon} ${loc.label}`;
 
-      btn.append(dot, label);
+      const clueTag = document.createElement('span');
+      clueTag.className = 'nav-clue-tag';
+      clueTag.setAttribute('aria-hidden', 'true');
+      clueTag.textContent = '🗺️';
+
+      btn.append(dot, label, clueTag);
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         sfx.playPop(loc.popStep);
@@ -1772,12 +1878,56 @@ export class UIController {
     });
   }
 
+  private getDistrictLocationDisplayName(locId: DistrictLocationId, short = false): string {
+    if (locId === 'plaza') return short ? '🏮夜市广场' : '🏮 老街夜市广场';
+    if (locId === 'home_gate') return short ? '⛰️盘山道口' : '⛰️ 上山盘山道口';
+    if (locId === 'street') return short ? '🏘️商业街' : '🏘️ 十字商业街';
+    const shop = SHOP_MAP[locId];
+    if (!shop) return short ? '🏘️商业街' : '🏘️ 十字商业街';
+    return short ? `${shop.icon}${shop.shortName}` : `${shop.icon} ${shop.name}`;
+  }
+
+  private notifyDistrictActiveClues(): void {
+    const activeClues = gameStore.getActiveTreasureClues();
+    if (activeClues.length === 0) return;
+    const seen = new Set<string>();
+    const targets: string[] = [];
+    for (const { def } of activeClues) {
+      const label = this.getDistrictLocationDisplayName(def.shopId ?? def.locationId, true);
+      if (!seen.has(label)) {
+        seen.add(label);
+        targets.push(label);
+      }
+    }
+    this.showToast(`🗺️ 当前有 ${activeClues.length} 处山下秘宝线索待探索：${targets.join('、')}`);
+  }
+
   private updateDistrictPillHighlights(): void {
     if (!this.elNavDistrictGroup) return;
-    this.elNavDistrictGroup.querySelectorAll('.room-nav-pill').forEach((el) => {
-      const id = (el as HTMLElement).dataset.shop as DistrictLocationId | undefined;
+    const activeClues = gameStore.getActiveTreasureClues();
+    const cluesByLocation = new Map<DistrictLocationId, string[]>();
+    for (const { def } of activeClues) {
+      const targetLoc: DistrictLocationId = def.shopId ?? def.locationId;
+      const list = cluesByLocation.get(targetLoc) ?? [];
+      list.push(`${def.title}（${def.hint}）`);
+      cluesByLocation.set(targetLoc, list);
+    }
+
+    this.elNavDistrictGroup.querySelectorAll<HTMLButtonElement>('.room-nav-pill').forEach((el) => {
+      const id = el.dataset.shop as DistrictLocationId | undefined;
       el.classList.toggle('active', Boolean(id && id === this.activeDistrictFocus));
       el.classList.toggle('current-room', Boolean(id && id === this.currentDistrictLocation));
+
+      const locClues = id ? cluesByLocation.get(id) : undefined;
+      const hasClue = Boolean(locClues && locClues.length > 0);
+      el.classList.toggle('has-clue', hasClue);
+
+      const baseTitle = el.dataset.baseTitle ?? '';
+      if (hasClue && locClues) {
+        el.title = `${baseTitle}\n🗺️ 活跃秘宝线索：${locClues.join('；')}`;
+      } else if (baseTitle) {
+        el.title = baseTitle;
+      }
     });
   }
 
@@ -4054,6 +4204,9 @@ export class UIController {
     this.setActiveRoomPill('overview');
     this.syncModalLockState();
     gameStore.resetGame();
+    this.elRoomNavBar.querySelectorAll('.has-clue').forEach((el) => {
+      el.classList.remove('has-clue');
+    });
     this.syncFloorAndZoneUI('ground', 'yard', true);
     this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
     gameEvents.emit('game-reset');
@@ -4331,6 +4484,7 @@ export class UIController {
       this.elBtnRoomEventBarter.textContent = isDroughtWaterDeal
         ? '💧 断水高溢价易物（1份矿泉水 换 太阳能板+建材包+消炎药！）'
         : '🤝 山顶访客以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+      this.elBtnRoomEventClue.classList.add('hidden');
     } else {
       this.elRoomEventBox.className = 'pixel-modal room-event-modal-box event-radio';
       this.elRoomEventVisual.className = 'room-event-visual visual-radio';
@@ -4369,11 +4523,60 @@ export class UIController {
       this.elBtnRoomEventBarter.textContent = isDroughtWaterDeal
         ? '💧 断水高溢价易物（1份矿泉水 换 太阳能板+建材包+消炎药！）'
         : '📡 电台商队以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+      this.syncRoomEventRadioClueButton();
     }
 
     sfx.playOpenFridge();
     this.elRoomEventModal.classList.remove('hidden');
     this.syncModalLockState();
+  }
+
+  private syncRoomEventRadioClueButton(): void {
+    if (this.activeRoomEventSource !== 'radio') {
+      this.elBtnRoomEventClue.classList.add('hidden');
+      return;
+    }
+    const state = gameStore.getState();
+    const activeClues = gameStore.getActiveTreasureClues();
+    const scannedToday = Boolean(state.radioClueScannedToday);
+
+    this.elBtnRoomEventClue.classList.remove('hidden');
+    this.elBtnRoomEventClue.disabled = scannedToday;
+    this.elBtnRoomEventClue.classList.toggle('is-scanned', scannedToday);
+
+    if (scannedToday) {
+      this.elBtnRoomEventClue.textContent = '📡 破译加密空投频段（今日已破译 · 明日刷新）';
+      this.elBtnRoomEventClue.title = '今日短波加密空投频段已破译，明日换日后可再次解码山下秘宝线索';
+    } else if (activeClues.length >= 3) {
+      this.elBtnRoomEventClue.textContent = `📡 破译加密空投频段（当前活跃线索已达 ${activeClues.length}/3）`;
+      this.elBtnRoomEventClue.title = '当前活跃的山下秘宝线索已满 3 处，请先下山商业街领取后再继续破译';
+    } else {
+      this.elBtnRoomEventClue.textContent = '📡 破译加密空投频段（解锁山下秘宝线索）';
+      this.elBtnRoomEventClue.title = '破译避难所加密短波空投坐标，解锁 1 处山下十字商业街金色秘宝线索（每日 1 次 · +3% 心情）';
+    }
+  }
+
+  private handleRadioClueScan(): void {
+    if (this.activeRoomEventSource !== 'radio') return;
+    const res = gameStore.scanRadioForClue();
+    if (res.ok && res.def) {
+      sfx.playTreasureDiscover();
+      gameEvents.emit('clue-discovered', {
+        stashId: res.def.id,
+        source: 'radio',
+        title: res.def.title,
+        hint: res.def.hint,
+      });
+      this.syncRoomEventRadioClueButton();
+    } else if (res.ok) {
+      sfx.playTreasureDiscover();
+      this.showToast(res.message);
+      this.syncRoomEventRadioClueButton();
+    } else {
+      sfx.playBonk();
+      this.showToast(res.message);
+      this.syncRoomEventRadioClueButton();
+    }
   }
 
   private closeRoomEventModal(): void {
@@ -4405,6 +4608,9 @@ export class UIController {
     const farmSum = gameStore.getFarmSummary();
     const gardenSum = gameStore.getGardenSummary();
     const spring = gameStore.getSpringWaterStatus();
+    const cw = gameStore.getCablewayStatus();
+    const activeClues = gameStore.getActiveTreasureClues();
+    const inHome = state.currentScene === 'SafeHouseScene';
     const outdoorSlots = DECOR_SLOTS.filter((s) => Boolean(s.outdoor));
     const outdoorPlaced = outdoorSlots.filter((s) => Boolean(state.placedDecorations[s.id])).length;
 
@@ -4445,10 +4651,39 @@ export class UIController {
           </div>`
         : '';
 
+    const powerBoostBadgeHtml = cw.powerBoostActive
+      ? `<span class="codex-m2-tag is-power" title="B1 电力储备 ≥8 天，索道速运仓已自动扩容至 9 箱！">⚡ B1电力扩容9箱</span>`
+      : '';
+    const cablewayDescText =
+      cw.boxesCount > 0
+        ? inHome
+          ? '已送达山顶前院索道卸货台，可一键自动分拣入库！'
+          : '已送达山顶前院卸货台 · 返回安全屋即可一键收货入库'
+        : cw.powerBoostActive
+          ? '山下 NW 索道装货台装车直运山顶（已激活 B1 电力 9 箱扩容）'
+          : '山下 NW 索道装货台装车直运山顶（B1 电力 ≥8 天自动扩容至 9 箱）';
+    const cablewayUnboxBtnHtml =
+      cw.boxesCount > 0 && inHome
+        ? `<button id="btn-codex-unbox-cableway" type="button" class="px-btn px-btn-gold px-btn-sm codex-unbox-btn">📦 一键收货入库</button>`
+        : '';
+
+    const clueListHtml =
+      activeClues.length > 0
+        ? `<ul class="codex-clue-list">${activeClues
+            .map(({ def }) => {
+              const locLabel = this.getDistrictLocationDisplayName(def.shopId ?? def.locationId, true);
+              return `<li class="codex-clue-item" title="${this.escapeAttr(`${locLabel} · ${def.title}：${def.hint}`)}">
+                <span class="codex-clue-loc">${this.escapeHtml(locLabel)}</span>
+                <span class="codex-clue-body"><strong>${this.escapeHtml(def.title)}</strong> · ${this.escapeHtml(def.hint)}</span>
+              </li>`;
+            })
+            .join('')}</ul>`
+        : `<div class="codex-m2-empty">暂无活跃线索 · 可通过后院漂流瓶、前院哨塔/2F望远镜、1F短波电台或喂阿柴鲜鱼破译解锁！</div>`;
+
     estateBanner.innerHTML = `
       <div class="codex-estate-head">
         <span class="codex-estate-title">🏡 山顶庄园庭院进度</span>
-        <span class="codex-estate-note">菜地自给 · 柴犬护门 · 山泉活水 · 园林盆栽 · 庭院装潢</span>
+        <span class="codex-estate-note">菜地自给 · 柴犬护门 · 山泉活水 · 索道速运 · 山下秘宝</span>
       </div>
       <div class="codex-estate-pills">
         <div
@@ -4507,7 +4742,44 @@ export class UIController {
           <span class="codex-estate-pill-meta">${outdoorMetaText}</span>
         </div>
       </div>
+      <div class="codex-m2-grid">
+        <div class="codex-m2-card codex-cableway-card${cw.boxesCount > 0 || cw.powerBoostActive ? ' is-active' : ''}">
+          <div class="codex-m2-head">
+            <span class="codex-m2-title">🚡 索道速运仓</span>
+            <div class="codex-m2-badges">
+              <span class="codex-m2-count${cw.boxesCount > 0 ? ' is-loaded' : ''}">${cw.boxesCount}/${cw.maxBoxes} 箱 (${cw.totalItems}件)</span>
+              ${powerBoostBadgeHtml}
+            </div>
+          </div>
+          <div class="codex-m2-footer">
+            <span class="codex-m2-desc">${cablewayDescText}</span>
+            ${cablewayUnboxBtnHtml}
+          </div>
+        </div>
+        <div class="codex-m2-card codex-clues-card${activeClues.length > 0 ? ' is-active' : ''}">
+          <div class="codex-m2-head">
+            <span class="codex-m2-title">🗺️ 山下秘宝线索</span>
+            <span class="codex-m2-count${activeClues.length > 0 ? ' is-clues' : ''}">活跃 ${cw.activeCluesCount} / 累计找到 ${cw.claimedCluesTotal}</span>
+          </div>
+          ${clueListHtml}
+        </div>
+      </div>
     `;
+
+    estateBanner.querySelector('#btn-codex-unbox-cableway')?.addEventListener('click', () => {
+      const res = gameStore.unboxCablewayCargo();
+      if (res.ok && (res.moved > 0 || res.overflow > 0)) {
+        sfx.playUnbox();
+        if (res.moved > 0) {
+          sfx.playPop(4);
+        }
+        gameEvents.emit('cableway-unboxed', { moved: res.moved, overflow: res.overflow });
+      } else {
+        sfx.playBonk();
+        this.showToast(res.message);
+      }
+    });
+
     this.elCodexGrid.appendChild(estateBanner);
 
     for (const item of ITEMS) {

@@ -1062,6 +1062,49 @@ kbd {
   box-shadow: 0 2px 0 #3f9977;
 }
 
+.nav-clue-tag {
+  display: none;
+  align-items: center;
+  font-size: 9.5px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.room-nav-pill.has-clue {
+  border-color: #d9a528;
+  background: #fdf0bf;
+  color: #463008;
+  box-shadow: 0 2px 0 #c99622;
+}
+
+.room-nav-pill.has-clue:hover {
+  background: #fce69c;
+  border-color: #c99622;
+  color: #352305;
+}
+
+.room-nav-pill.has-clue.current-room {
+  background: #f9df86;
+  border-color: #cc9820;
+  color: #352305;
+  box-shadow: 0 2px 0 #b88518;
+}
+
+.room-nav-pill.has-clue.active {
+  background: var(--butter);
+  border-color: #c99622;
+  color: var(--butter-ink);
+  box-shadow: 0 2px 0 var(--butter-lip);
+}
+
+.room-nav-pill.has-clue .nav-clue-tag {
+  display: inline-flex;
+}
+
+.room-nav-bar.is-district .room-nav-pill.has-clue .room-glow-dot {
+  display: none;
+}
+
 .room-glow-dot {
   width: 7px;
   height: 7px;
@@ -2818,6 +2861,170 @@ kbd {
   color: color-mix(in srgb, var(--estate-accent) 46%, #242b35);
 }
 
+.codex-m2-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.codex-m2-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-pill);
+  border: 1.5px solid #dce6e0;
+  min-width: 0;
+}
+
+.codex-cableway-card.is-active {
+  background: #f2faf6;
+  border-color: #7cc9a8;
+  box-shadow: 0 2px 0 #66b292;
+}
+
+.codex-clues-card.is-active {
+  background: #fef8e4;
+  border-color: #dfb446;
+  box-shadow: 0 2px 0 #cca033;
+}
+
+.codex-m2-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.codex-m2-title {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.codex-m2-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.codex-m2-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+  background: var(--surface-sub);
+  border: 1px solid var(--border-matte);
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.codex-m2-count.is-loaded {
+  background: #dff5eb;
+  border-color: #7cc9a9;
+  color: #144432;
+}
+
+.codex-m2-count.is-clues {
+  background: #fceaa8;
+  border-color: #d9a72c;
+  color: #473007;
+}
+
+.codex-m2-tag.is-power {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  background: #e3f2fc;
+  border: 1px solid #8ec2e6;
+  color: #154261;
+  white-space: nowrap;
+}
+
+.codex-m2-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.codex-m2-desc {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.42;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 140px;
+}
+
+.codex-unbox-btn {
+  flex-shrink: 0;
+  padding: 3.5px 10px;
+  font-size: 11px;
+}
+
+.codex-clue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.codex-clue-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 9px;
+  background: var(--surface-pill);
+  border: 1px solid #ead8a0;
+  font-size: 10.5px;
+  line-height: 1.38;
+}
+
+.codex-clue-loc {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fceab0;
+  border: 1px solid #dfb23c;
+  color: #4a3107;
+  font-size: 10px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.codex-clue-body {
+  color: #4a3d26;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.codex-clue-body strong {
+  color: #2b2110;
+  font-weight: 900;
+}
+
+.codex-m2-empty {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.42;
+  color: var(--text-muted);
+}
+
 .codex-card {
   display: flex;
   flex-direction: column;
@@ -3039,6 +3246,42 @@ kbd {
 .room-event-btn-barter.drought-deal:hover {
   background: #77d4b0;
   box-shadow: 0 4px 0 var(--mint-lip);
+}
+
+.room-event-btn.hidden {
+  display: none;
+}
+
+.room-event-btn:disabled {
+  cursor: not-allowed;
+  transform: none;
+}
+
+.room-event-btn-clue {
+  background: linear-gradient(96deg, #d8f4e8 0%, #fae8ad 100%);
+  border: 1.5px solid #bfa13b;
+  color: #24331d;
+  box-shadow: 0 3px 0 #ab8b2a;
+}
+
+.room-event-btn-clue:hover:not(:disabled) {
+  background: linear-gradient(96deg, #e2f8ee 0%, #fceeb9 100%);
+  border-color: #b0912e;
+  box-shadow: 0 4px 0 #ab8b2a;
+}
+
+.room-event-btn-clue:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #ab8b2a;
+}
+
+.room-event-btn-clue:disabled,
+.room-event-btn-clue.is-scanned {
+  background: var(--surface-sub);
+  border-color: var(--border-matte);
+  color: var(--text-muted);
+  box-shadow: 0 2px 0 var(--border-lip);
+  opacity: 0.72;
 }
 
 /* ==================== Meteorological Station & Disaster Certification Modal ==================== */
@@ -5816,6 +6059,10 @@ body.modal-open .toast-stack {
     gap: 2.5px;
   }
 
+  .room-nav-bar.is-district .nav-clue-tag {
+    font-size: 9px;
+  }
+
   .inspector-panel {
     top: 50px;
     right: 10px;
@@ -5890,6 +6137,10 @@ body.modal-open .toast-stack {
   .pond-catch-list,
   .codex-estate-pills {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .codex-m2-grid {
+    grid-template-columns: 1fr;
   }
 }
 
