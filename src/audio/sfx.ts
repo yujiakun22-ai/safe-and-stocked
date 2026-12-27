@@ -1681,6 +1681,198 @@ class CozyAudioEngine {
       bellOsc.stop(start + tail + 0.03);
     });
   }
+
+  public playWaterSluice(opening = true): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Crisp brass valve wheel detent clicks (paired metallic turn + soft housing thump)
+    const wheelClicks = opening
+      ? [
+          { offset: 0, f0: 840, f1: 1320, vol: 0.095 },
+          { offset: 0.062, f0: 1080, f1: 1580, vol: 0.085 },
+        ]
+      : [
+          { offset: 0, f0: 1280, f1: 760, vol: 0.095 },
+          { offset: 0.058, f0: 940, f1: 520, vol: 0.082 },
+        ];
+    wheelClicks.forEach((click) => {
+      const start = now + click.offset;
+      const brass = ctx.createOscillator();
+      const brassGain = ctx.createGain();
+      brass.type = 'triangle';
+      brass.frequency.setValueAtTime(click.f0, start);
+      brass.frequency.exponentialRampToValueAtTime(click.f1, start + 0.036);
+      brassGain.gain.setValueAtTime(0.001, start);
+      brassGain.gain.linearRampToValueAtTime(click.vol, start + 0.004);
+      brassGain.gain.exponentialRampToValueAtTime(0.001, start + 0.052);
+      brass.connect(brassGain);
+      brassGain.connect(out);
+      brass.start(start);
+      brass.stop(start + 0.06);
+
+      const ping = ctx.createOscillator();
+      const pingGain = ctx.createGain();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(click.f1 * 1.45, start);
+      pingGain.gain.setValueAtTime(0.001, start);
+      pingGain.gain.linearRampToValueAtTime(click.vol * 0.42, start + 0.003);
+      pingGain.gain.exponentialRampToValueAtTime(0.001, start + 0.068);
+      ping.connect(pingGain);
+      pingGain.connect(out);
+      ping.start(start);
+      ping.stop(start + 0.075);
+    });
+
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(opening ? 175 : 150, now);
+    thump.frequency.exponentialRampToValueAtTime(82, now + 0.055);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.085, now + 0.006);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    thump.connect(thumpGain);
+    thumpGain.connect(out);
+    thump.start(now);
+    thump.stop(now + 0.07);
+
+    // 2. Soft rushing mountain-spring water bandpass noise
+    const waterStart = now + 0.045;
+    const waterDur = opening ? 0.52 : 0.34;
+    const waterNoise = ctx.createBufferSource();
+    waterNoise.buffer = this.getNoiseBuffer(ctx);
+    waterNoise.loop = true;
+
+    const waterBp = ctx.createBiquadFilter();
+    waterBp.type = 'bandpass';
+    waterBp.Q.setValueAtTime(opening ? 1.55 : 1.9, waterStart);
+    if (opening) {
+      waterBp.frequency.setValueAtTime(520, waterStart);
+      waterBp.frequency.exponentialRampToValueAtTime(1680, waterStart + 0.19);
+      waterBp.frequency.exponentialRampToValueAtTime(1120, waterStart + waterDur);
+    } else {
+      waterBp.frequency.setValueAtTime(1380, waterStart);
+      waterBp.frequency.exponentialRampToValueAtTime(420, waterStart + waterDur);
+    }
+
+    const waterGain = ctx.createGain();
+    waterGain.gain.setValueAtTime(0.0008, waterStart);
+    waterGain.gain.linearRampToValueAtTime(opening ? 0.115 : 0.08, waterStart + (opening ? 0.11 : 0.045));
+    waterGain.gain.linearRampToValueAtTime(opening ? 0.082 : 0.032, waterStart + waterDur * 0.65);
+    waterGain.gain.exponentialRampToValueAtTime(0.0008, waterStart + waterDur);
+
+    waterNoise.connect(waterBp);
+    waterBp.connect(waterGain);
+    waterGain.connect(out);
+    waterNoise.start(waterStart, Math.random() * 0.35);
+    waterNoise.stop(waterStart + waterDur + 0.04);
+
+    // 3. Sparkling clear mountain-spring droplets when opening the sluice
+    if (opening) {
+      [
+        { offset: 0.16, f0: 660, f1: 1260, dur: 0.068, vol: 0.062 },
+        { offset: 0.27, f0: 880, f1: 1640, dur: 0.062, vol: 0.056 },
+      ].forEach((drop) => {
+        const start = now + drop.offset;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(drop.f0, start);
+        osc.frequency.exponentialRampToValueAtTime(drop.f1, start + drop.dur * 0.85);
+        gain.gain.setValueAtTime(0.0008, start);
+        gain.gain.linearRampToValueAtTime(drop.vol, start + 0.009);
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + drop.dur);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(start);
+        osc.stop(start + drop.dur + 0.015);
+      });
+    }
+  }
+
+  public playTreasureDiscover(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Cozy clay-bottle uncork / earth-dig pop onset
+    const pop = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    pop.type = 'sine';
+    pop.frequency.setValueAtTime(310, now);
+    pop.frequency.exponentialRampToValueAtTime(680, now + 0.042);
+    popGain.gain.setValueAtTime(0.001, now);
+    popGain.gain.linearRampToValueAtTime(0.078, now + 0.008);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
+    pop.connect(popGain);
+    popGain.connect(out);
+    pop.start(now);
+    pop.stop(now + 0.065);
+
+    // 2. Warm sparkling ascending Nintendo clay chime (C5 -> E5 -> G5 -> B5 -> D6 -> G6)
+    const warmFilter = ctx.createBiquadFilter();
+    warmFilter.type = 'lowpass';
+    warmFilter.frequency.setValueAtTime(4600, now);
+    warmFilter.connect(out);
+
+    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+    notes.forEach((freq, idx) => {
+      const start = now + 0.042 + idx * 0.056;
+      const isCrown = idx === notes.length - 1;
+      const tail = isCrown ? 0.56 : 0.28;
+
+      // Matte clay marimba fundamental
+      const clay = ctx.createOscillator();
+      const clayGain = ctx.createGain();
+      clay.type = 'triangle';
+      clay.frequency.setValueAtTime(freq * 1.012, start);
+      clay.frequency.exponentialRampToValueAtTime(freq, start + 0.014);
+
+      clayGain.gain.setValueAtTime(0.0008, start);
+      clayGain.gain.linearRampToValueAtTime(isCrown ? 0.12 : 0.095, start + 0.009);
+      clayGain.gain.exponentialRampToValueAtTime(0.0008, start + tail);
+
+      clay.connect(clayGain);
+      clayGain.connect(warmFilter);
+      clay.start(start);
+      clay.stop(start + tail + 0.025);
+
+      // Warm celesta octave sparkle
+      const shimmer = ctx.createOscillator();
+      const shimmerGain = ctx.createGain();
+      shimmer.type = 'sine';
+      shimmer.frequency.setValueAtTime(freq * 2, start);
+
+      shimmerGain.gain.setValueAtTime(0.0008, start);
+      shimmerGain.gain.linearRampToValueAtTime(isCrown ? 0.052 : 0.034, start + 0.007);
+      shimmerGain.gain.exponentialRampToValueAtTime(0.0008, start + tail * 0.85);
+
+      shimmer.connect(shimmerGain);
+      shimmerGain.connect(warmFilter);
+      shimmer.start(start);
+      shimmer.stop(start + tail * 0.9);
+    });
+
+    // Warm supportive harmonic bloom under the crowning G6 (C6 + E6)
+    [1046.5, 1318.51].forEach((freq) => {
+      const chordStart = now + 0.042 + (notes.length - 1) * 0.056 + 0.012;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, chordStart);
+      g.gain.setValueAtTime(0.0008, chordStart);
+      g.gain.linearRampToValueAtTime(0.044, chordStart + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0008, chordStart + 0.5);
+      osc.connect(g);
+      g.connect(warmFilter);
+      osc.start(chordStart);
+      osc.stop(chordStart + 0.54);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();

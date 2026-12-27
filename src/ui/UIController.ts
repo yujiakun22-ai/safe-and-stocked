@@ -19,7 +19,7 @@ import {
   WEAPON_MAP,
   WEAPONS,
 } from '../data/gear';
-import { DISASTERS, DISASTER_MAP } from '../data/disasters';
+import { DISASTERS, DISASTER_MAP, type WeatherVisualMode } from '../data/disasters';
 import { CATEGORY_LABELS, ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items';
 import { SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } from '../data/locations';
 import {
@@ -137,6 +137,20 @@ const POND_CATCH_SHORT_NAMES: Record<PondCatchId, string> = {
   rainbow_trout: '彩虹鳟',
   golden_koi: '锦鲤',
   drift_bottle: '漂流瓶',
+  frost_char: '红点鲑',
+  glow_loach: '荧光鳅',
+  amber_crab: '琥珀蟹',
+  moss_turtle: '翠甲龟',
+};
+
+const DISTRICT_WEATHER_BADGES: Record<WeatherVisualMode, string> = {
+  blizzard: '❄️ 暴雪山下十字商业街',
+  blackout: '🌑 停电暮色十字商业街',
+  blood_moon: '🩸 红月警戒十字商业街',
+  acid_rain: '☣️ 酸雨山下十字商业街',
+  drought: '☀️ 干旱山下十字商业街',
+  rain_calm: '🌧️ 雨夜山下十字商业街',
+  clear_pre: '☀️ 晴朗山下十字商业街',
 };
 
 const QUALITY_CYCLE: GraphicsQuality[] = ['balanced', 'low', 'ultra'];
@@ -410,6 +424,37 @@ export class UIController {
       this.updateFishingPromptPill(phase, caughtToday, limit);
     });
 
+    gameEvents.on('spring-water-changed', () => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      if (!this.elGardenModal.classList.contains('hidden')) {
+        this.renderGardenModal();
+      }
+      if (!this.elFarmModal.classList.contains('hidden')) {
+        this.renderFarmModal();
+      }
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+      if (!this.elWeatherModal.classList.contains('hidden')) {
+        this.renderWeatherModal();
+      }
+    });
+
+    gameEvents.on('dog-fish-dig', () => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      if (!this.elFarmModal.classList.contains('hidden')) {
+        this.renderFarmModal();
+      }
+      if (!this.elGardenModal.classList.contains('hidden')) {
+        this.renderGardenModal();
+      }
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+    });
+
     gameEvents.on('combat-hud-state', (hudState) => {
       this.combatHudState = hudState;
       this.renderCombatSkillCooldowns();
@@ -577,6 +622,18 @@ export class UIController {
       return `<img class="thumb-3d" src="${url}" alt="${alt}" />`;
     }
     return `<div class="thumb-placeholder" aria-label="${alt}" title="${alt}"><span>${fallbackIcon}</span></div>`;
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private escapeAttr(text: string): string {
+    return this.escapeHtml(text).replace(/'/g, '&#39;');
   }
 
   private bindEvents(): void {
@@ -983,9 +1040,11 @@ export class UIController {
       }
     }
 
+    const weatherMode = gameStore.getWeatherVisualMode();
+    const weatherBadge = DISTRICT_WEATHER_BADGES[weatherMode] ?? '🏘️ 山下十字商业街';
     this.elSceneBadge.textContent = isApoc
-      ? '🌧️ 雨夜山下十字商业街（7大商铺·零元购）'
-      : '🏘️ 山下十字商业街（7大商铺·夜市广场）';
+      ? `${weatherBadge}（7大商铺·零元购）`
+      : `${weatherBadge}（7大商铺·夜市广场）`;
   }
 
   private syncQualityButton(quality: GraphicsQuality): void {
@@ -1065,6 +1124,14 @@ export class UIController {
 
     this.elStatPower.textContent = `${metrics.powerDays.toFixed(1)}天`;
     this.elStatWater.textContent = `${metrics.waterDays.toFixed(1)}天`;
+    const springStatus = gameStore.getSpringWaterStatus();
+    if (this.elStatWater.parentElement) {
+      this.elStatWater.parentElement.title = springStatus.sluiceOpen
+        ? `安全屋净水与饮品储备（含山泉活水循环 +${springStatus.bonusWaterDays.toFixed(1)} 天${
+            springStatus.maintainedToday ? '·满压' : ''
+          }）`
+        : '安全屋净水与饮品储备（山泉闸门已关闭，可前往后院开闸恢复活水加持）';
+    }
     this.elStatMood.textContent = `${state.mood}%`;
 
     this.elStatCozy.textContent = `${metrics.cozyScore}`;
@@ -2827,6 +2894,7 @@ export class UIController {
     const isApoc = state.phase === 'apocalypse';
     const weather = gameStore.getWeatherVisualMode();
     const summary = gameStore.getFarmSummary();
+    const spring = gameStore.getSpringWaterStatus();
     const selectedCrop = FARM_CROP_MAP[this.selectedCropId] ?? FARM_CROPS[0];
 
     this.elFarmStatusLine.textContent = `已种 ${summary.plantedCount}/6 块 · ✨ 可采摘 ${summary.ripeCount} 块 · 💧 待浇水 ${summary.dryCount} 块 · ${
@@ -2856,6 +2924,11 @@ export class UIController {
     }
 
     const severeWeatherOpen = !state.farmCanopyClosed && (weather === 'blizzard' || weather === 'acid_rain');
+    const springDewBadgeHtml = spring.sluiceOpen
+      ? `<div class="farm-spring-dew-badge${spring.maintainedToday ? ' is-full' : ''}" title="北崖山泉渡槽引水至前院雨水桶：每日自动晨露浇灌 ${spring.autoWaterPlots} 块未浇水菜畦${
+          spring.maintainedToday ? '（满压活水额外促生）' : '（前往后院疏通闸轮可升级至 6 块满压自灌）'
+        }">💧 山泉晨露自灌中 (每日自动浇灌 ${spring.autoWaterPlots} 块)</div>`
+      : '';
 
     // 2. Seed Selector Cards HTML
     const seedsHtml = FARM_CROPS.map((crop) => {
@@ -3033,10 +3106,29 @@ export class UIController {
     const dogGuardStatusHtml = state.dogFedToday
       ? '<span class="farm-dog-chip is-buff">🛡️ 看家护门减伤 50% Buff 生效中</span>'
       : '<span class="farm-dog-chip">🥣 未加餐 · 喂食激活今夜护门减伤 50%</span>';
+    const dogFishChipHtml = spring.dogFishDigDoneToday
+      ? '<span class="farm-dog-chip is-fish-done">🐟 今日已吃山泉鲜鱼·寻宝完成</span>'
+      : spring.pondFishStock > 0
+        ? `<span class="farm-dog-chip is-fish-ready">🐟 后院鲜鱼库存 ×${spring.pondFishStock}（可喂食寻宝）</span>`
+        : '';
+    const dogFishBtnHtml =
+      spring.pondFishStock > 0 && !spring.dogFishDigDoneToday
+        ? `<button
+            id="btn-dog-feed-fish"
+            type="button"
+            class="px-btn px-btn-gold px-btn-sm farm-btn-dog-fish"
+            title="消耗 1 尾后院山泉鲜鱼（当前库存 ×${spring.pondFishStock}）喂给阿柴，+10%心情并触发开心刨土寻宝！"
+          >
+            🐟 喂阿柴山泉鲜鱼（刨土寻宝）
+          </button>`
+        : '';
 
     this.elFarmModalBody.innerHTML = `
       <div class="farm-toolbar">
-        <div class="farm-weather-badge is-${weatherTone}">${weatherHintText}</div>
+        <div class="farm-toolbar-badges">
+          <div class="farm-weather-badge is-${weatherTone}">${weatherHintText}</div>
+          ${springDewBadgeHtml}
+        </div>
         <div class="farm-toolbar-actions">
           <button
             id="btn-farm-water-all"
@@ -3091,10 +3183,12 @@ export class UIController {
             <div class="farm-dog-chips">
               ${dogPetStatusHtml}
               ${dogGuardStatusHtml}
+              ${dogFishChipHtml}
             </div>
           </div>
         </div>
         <div class="farm-dog-actions">
+          ${dogFishBtnHtml}
           <button
             id="btn-dog-pet"
             type="button"
@@ -3226,6 +3320,17 @@ export class UIController {
       }
       this.showToast(res.msg);
     });
+
+    this.elFarmModalBody.querySelector('#btn-dog-feed-fish')?.addEventListener('click', () => {
+      const res = gameStore.feedDogFreshFish();
+      if (res.ok) {
+        sfx.playTreasureDiscover();
+        gameEvents.emit('dog-fish-dig', { rewardText: res.rewardText ?? res.message });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.message);
+    });
   }
 
   private updateFishingPromptPill(
@@ -3259,9 +3364,15 @@ export class UIController {
     if (this.navSceneMode !== 'SafeHouseScene') return;
     const state = gameStore.getState();
     const summary = gameStore.getGardenSummary();
+    const spring = gameStore.getSpringWaterStatus();
     const fishRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
     const hasBloom = summary.cozyBonus > 0;
     const isYardMode = this.activeFloor === 'ground' && this.activeZone === 'yard';
+    const springHint = spring.sluiceOpen
+      ? `山泉活水 +${spring.bonusWaterDays.toFixed(1)}天${
+          spring.driftKind && !spring.driftClaimedToday ? ' · 有漂流宝物待捞！' : ''
+        }`
+      : '山泉闸门已关闭';
 
     const yardGardenPill = this.elNavRoomsGroup?.querySelector<HTMLButtonElement>(
       '.room-nav-pill[data-room="back_yard"]'
@@ -3276,7 +3387,7 @@ export class UIController {
             : '🎋 后院池塘';
       }
       yardGardenPill.classList.toggle('has-bloom', hasBloom);
-      yardGardenPill.title = `🎋 山顶后院园林 — 盛放 ${summary.bloomingCount}/6 处（常驻 +${summary.cozyBonus} 温馨度 · 待照料 ${summary.dryCount} 处）· 山泉垂钓今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次，点击打开后院盆栽与垂钓档案`;
+      yardGardenPill.title = `🎋 山顶后院园林 — ${springHint} · 盛放 ${summary.bloomingCount}/6 处（常驻 +${summary.cozyBonus} 温馨度 · 待照料 ${summary.dryCount} 处）· 山泉垂钓今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次`;
     }
 
     const backZonePill = this.elRoomNavBar.querySelector<HTMLButtonElement>(
@@ -3327,11 +3438,151 @@ export class UIController {
     const isApoc = state.phase === 'apocalypse';
     const weather = gameStore.getWeatherVisualMode();
     const summary = gameStore.getGardenSummary();
+    const spring = gameStore.getSpringWaterStatus();
     const selectedSp = GARDEN_SPECIES_MAP[this.selectedGardenSpeciesId] ?? GARDEN_SPECIES[0];
     const fishRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
     const hasBloomingNightOrchid = state.gardenSlots.some(
       (s) => s.speciesId === 'moon_orchid' && s.stage >= 3
     );
+
+    const flowStateText = !spring.sluiceOpen
+      ? '闸门已关闭'
+      : spring.maintainedToday
+        ? '活水满压运行'
+        : '活水运行中';
+    const flowStateClass = !spring.sluiceOpen ? 'is-closed' : spring.maintainedToday ? 'is-max' : 'is-open';
+    const biteBoostPct = Math.max(0, Math.round((1 - spring.fishBiteSpeedMult) * 100));
+    const hasDrift = Boolean(spring.driftKind && !spring.driftClaimedToday);
+    const driftKindLabel = spring.driftKind === 'crate' ? '防水漂流补给箱' : '山谷瀑布漂流瓶';
+    const latestClue =
+      spring.discoveredClueNotes.length > 0
+        ? spring.discoveredClueNotes[spring.discoveredClueNotes.length - 1]
+        : null;
+    const allCluesTitle = spring.discoveredClueNotes.map((note, idx) => `${idx + 1}. ${note}`).join('\n');
+
+    const maintainBtnHtml =
+      spring.sluiceOpen && !spring.maintainedToday
+        ? `<button
+            id="btn-spring-maintain"
+            type="button"
+            class="px-btn px-btn-sm spring-btn-maintain"
+            title="清理北崖引泉闸轮青苔与落叶：立即 +4% 心情，并将山泉水压升至满压（B1净水 +3.5天 / 前院 6 块自灌 / 每日注水 +2 桶）"
+          >
+            🔧 疏通山泉闸轮 (+4%心情·满压)
+          </button>`
+        : spring.sluiceOpen
+          ? `<button
+              id="btn-spring-maintain"
+              type="button"
+              class="px-btn px-btn-sm shop-btn-owned"
+              disabled
+              title="今日已完成闸轮疏通，山泉活水循环正处于满压运行状态"
+            >
+              ✓ 闸轮已疏通·满压中
+            </button>`
+          : '';
+
+    const driftBtnHtml = hasDrift
+      ? `<button
+          id="btn-spring-drift"
+          type="button"
+          class="px-btn px-btn-gold px-btn-sm spring-btn-drift-ready"
+          title="顺着西北峡谷瀑布冲入后院池塘的【${driftKindLabel}】正漂浮在水面！立即打捞领取补给与山下探索线索"
+        >
+          🍾 打捞漂流宝物
+        </button>`
+      : `<button
+          id="btn-spring-drift"
+          type="button"
+          class="px-btn px-btn-sm spring-btn-drift-idle"
+          disabled
+          title="${
+            spring.driftClaimedToday
+              ? '今日瀑布漂流宝物已打捞完毕，明日换日将随活水刷新'
+              : '保持山泉闸门开启，每日有高概率顺瀑布漂来漂流瓶或防水补给箱'
+          }"
+        >
+          ${spring.driftClaimedToday ? '✓ 今日漂流物已打捞' : '🌊 静候漂流宝物'}
+        </button>`;
+
+    const clueNoteHtml = latestClue
+      ? `<div class="spring-clue-note" title="${this.escapeAttr(
+          `已收集山谷探索线索（共 ${spring.discoveredClueNotes.length} 条）：\n${allCluesTitle}`
+        )}">
+          <span class="spring-clue-badge">🗺️ 山谷线索 (${spring.discoveredClueNotes.length})</span>
+          <span class="spring-clue-text">${this.escapeHtml(latestClue)}</span>
+        </div>`
+      : '';
+
+    const springCardHtml = `
+      <section class="spring-synergy-card ${flowStateClass}" aria-label="山泉活水大循环联动总览">
+        <div class="spring-synergy-head">
+          <div class="spring-synergy-title-row">
+            <span class="spring-synergy-title">💧 山泉活水大循环（瀑布 ↔ 池塘 ↔ 前院 ↔ B1净水）</span>
+            <span class="spring-flow-pill ${flowStateClass}">${flowStateText}</span>
+          </div>
+          <div class="spring-actions-row">
+            ${maintainBtnHtml}
+            <button
+              id="btn-spring-toggle"
+              type="button"
+              class="px-btn px-btn-sm spring-btn-toggle${spring.sluiceOpen ? '' : ' is-reopen'}"
+              title="${
+                spring.sluiceOpen
+                  ? '关闭北崖山泉引水闸门（将暂停 B1 净水加成与晨露自灌）'
+                  : '重新开启北崖山泉引水闸门，恢复全庄园瀑布活水循环'
+              }"
+            >
+              ${spring.sluiceOpen ? '🚰 关闸' : '🚰 开闸'}
+            </button>
+            ${driftBtnHtml}
+          </div>
+        </div>
+        <div class="spring-bonus-row">
+          <span
+            class="spring-bonus-pill${spring.sluiceOpen ? ' is-on' : ''}"
+            title="山泉直供 B1 净水机房，每日换日自动补给 +${spring.dailyWaterJugFill} 桶大桶水${
+              spring.b1FilterFlushedToday ? '（今日 B1 滤芯已冲洗）' : '（前往 B1 机房冲洗滤芯还可额外 +1 桶水）'
+            }"
+          >
+            🚰 B1 净水 +${spring.bonusWaterDays.toFixed(1)}天
+          </span>
+          <span
+            class="spring-bonus-pill${spring.autoWaterPlots > 0 ? ' is-on' : ''}"
+            title="北崖渡槽分流至前院雨水桶，每日换日自动晨露浇灌 ${spring.autoWaterPlots} 块未浇水菜畦"
+          >
+            🌱 前院晨露自灌 ${spring.autoWaterPlots}块
+          </span>
+          <span
+            class="spring-bonus-pill${spring.autoWaterGardens > 0 ? ' is-on' : ''}"
+            title="后院阶梯叠水雾气每日自动润泽 ${spring.autoWaterGardens} 处待浇水盆栽"
+          >
+            🪴 盆栽润泽 ${spring.autoWaterGardens}处
+          </span>
+          <span
+            class="spring-bonus-pill${biteBoostPct > 0 ? ' is-on' : ''}"
+            title="活水高溶氧令山泉鱼儿更活跃：咬钩提速 ${biteBoostPct}%，稀有鱼概率 ×${spring.rareFishWeightMult.toFixed(2)}"
+          >
+            🎣 垂钓提速 ${biteBoostPct > 0 ? `+${biteBoostPct}%` : '未激活'}
+          </span>
+          <span
+            class="spring-bonus-pill${spring.pollinatedGreenhouseBonus > 0 ? ' is-bloom' : ''}"
+            title="${
+              spring.pollinatedGreenhouseBonus > 0
+                ? '后院盛放盆栽 ≥3 处，山风携粉授粉使 2F 阳光温室每次采摘额外 +1！'
+                : '后院盆栽盛放达到 3 处后，山风授粉将令 2F 阳光温室收获额外 +1！'
+            }"
+          >
+            ${
+              spring.pollinatedGreenhouseBonus > 0
+                ? `🌸 温室授粉 +${spring.pollinatedGreenhouseBonus}`
+                : '🌸 温室授粉 (需3盆盛放)'
+            }
+          </span>
+        </div>
+        ${clueNoteHtml}
+      </section>
+    `;
 
     this.elGardenStatusLine.textContent = `盛放 ${summary.bloomingCount}/6 处 · 🌸 常驻 +${summary.cozyBonus} 温馨度 · 💧 待照料 ${summary.dryCount} 处 · 🎣 垂钓余 ${fishRemaining}/${POND_DAILY_LIMIT} 次 · ${
       isApoc ? '末日自育苗木免费' : `现金 ¥${state.cash.toLocaleString('zh-CN')}`
@@ -3486,15 +3737,15 @@ export class UIController {
 
         if (isBlooming) {
           const bouquetLabel = sp.bouquetMaterials
-            ? `💐 剪枝花束 (+¥${sp.bouquetCash} / 建材)`
-            : `💐 剪枝花束 (+¥${sp.bouquetCash})`;
+            ? `💐 剪枝花束 (+¥${sp.bouquetCash}+建材 · -${sp.cozyBonus}温馨)`
+            : `💐 剪枝花束 (+¥${sp.bouquetCash} · -${sp.cozyBonus}温馨)`;
           actionHtml = `
             <button
               type="button"
               class="px-btn px-btn-sm garden-slot-btn garden-btn-bouquet"
               data-garden-act="bouquet"
               data-slot-id="${slotDef.id}"
-              title="修剪【${sp.name}】鲜花束换取 +¥${sp.bouquetCash}${sp.bouquetMaterials ? ` + 装潢建材包×${sp.bouquetMaterials}` : ''}（多年生保留花桩，浇水 1 天复花）"
+              title="修剪【${sp.name}】鲜花束换取 +¥${sp.bouquetCash}${sp.bouquetMaterials ? ` + 装潢建材包×${sp.bouquetMaterials}` : ''}，暂扣 -${sp.cozyBonus} 温馨度（多年生保留花桩，浇水 1 天复花恢复）"
             >
               ${bouquetLabel}
             </button>
@@ -3564,6 +3815,8 @@ export class UIController {
     }).join('');
 
     this.elGardenModalBody.innerHTML = `
+      ${springCardHtml}
+
       <div class="garden-toolbar">
         <div class="garden-toolbar-left">
           <div class="garden-cozy-badge">🌸 后院盆栽常驻温馨度 +${summary.cozyBonus}</div>
@@ -3617,11 +3870,50 @@ export class UIController {
             <span class="pond-stat-chip">累计渔获 ${state.pondTotalCatches} 次</span>
             <span class="pond-stat-chip${fishRemaining > 0 ? ' is-ready' : ''}">今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次</span>
             <span class="pond-stat-chip">图鉴 ${state.pondCaughtSpecies.length}/${POND_CATCHES.length}</span>
+            ${
+              spring.pondFishStock > 0
+                ? `<span class="pond-stat-chip is-fish" title="鲜鱼库存可前往前院喂给护院阿柴触发刨土寻宝">🐟 鲜鱼库存 ×${spring.pondFishStock}</span>`
+                : ''
+            }
           </div>
         </div>
         <div class="pond-catch-list">${pondBadgesHtml}</div>
       </section>
     `;
+
+    // Bind Mountain Spring Water-Cycle interactive buttons
+    this.elGardenModalBody.querySelector('#btn-spring-maintain')?.addEventListener('click', () => {
+      const res = gameStore.maintainSpringSluice();
+      if (res.ok) {
+        sfx.playWaterSluice(true);
+        gameEvents.emit('spring-water-changed', { action: 'maintain' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.message);
+    });
+
+    this.elGardenModalBody.querySelector('#btn-spring-toggle')?.addEventListener('click', () => {
+      const res = gameStore.toggleSpringSluice();
+      if (res.ok) {
+        sfx.playWaterSluice(res.open);
+        gameEvents.emit('spring-water-changed', { action: 'toggle' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.message);
+    });
+
+    this.elGardenModalBody.querySelector('#btn-spring-drift')?.addEventListener('click', () => {
+      const res = gameStore.claimPondDrift();
+      if (res.ok) {
+        sfx.playTreasureDiscover();
+        gameEvents.emit('spring-water-changed', { action: 'drift' });
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.message);
+    });
 
     // Bind Top Bar quick actions
     this.elGardenModalBody.querySelector('#btn-garden-water-all')?.addEventListener('click', () => {
@@ -3770,6 +4062,18 @@ export class UIController {
   private renderWeatherModal(): void {
     const state = gameStore.getState();
     const survived = state.weather.survivedDisasters;
+    const spring = gameStore.getSpringWaterStatus();
+    const springWeatherStripHtml = `
+      <div class="weather-spring-strip${spring.sluiceOpen ? ' is-active' : ''}">
+        <span>💧 山泉活水大循环：${
+          spring.sluiceOpen
+            ? `B1 净水 <strong>+${spring.bonusWaterDays.toFixed(1)}天</strong> · 前院晨露自灌 ${spring.autoWaterPlots} 块${
+                spring.maintainedToday ? ' · 满压运行中' : ''
+              }`
+            : '闸门已关闭（前往后院开启闸门可恢复 +2.0~3.5 天净水与晨露自灌）'
+        }</span>
+      </div>
+    `;
     this.elWeatherSummary.textContent = `已通过满仓认证：${survived.length} / ${DISASTERS.length} 场天灾 · 天灾绝不破门毁物，只为检验囤货安全感！`;
 
     const activeId = state.weather.activeDisaster;
@@ -3791,6 +4095,7 @@ export class UIController {
           末日降临（Day 1）起，安全屋将按序轮换迎来 5 场主题天灾（极寒暴雪 / 全城停电 / 市政断水 / 酸雨毒雾 / 红月尸潮）。
           每场天灾都会<strong>提前 1 天播报预警</strong>，且绝不摧毁货架物资！满仓达标过关即可赢取认证勋章与<strong>免费限定家居装饰</strong>。
         </p>
+        ${springWeatherStripHtml}
         <div class="weather-card-footer">
           <div class="weather-reward-preview">
             ${this.renderThumbHtml(DECOR_THUMB_URLS[firstDef.rewardDecorId], DECORATION_MAP[firstDef.rewardDecorId]?.name ?? '', '🏆')}
@@ -3841,6 +4146,7 @@ export class UIController {
         </div>
         <p class="weather-card-tip">${isActive ? def.activeDesc : def.forecastTip}</p>
         <div class="weather-checks-list">${checksHtml}</div>
+        ${springWeatherStripHtml}
         <div class="weather-card-footer">
           <div class="weather-reward-preview">
             ${this.renderThumbHtml(DECOR_THUMB_URLS[def.rewardDecorId], rewardDecor?.name ?? '', '🏆')}
@@ -4003,26 +4309,28 @@ export class UIController {
       this.elRoomEventVisual.className = 'room-event-visual visual-peephole';
       this.elRoomEventEmoji.textContent = '👁️';
       this.elRoomEventTitle.textContent = '防盗门猫眼监控';
-      this.elRoomEventSubtitle.textContent = '三级防弹猫眼 · 隔门观察气闸外动静';
+      this.elRoomEventSubtitle.textContent = '三级防弹猫眼 · 隔门观察山顶装甲门外访客动静';
       this.elRoomEventTag.textContent = 'PEEP-CAM · LIVE';
       this.elRoomEventStatus.textContent =
         activeDisaster === 'blood_moon'
           ? '红月尸潮警戒 · 装甲门稳固'
           : activeDisaster === 'drought'
-            ? '断水期 · 门外高价求水'
-            : isApoc
-              ? '门外雨夜警戒中'
-              : '气闸门已反锁';
+            ? '断水期 · 山门外高价求水'
+            : activeDisaster === 'blizzard'
+              ? '暴雪山道警戒 · 装甲门稳固'
+              : isApoc
+                ? '山顶堡垒外警戒中'
+                : '装甲正门已反锁';
       this.elRoomEventSceneIcon.textContent = '🚪';
       this.elRoomEventNarrative.textContent = isDroughtWaterDeal
-        ? '全城断水一水难求！透过防弹猫眼看到靠谱邻居拎着太阳能组件、装潢建材包和消炎药站在门外，急切地想高溢价换你 1 份矿泉水！'
+        ? '全城断水一水难求！透过山顶堡垒防弹猫眼，你看到沿盘山道登门的山下商客拎着太阳能组件、装潢建材包和消炎药站在装甲门外，急切地想高溢价换你 1 份矿泉水！'
         : isApoc
-          ? '雨夜楼道传来急促敲门声！透过防弹猫眼望去，门外站着裹紧雨衣的邻居——既有人想隔门白嫖蹭吃喝，也有靠谱邻居亮出了随身携带的储能电池、复古卡带与消炎药！'
-          : '“笃笃笃——”透过三级防盗门猫眼，你看到同层邻居提着大包小包站在楼道口，小声询问能否白借点口粮，或者拿手里的储能电池与医药包和你等价置换。';
+          ? '山顶装甲门外传来急促叩门声！透过防弹猫眼望去，高压电网门外站着披着防风斗篷的登山访客——既有人想隔门白嫖蹭吃喝，也有靠谱商客亮出了随身携带的储能电池、复古卡带与消炎药！'
+          : '“笃笃笃——”透过三级防盗装甲门猫眼，你看到几位沿盘山道慕名而来的山下访客提着大包小包站在山顶堡垒大门外，小声询问能否白借点口粮，或者拿手里的储能电池与医药包和你等价置换。';
       this.elBtnRoomEventRefuse.textContent = '🧊 隔门高冷拒绝白嫖（心情 +6%）';
       this.elBtnRoomEventBarter.textContent = isDroughtWaterDeal
         ? '💧 断水高溢价易物（1份矿泉水 换 太阳能板+建材包+消炎药！）'
-        : '🤝 靠谱邻居以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
+        : '🤝 山顶访客以物易物（2份泡面/可乐/卷纸 换 储能电池+卡带+消炎药）';
     } else {
       this.elRoomEventBox.className = 'pixel-modal room-event-modal-box event-radio';
       this.elRoomEventVisual.className = 'room-event-visual visual-radio';
@@ -4096,6 +4404,7 @@ export class UIController {
     const metrics = gameStore.getMetrics();
     const farmSum = gameStore.getFarmSummary();
     const gardenSum = gameStore.getGardenSummary();
+    const spring = gameStore.getSpringWaterStatus();
     const outdoorSlots = DECOR_SLOTS.filter((s) => Boolean(s.outdoor));
     const outdoorPlaced = outdoorSlots.filter((s) => Boolean(state.placedDecorations[s.id])).length;
 
@@ -4116,11 +4425,30 @@ export class UIController {
         : outdoorPlaced > 0
           ? '前院·后院装扮中'
           : '按 B 布置庭院家具';
+    const hasDriftReady = Boolean(spring.driftKind && !spring.driftClaimedToday);
+    const springValText = spring.sluiceOpen
+      ? `净水 +${spring.bonusWaterDays.toFixed(1)}天${spring.maintainedToday ? '·满压' : ''}`
+      : '闸门已关闭';
+    const springMetaText = hasDriftReady
+      ? `漂流宝物待捞 · 线索 ${spring.discoveredClueNotes.length}条`
+      : `线索 ${spring.discoveredClueNotes.length}条 · 自灌${spring.autoWaterPlots}块`;
+    const pollinationPillHtml =
+      spring.pollinatedGreenhouseBonus > 0
+        ? `<div
+            class="codex-estate-pill is-active"
+            style="--estate-accent: #e07aa0"
+            title="后院盛放盆栽 ≥3 处，山风携粉授粉使 2F 阳光水培温室每次采摘额外 +${spring.pollinatedGreenhouseBonus} 份鲜蔬鲜果！"
+          >
+            <span class="codex-estate-pill-label">🌸 盆栽授粉</span>
+            <span class="codex-estate-pill-val">温室收获 +${spring.pollinatedGreenhouseBonus}</span>
+            <span class="codex-estate-pill-meta">2F 温室山风授粉中</span>
+          </div>`
+        : '';
 
     estateBanner.innerHTML = `
       <div class="codex-estate-head">
         <span class="codex-estate-title">🏡 山顶庄园庭院进度</span>
-        <span class="codex-estate-note">菜地自给 · 柴犬护门 · 山泉垂钓 · 园林盆栽 · 庭院装潢</span>
+        <span class="codex-estate-note">菜地自给 · 柴犬护门 · 山泉活水 · 园林盆栽 · 庭院装潢</span>
       </div>
       <div class="codex-estate-pills">
         <div
@@ -4142,6 +4470,15 @@ export class UIController {
           <span class="codex-estate-pill-meta">${dogMetaText}</span>
         </div>
         <div
+          class="codex-estate-pill${spring.sluiceOpen ? ' is-active' : ''}"
+          style="--estate-accent: #42a8b8"
+          title="山泉活水大循环：${springValText}，前院每日自动晨露灌溉 ${spring.autoWaterPlots} 块，已收集山谷探索线索 ${spring.discoveredClueNotes.length} 条"
+        >
+          <span class="codex-estate-pill-label">💧 山泉活水</span>
+          <span class="codex-estate-pill-val">${springValText}</span>
+          <span class="codex-estate-pill-meta">${springMetaText}</span>
+        </div>
+        <div
           class="codex-estate-pill${state.pondCaughtSpecies.length > 0 ? ' is-active' : ''}"
           style="--estate-accent: #5baad6"
           title="后院山泉池塘：已集齐 ${state.pondCaughtSpecies.length}/${POND_CATCHES.length} 种渔获图鉴，累计钓获 ${state.pondTotalCatches} 尾"
@@ -4159,6 +4496,7 @@ export class UIController {
           <span class="codex-estate-pill-val">盛放 ${gardenSum.bloomingCount}/${GARDEN_SLOT_DEFS.length}</span>
           <span class="codex-estate-pill-meta">常驻 +${gardenSum.cozyBonus} 温馨度</span>
         </div>
+        ${pollinationPillHtml}
         <div
           class="codex-estate-pill${outdoorPlaced > 0 ? ' is-active' : ''}"
           style="--estate-accent: #53b896"

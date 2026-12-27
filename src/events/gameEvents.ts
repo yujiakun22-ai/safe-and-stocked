@@ -84,6 +84,8 @@ type EventMap = {
   'garden-changed': { slotId?: string; action: 'plant' | 'water' | 'bouquet' };
   'fishing-state-changed': { phase: 'idle' | 'waiting' | 'bite'; caughtToday: number; limit: number };
   'trigger-pond-cast': void;
+  'spring-water-changed': { action: 'toggle' | 'maintain' | 'drift' | 'b1_flush' };
+  'dog-fish-dig': { rewardText: string };
 };
 
 type Handler<T> = (payload: T) => void;

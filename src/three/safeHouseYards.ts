@@ -7,6 +7,7 @@ import {
   type FarmPlotState,
   type GardenSlotState,
   type GardenSpeciesId,
+  type SpringWaterStatus,
 } from '../data/yard';
 import { mergeStaticSubtree, optimizeRoundedBox } from './batching';
 import { disposeObject3D, disposeSceneChildren, markShared } from './dispose';
@@ -23,11 +24,14 @@ export interface SafeHouseYardsController {
   gardenSlotHitboxes: Map<string, THREE.Mesh>;
   pondHitbox: THREE.Mesh;
   gardenHitbox: THREE.Mesh;
+  springSluiceHitbox: THREE.Mesh;
+  pondDriftHitbox: THREE.Mesh;
   syncFarmPlots: (plots: FarmPlotState[], canopyClosed: boolean) => void;
   triggerPlotBounce: (plotId?: string) => void;
   setFishingVisual: (phase: FishingVisualPhase) => void;
   syncGardenSlots: (slots: GardenSlotState[], weatherMode: WeatherVisualMode) => void;
   triggerGardenBounce: (slotId?: string) => void;
+  syncSpringSystem: (status: SpringWaterStatus) => void;
   setWeatherAndPower: (mode: WeatherVisualMode, hasPower: boolean) => void;
   update: (dt: number, t: number) => void;
   dispose: () => void;
@@ -252,10 +256,10 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   bedSnowGroup.name = 'SafeHouseFarmBedSnow';
   root.add(bedSnowGroup);
 
-  // Track shared dynamic geometries/materials created per yard instance so per-plot rebuilds never
+  // Track shared dynamic geometries/materials/textures created per yard instance so per-plot rebuilds never
   // destroy shared resources while dispose() cleans everything up cleanly.
-  const ownedSharedResources: Array<THREE.BufferGeometry | THREE.Material> = [];
-  const ownShared = <T extends THREE.BufferGeometry | THREE.Material>(res: T): T => {
+  const ownedSharedResources: Array<THREE.BufferGeometry | THREE.Material | THREE.Texture> = [];
+  const ownShared = <T extends THREE.BufferGeometry | THREE.Material | THREE.Texture>(res: T): T => {
     markShared(res);
     ownedSharedResources.push(res);
     return res;
@@ -1137,9 +1141,26 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   barrelRing1.position.set(-10.82, 0.22, -4.45);
   const barrelRing2 = barrelRing1.clone();
   barrelRing2.position.y = 0.58;
-  const barrelLid = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.04, 12), ironMat);
-  barrelLid.position.set(-10.82, 0.79, -4.45);
-  staticGroup.add(barrel, barrelRing1, barrelRing2, barrelLid);
+  const barrelRim = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.025, 6, 14), ironMat);
+  barrelRim.rotation.x = Math.PI * 0.5;
+  barrelRim.position.set(-10.82, 0.785, -4.45);
+  staticGroup.add(barrel, barrelRing1, barrelRing2, barrelRim);
+
+  // Shimmering open turquoise water surface inside Rain Barrel fed by Aqueduct Branch 1!
+  const barrelWaterMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0x7cecf5,
+      emissive: 0x36b5c8,
+      emissiveIntensity: 0.22,
+    })
+  );
+  barrelWaterMat.userData.noDedupe = true;
+  const barrelWaterDisc = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.285, 0.285, 0.025, 12)), barrelWaterMat);
+  barrelWaterDisc.position.set(-10.82, 0.765, -4.45);
+  barrelWaterDisc.castShadow = false;
+  barrelWaterDisc.receiveShadow = false;
+  barrelWaterDisc.userData.noMerge = true;
+  root.add(barrelWaterDisc);
 
   // Small wooden garden tool rack + watering can
   addBox(0.18, 0.92, 0.96, -10.82, 0.46, -2.55, darkTimberMat, 0.015);
@@ -1268,6 +1289,9 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     const rz = pondCZ + Math.sin(a) * (pondRZ + 0.04);
     // Leave clean opening on west shore for the timber fishing deck (x < 13.1, z ∈ [-2.8, -1.2])
     if (rx < 13.15 && rz > -2.85 && rz < -1.15) continue;
+    // Leave clean openings for NE Mountain Spring Weir Cascade (x ≈ 15.85, z < -4.05) & East Overflow Spillway (x > 16.55, z ≈ -2.6)
+    if (rx > 15.25 && rx < 16.45 && rz < -4.05) continue;
+    if (rx > 16.55 && rz > -3.02 && rz < -2.18) continue;
 
     const stoneMat = i % 3 === 0 ? mossRockMat : i % 2 === 0 ? riverStoneMat : graniteMat;
     const rad = 0.28 + (i % 3) * 0.08;
@@ -1606,6 +1630,424 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   const rodTipWorldPos = new THREE.Vector3();
   let fishingVisualPhase: FishingVisualPhase = 'idle';
   let fishSimClock = 0;
+
+  // --- A3. North-Wall Stone Arch Aqueduct Culvert + 3-Step Cascading Spring Weir + Interactive Brass Sluice Wheel ---
+  // Plus East Pond Bank Mossy Stone Overflow Spillway & Pond Surface Waterfall Drift Treasure Node (0 PointLights!)
+  const bluestoneMat = new THREE.MeshLambertMaterial({ color: 0x8d9ca6 });
+  const bluestoneDarkMat = new THREE.MeshLambertMaterial({ color: 0x6f7f8c });
+  const culvertShadowMat = new THREE.MeshLambertMaterial({ color: 0x263440 });
+  const brassSluiceMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xdfa742 }));
+  const brassDarkMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xa67728 }));
+
+  const weirX = 15.85;
+
+  // 1) Stone Arch Aqueduct Culvert framed against North Blast Wall (x = 15.85, z = -6.22, y = 0..1.50)
+  addBox(0.32, 1.28, 0.38, weirX - 0.42, 0.64, -6.2, bluestoneDarkMat, 0.025);
+  addBox(0.32, 1.28, 0.38, weirX + 0.42, 0.64, -6.2, bluestoneDarkMat, 0.025);
+  addBox(1.22, 0.24, 0.44, weirX, 1.36, -6.2, bluestoneMat, 0.03);
+  addBox(0.36, 0.26, 0.48, weirX, 1.44, -6.18, graniteMat, 0.025); // Keystone crown
+  addBox(0.56, 0.34, 0.14, weirX, 1.08, -6.32, culvertShadowMat, 0.01); // Dark arch mouth recess
+  // Cute mossy cap boulders atop the culvert arch
+  for (const [mx, my, mz, r] of [
+    [weirX - 0.36, 1.5, -6.18, 0.15],
+    [weirX + 0.34, 1.48, -6.16, 0.14],
+  ] as [number, number, number, number][]) {
+    const capRock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mossRockMat);
+    capRock.scale.set(1.3, 0.56, 1.1);
+    capRock.position.set(mx, my, mz);
+    capRock.castShadow = false;
+    capRock.receiveShadow = true;
+    staticGroup.add(capRock);
+  }
+
+  // 2) 3-Step Cascading Mountain Spring Weir stepping south into Koi Pond NE corner (z = -6.12 -> -4.28)
+  // Step 1 upper catch basin (yTop = 0.94, z = -5.84)
+  addBox(0.88, 0.94, 0.56, weirX, 0.47, -5.84, bluestoneDarkMat, 0.03);
+  addBox(0.14, 1.06, 0.62, weirX - 0.42, 0.53, -5.84, bluestoneMat, 0.02);
+  addBox(0.14, 1.06, 0.62, weirX + 0.42, 0.53, -5.84, bluestoneMat, 0.02);
+  // Step 2 middle cascade basin (yTop = 0.60, z = -5.24)
+  addBox(0.98, 0.6, 0.64, weirX, 0.3, -5.24, bluestoneDarkMat, 0.03);
+  addBox(0.16, 0.72, 0.68, weirX - 0.46, 0.36, -5.24, bluestoneMat, 0.02);
+  addBox(0.16, 0.72, 0.68, weirX + 0.46, 0.36, -5.24, bluestoneMat, 0.02);
+  // Step 3 lower splash basin & pond lip (yTop = 0.27, z = -4.60)
+  addBox(1.08, 0.27, 0.68, weirX, 0.135, -4.6, bluestoneDarkMat, 0.03);
+  addBox(0.18, 0.38, 0.72, weirX - 0.5, 0.19, -4.6, bluestoneMat, 0.02);
+  addBox(0.18, 0.38, 0.72, weirX + 0.5, 0.19, -4.6, bluestoneMat, 0.02);
+
+  // Sculpted mossy rockery flanking the 3-step weir so it blends organically into the pond shore
+  const weirSideRocks: Array<[number, number, number, number, number, number, boolean]> = [
+    [15.22, 0.42, -5.94, 0.32, 0.46, 0.34, true],
+    [16.48, 0.48, -5.86, 0.34, 0.52, 0.34, false],
+    [15.16, 0.24, -5.12, 0.28, 0.28, 0.3, false],
+    [16.54, 0.26, -5.08, 0.3, 0.32, 0.32, true],
+    [15.26, 0.14, -4.32, 0.28, 0.22, 0.28, true],
+    [16.44, 0.15, -4.34, 0.3, 0.22, 0.28, false],
+  ];
+  for (const [rx, ry, rz, sx, sy, sz, mossy] of weirSideRocks) {
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), mossy ? mossRockMat : riverStoneMat);
+    rock.position.set(rx, ry, rz);
+    rock.scale.set(sx, sy, sz);
+    rock.rotation.set(rx * 0.3, rz * 0.5, 0.1);
+    rock.castShadow = false;
+    rock.receiveShadow = true;
+    staticGroup.add(rock);
+  }
+
+  // Cast-iron sluice valve pedestal mounted on the west cheek of Step 1/2 at (15.22, 0..1.04, -5.52)
+  const valveBase = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.86, 8), ironMat);
+  valveBase.position.set(15.22, 0.43, -5.52);
+  valveBase.castShadow = false;
+  valveBase.receiveShadow = true;
+  const valveBonnet = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.18, 8), brassDarkMat);
+  valveBonnet.position.set(15.22, 0.94, -5.52);
+  valveBonnet.castShadow = false;
+  const valveCrossPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.34, 8), ironMat);
+  valveCrossPipe.rotation.z = Math.PI * 0.5;
+  valveCrossPipe.position.set(15.38, 0.72, -5.52);
+  valveCrossPipe.castShadow = false;
+  staticGroup.add(valveBase, valveBonnet, valveCrossPipe);
+
+  // 3) East Pond Bank Mossy Stone Overflow Spillway Culvert ((16.76, 0.05, -2.6) -> (18.18, -0.20, -2.6))
+  const spillZ = -2.6;
+  // Carved bluestone trough floor & north/south side curbing
+  addBox(1.26, 0.08, 0.52, 17.34, -0.02, spillZ, bluestoneDarkMat, 0.015);
+  addBox(1.26, 0.18, 0.11, 17.34, 0.07, spillZ - 0.25, bluestoneMat, 0.02);
+  addBox(1.26, 0.18, 0.11, 17.34, 0.07, spillZ + 0.25, bluestoneMat, 0.02);
+  // Charming flat mossy stone footbridge slab spanning the narrow east shore path (x = 17.28)
+  addBox(0.48, 0.07, 0.76, 17.28, 0.14, spillZ, flagstoneMat, 0.02);
+  // Arched stone drain culvert portal at east estate perimeter (x = 17.92) + cliffside outflow spout (x = 18.16)
+  addBox(0.24, 0.36, 0.14, 17.92, 0.16, spillZ - 0.24, bluestoneDarkMat, 0.02);
+  addBox(0.24, 0.36, 0.14, 17.92, 0.16, spillZ + 0.24, bluestoneDarkMat, 0.02);
+  addBox(0.28, 0.14, 0.66, 17.92, 0.36, spillZ, bluestoneMat, 0.025);
+  addBox(0.36, 0.1, 0.38, 18.12, -0.14, spillZ, bluestoneDarkMat, 0.02);
+  // Framing mossy boulders on east spillway bank
+  for (const [ox, oy, oz] of [
+    [16.82, 0.14, spillZ - 0.34],
+    [16.84, 0.13, spillZ + 0.34],
+    [17.94, 0.44, spillZ - 0.12],
+  ] as [number, number, number][]) {
+    const mRock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), mossRockMat);
+    mRock.scale.set(1.25, 0.62, 1.15);
+    mRock.position.set(ox, oy, oz);
+    mRock.castShadow = false;
+    mRock.receiveShadow = true;
+    staticGroup.add(mRock);
+  }
+
+  // 4) Dynamic Spring Cascade Water, Interactive Brass Sluice Wheel, Moss Clumps & Overflow Water (userData.noMerge = true!)
+  const cascadeCanvas = document.createElement('canvas');
+  cascadeCanvas.width = 128;
+  cascadeCanvas.height = 256;
+  const cCtx = cascadeCanvas.getContext('2d')!;
+  const cGrad = cCtx.createLinearGradient(0, 0, 128, 0);
+  cGrad.addColorStop(0, '#58cbd8');
+  cGrad.addColorStop(0.28, '#8af0f5');
+  cGrad.addColorStop(0.5, '#c6fbff');
+  cGrad.addColorStop(0.72, '#86eef4');
+  cGrad.addColorStop(1, '#58cbd8');
+  cCtx.fillStyle = cGrad;
+  cCtx.fillRect(0, 0, 128, 256);
+  for (let i = 0; i < 28; i++) {
+    const sx = (i * 29 + 9) % 128;
+    const sy = (i * 47 + 11) % 256;
+    const sh = 24 + (i % 4) * 14;
+    cCtx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.54)' : 'rgba(204, 252, 255, 0.38)';
+    cCtx.fillRect(sx, sy, 4 + (i % 5), sh);
+    if (sy + sh > 256) cCtx.fillRect(sx, sy - 256, 4 + (i % 5), sh);
+  }
+  const springCascadeTex = ownShared(new THREE.CanvasTexture(cascadeCanvas));
+  springCascadeTex.colorSpace = THREE.SRGBColorSpace;
+  springCascadeTex.wrapS = THREE.RepeatWrapping;
+  springCascadeTex.wrapT = THREE.RepeatWrapping;
+  springCascadeTex.needsUpdate = true;
+
+  const springCascadeMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      map: springCascadeTex,
+      color: 0xffffff,
+      emissive: 0x3ec4d6,
+      emissiveIntensity: 0.22,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    })
+  );
+  springCascadeMat.userData.noDedupe = true;
+
+  const springFoamMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xeaffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    })
+  );
+  springFoamMat.userData.noDedupe = true;
+
+  const springDynamicGroup = new THREE.Group();
+  springDynamicGroup.name = 'SafeHouseSpringDynamic';
+  springDynamicGroup.userData.noMerge = true;
+  root.add(springDynamicGroup);
+
+  // Build 1 clean merged dynamic BufferGeometry for all 3 cascade tiers + pools + east overflow spillway (1 draw call!)
+  const casPos: number[] = [];
+  const casNorm: number[] = [];
+  const casUv: number[] = [];
+  const casIdx: number[] = [];
+  const appendWaterStrip = (pts: THREE.Vector3[], width: number, uvScale = 1.1) => {
+    const base = casPos.length / 3;
+    let dist = 0;
+    const up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (i > 0) dist += p.distanceTo(pts[i - 1]);
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const tang = new THREE.Vector3().subVectors(next, prev);
+      const horiz = new THREE.Vector3(tang.x, 0, tang.z);
+      if (horiz.lengthSq() < 1e-5) horiz.set(0, 0, 1);
+      horiz.normalize();
+      const side = new THREE.Vector3().crossVectors(horiz, up).normalize();
+      const halfW = width * 0.5;
+      const l = p.clone().addScaledVector(side, -halfW);
+      const r = p.clone().addScaledVector(side, halfW);
+      casPos.push(l.x, l.y, l.z, r.x, r.y, r.z);
+      const segT = tang.lengthSq() > 1e-6 ? tang.clone().normalize() : new THREE.Vector3(0, 0, 1);
+      const n = new THREE.Vector3().crossVectors(side, segT).normalize();
+      if (n.y < 0) n.negate();
+      casNorm.push(n.x, n.y, n.z, n.x, n.y, n.z);
+      const v = -dist / uvScale;
+      casUv.push(0, v, 1, v);
+      if (i < pts.length - 1) {
+        const b = base + i * 2;
+        casIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      }
+    }
+  };
+
+  // Main 3-step cascading spring waterfall pouring cleanly from North Culvert into NE Koi Pond!
+  appendWaterStrip(
+    [
+      new THREE.Vector3(weirX, 1.18, -6.26),
+      new THREE.Vector3(weirX, 1.12, -6.04),
+      new THREE.Vector3(weirX, 0.96, -5.94), // Drop onto Step 1
+      new THREE.Vector3(weirX, 0.96, -5.58), // Step 1 pool
+      new THREE.Vector3(weirX, 0.62, -5.46), // Drop onto Step 2
+      new THREE.Vector3(weirX, 0.62, -4.96), // Step 2 pool
+      new THREE.Vector3(weirX, 0.29, -4.84), // Drop onto Step 3
+      new THREE.Vector3(weirX, 0.29, -4.3), // Step 3 spillway lip
+      new THREE.Vector3(weirX, 0.04, -4.16), // Plunge into Koi Pond NE corner!
+    ],
+    0.58,
+    0.95
+  );
+
+  // East pond bank overflow spillway ribbon draining out through east cliff perimeter!
+  appendWaterStrip(
+    [
+      new THREE.Vector3(16.72, 0.036, spillZ),
+      new THREE.Vector3(17.12, 0.03, spillZ),
+      new THREE.Vector3(17.78, 0.015, spillZ),
+      new THREE.Vector3(18.08, -0.08, spillZ),
+      new THREE.Vector3(18.22, -0.22, spillZ),
+      new THREE.Vector3(18.26, -0.52, spillZ),
+    ],
+    0.26,
+    0.9
+  );
+
+  const springCascadeGeo = ownShared(new THREE.BufferGeometry());
+  springCascadeGeo.setAttribute('position', new THREE.Float32BufferAttribute(casPos, 3));
+  springCascadeGeo.setAttribute('normal', new THREE.Float32BufferAttribute(casNorm, 3));
+  springCascadeGeo.setAttribute('uv', new THREE.Float32BufferAttribute(casUv, 2));
+  springCascadeGeo.setIndex(casIdx);
+  const springCascadeMesh = new THREE.Mesh(springCascadeGeo, springCascadeMat);
+  springCascadeMesh.castShadow = false;
+  springCascadeMesh.receiveShadow = false;
+  springCascadeMesh.userData.noMerge = true;
+  springDynamicGroup.add(springCascadeMesh);
+
+  // Pulsing white-aqua plunge splash foam ring where the 3-step weir hits the Koi Pond!
+  const springPlungeFoam = new THREE.Mesh(ownShared(new THREE.RingGeometry(0.16, 0.42, 18)), springFoamMat);
+  springPlungeFoam.rotation.x = -Math.PI * 0.5;
+  springPlungeFoam.position.set(weirX, 0.042, -4.14);
+  springPlungeFoam.castShadow = false;
+  springPlungeFoam.userData.noMerge = true;
+  springDynamicGroup.add(springPlungeFoam);
+
+  // Interactive rotating Brass Sluice Valve Wheel + Status Jewel on west cheek (15.22, 1.08, -5.52)
+  const sluiceWheelMount = new THREE.Group();
+  sluiceWheelMount.position.set(15.22, 1.12, -5.52);
+  sluiceWheelMount.rotation.set(0.32, -0.35, 0);
+  sluiceWheelMount.userData.noMerge = true;
+
+  const sluiceWheelSpin = new THREE.Group();
+  const wheelRim = new THREE.Mesh(ownShared(new THREE.TorusGeometry(0.24, 0.036, 8, 16)), brassSluiceMat);
+  const wheelSpoke1 = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.022, 0.022, 0.44, 6)), brassDarkMat);
+  const wheelSpoke2 = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.022, 0.022, 0.44, 6)), brassDarkMat);
+  wheelSpoke2.rotation.z = Math.PI * 0.5;
+  const wheelHub = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 8)), brassSluiceMat);
+  wheelHub.rotation.x = Math.PI * 0.5;
+  for (const part of [wheelRim, wheelSpoke1, wheelSpoke2, wheelHub]) {
+    part.castShadow = false;
+    part.receiveShadow = true;
+  }
+  sluiceWheelSpin.add(wheelRim, wheelSpoke1, wheelSpoke2, wheelHub);
+  sluiceWheelMount.add(sluiceWheelSpin);
+
+  const sluiceStatusGemMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0x8ef7ff,
+      emissive: 0x35d6e6,
+      emissiveIntensity: 0.55,
+    })
+  );
+  sluiceStatusGemMat.userData.noDedupe = true;
+  const sluiceStatusGem = new THREE.Mesh(ownShared(new THREE.OctahedronGeometry(0.075, 0)), sluiceStatusGemMat);
+  sluiceStatusGem.position.set(15.22, 1.46, -5.52);
+  sluiceStatusGem.castShadow = false;
+  sluiceStatusGem.userData.noMerge = true;
+  springDynamicGroup.add(sluiceWheelMount, sluiceStatusGem);
+
+  // Cute removable olive moss tufts on the weir steps (visible when open & not yet cleared/maintained today!)
+  const sluiceMossGroup = new THREE.Group();
+  sluiceMossGroup.userData.noMerge = true;
+  const weirMossMat = ownShared(new THREE.MeshLambertMaterial({ color: 0x5c9648 }));
+  const weirMossGeo = ownShared(new THREE.DodecahedronGeometry(0.11, 0));
+  for (const [mx, my, mz] of [
+    [weirX - 0.16, 0.99, -5.66],
+    [weirX + 0.18, 0.66, -5.06],
+    [weirX - 0.1, 0.34, -4.42],
+  ] as [number, number, number][]) {
+    const tuft = new THREE.Mesh(weirMossGeo, weirMossMat);
+    tuft.position.set(mx, my, mz);
+    tuft.scale.set(1.35, 0.62, 1.1);
+    tuft.castShadow = false;
+    sluiceMossGroup.add(tuft);
+  }
+  springDynamicGroup.add(sluiceMossGroup);
+
+  // 5) Dynamic Waterfall Drift Treasure Node on Koi Pond surface at (15.15, 0.05, -1.65) (0 PointLights!)
+  const driftBaseX = 15.15;
+  const driftBaseY = 0.05;
+  const driftBaseZ = -1.65;
+
+  const pondDriftGroup = new THREE.Group();
+  pondDriftGroup.name = 'SafeHousePondDrift';
+  pondDriftGroup.position.set(driftBaseX, 0, driftBaseZ);
+  pondDriftGroup.userData.noMerge = true;
+  pondDriftGroup.visible = false;
+  root.add(pondDriftGroup);
+
+  const driftFloatPivot = new THREE.Group();
+  driftFloatPivot.position.set(0, driftBaseY, 0);
+  pondDriftGroup.add(driftFloatPivot);
+
+  // Variant A: Charming matte-clay Glass Drift Bottle with rolled treasure map scroll & cork!
+  const driftBottleGroup = new THREE.Group();
+  const driftGlassMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xaef7f2,
+      emissive: 0x48c4ba,
+      emissiveIntensity: 0.28,
+      transparent: true,
+      opacity: 0.78,
+    })
+  );
+  const driftScrollMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xfff2cc,
+      emissive: 0xffcf66,
+      emissiveIntensity: 0.25,
+    })
+  );
+  const driftCorkMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xb87c4b }));
+  const driftGoldBandMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xffda66,
+      emissive: 0xf5b336,
+      emissiveIntensity: 0.35,
+    })
+  );
+
+  const bottleTilt = new THREE.Group();
+  bottleTilt.rotation.set(0.28, 0.4, 0.56);
+  const bBody = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.13, 0.14, 0.34, 10)), driftGlassMat);
+  bBody.position.y = 0.06;
+  const bNeck = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.055, 0.095, 0.14, 8)), driftGlassMat);
+  bNeck.position.y = 0.28;
+  const bCork = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.052, 0.044, 0.09, 8)), driftCorkMat);
+  bCork.position.y = 0.36;
+  const bScroll = new THREE.Mesh(ownShared(new THREE.CylinderGeometry(0.07, 0.07, 0.22, 8)), driftScrollMat);
+  bScroll.position.y = 0.08;
+  const bTwine = new THREE.Mesh(ownShared(new THREE.TorusGeometry(0.135, 0.02, 6, 12)), driftGoldBandMat);
+  bTwine.rotation.x = Math.PI * 0.5;
+  bTwine.position.y = 0.16;
+  for (const part of [bBody, bNeck, bCork, bScroll, bTwine]) {
+    part.castShadow = false;
+  }
+  bottleTilt.add(bBody, bNeck, bCork, bScroll, bTwine);
+  driftBottleGroup.add(bottleTilt);
+  driftFloatPivot.add(driftBottleGroup);
+
+  // Variant B: Waterproof Matte-Clay Floating Supply Crate with brass bands & glowing clasp!
+  const driftCrateGroup = new THREE.Group();
+  const driftCrateWoodMat = ownShared(new THREE.MeshLambertMaterial({ color: 0xc98c4f }));
+  const driftCrateBody = new THREE.Mesh(ownShared(optimizeRoundedBox(0.42, 0.28, 0.34, 1, 0.035)), driftCrateWoodMat);
+  driftCrateBody.position.y = 0.11;
+  const driftCrateStrap1 = new THREE.Mesh(ownShared(optimizeRoundedBox(0.44, 0.05, 0.36, 1, 0.01)), driftGoldBandMat);
+  driftCrateStrap1.position.y = 0.19;
+  const driftCrateStrap2 = new THREE.Mesh(ownShared(optimizeRoundedBox(0.44, 0.05, 0.36, 1, 0.01)), driftGoldBandMat);
+  driftCrateStrap2.position.y = 0.05;
+  const driftCrateClasp = new THREE.Mesh(ownShared(optimizeRoundedBox(0.11, 0.09, 0.08, 1, 0.015)), driftScrollMat);
+  driftCrateClasp.position.set(0, 0.18, 0.17);
+  for (const part of [driftCrateBody, driftCrateStrap1, driftCrateStrap2, driftCrateClasp]) {
+    part.castShadow = false;
+  }
+  driftCrateGroup.add(driftCrateBody, driftCrateStrap1, driftCrateStrap2, driftCrateClasp);
+  driftCrateGroup.visible = false;
+  driftFloatPivot.add(driftCrateGroup);
+
+  // Pulsing warm-gold concentric water ripple rings around drift treasure node
+  const driftRingOuterMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xffd954,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  driftRingOuterMat.userData.noDedupe = true;
+  const driftRingInnerMat = ownShared(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff3b5,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    })
+  );
+  driftRingInnerMat.userData.noDedupe = true;
+
+  const driftRingOuter = new THREE.Mesh(ownShared(new THREE.RingGeometry(0.24, 0.34, 24)), driftRingOuterMat);
+  driftRingOuter.rotation.x = -Math.PI * 0.5;
+  driftRingOuter.position.set(0, 0.044, 0);
+  const driftRingInner = new THREE.Mesh(ownShared(new THREE.RingGeometry(0.16, 0.25, 20)), driftRingInnerMat);
+  driftRingInner.rotation.x = -Math.PI * 0.5;
+  driftRingInner.position.set(0, 0.046, 0);
+
+  const driftSparkleMat = ownShared(
+    new THREE.MeshLambertMaterial({
+      color: 0xfff6c4,
+      emissive: 0xffcc42,
+      emissiveIntensity: 0.72,
+    })
+  );
+  driftSparkleMat.userData.noDedupe = true;
+  const driftSparkle = new THREE.Mesh(ownShared(new THREE.OctahedronGeometry(0.085, 0)), driftSparkleMat);
+  driftSparkle.scale.set(0.82, 1.35, 0.82);
+  driftSparkle.position.set(0, 0.58, 0);
+  driftSparkle.castShadow = false;
+  pondDriftGroup.add(driftRingOuter, driftRingInner, driftSparkle);
 
   // Decorative floating lily pads & pink lotus blossoms
   const lilySpecs: [number, number, number, boolean][] = [
@@ -2396,8 +2838,8 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   addSnow(5.4, 0.055, 0.85, -13.9, 0.028, 0.65);
   // South border snow strip
   addSnow(19.6, 0.05, 0.34, 0, 0.025, 6.32);
-  // Back Yard lawn snow patches
-  addSnow(6.4, 0.055, 1.15, 14.1, 0.028, -5.55);
+  // Back Yard lawn snow patches (trimmed cleanly west of x = 15.0 so steaming spring weir stays crisp!)
+  addSnow(4.1, 0.055, 1.15, 12.95, 0.028, -5.55);
   addSnow(5.2, 0.055, 0.9, 14.2, 0.028, 5.75);
   addSnow(1.8, 0.055, 2.2, 11.4, 0.028, -4.4);
 
@@ -2418,12 +2860,29 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   farmToolsHitbox.receiveShadow = false;
   farmToolsHitbox.userData.noMerge = true;
 
-  const pondHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.9, 5.1), invisibleHitMat);
-  pondHitbox.position.set(14.5, 0.45, -2.2);
+  const pondHitbox = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.9, 4.82), invisibleHitMat);
+  pondHitbox.position.set(14.5, 0.45, -2.08);
   pondHitbox.name = 'back_pond_preview_hitbox';
   pondHitbox.castShadow = false;
   pondHitbox.receiveShadow = false;
   pondHitbox.userData.noMerge = true;
+
+  // Clickable hitbox for Back Yard Stone Arch Cascade & Brass Sluice Valve Wheel (strictly north of pondHitbox!)
+  const springSluiceHitbox = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.58, 1.78), invisibleHitMat);
+  springSluiceHitbox.position.set(15.72, 0.78, -5.45);
+  springSluiceHitbox.name = 'spring_sluice_hitbox';
+  springSluiceHitbox.castShadow = false;
+  springSluiceHitbox.receiveShadow = false;
+  springSluiceHitbox.userData.noMerge = true;
+
+  // Clickable hitbox for Koi Pond Waterfall Drift Bottle / Supply Crate (positioned slightly higher so ray hits it before pondHitbox!)
+  const pondDriftHitbox = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.15, 1.18), invisibleHitMat);
+  pondDriftHitbox.position.set(driftBaseX, 0.56, driftBaseZ);
+  pondDriftHitbox.name = 'pond_drift_hitbox';
+  pondDriftHitbox.castShadow = false;
+  pondDriftHitbox.receiveShadow = false;
+  pondDriftHitbox.visible = false;
+  pondDriftHitbox.userData.noMerge = true;
 
   // Low base terrace hitbox (y ∈ [0, 0.14]) so clicking the gravel pad/open garden opens the modal
   // while NEVER blocking raycasts to the 6 elevated individual gardenSlotHitboxes above it!
@@ -2434,7 +2893,7 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   gardenHitbox.receiveShadow = false;
   gardenHitbox.userData.noMerge = true;
 
-  root.add(farmToolsHitbox, pondHitbox, gardenHitbox);
+  root.add(farmToolsHitbox, pondHitbox, springSluiceHitbox, pondDriftHitbox, gardenHitbox);
 
   // ==================== 7. LIVE FARM SYNC, WEATHER, BLACKOUT & ANIMATION ====================
   let currentMode: WeatherVisualMode = 'clear_pre';
@@ -2443,6 +2902,77 @@ export function createSafeHouseYards(): SafeHouseYardsController {
   let anyRipePlot = false;
   let anyBloomingGarden = false;
   let anyMoonOrchid = false;
+  let springSluiceOpen = true;
+  let springMaintained = false;
+  let springStateInitialized = false;
+  let sluiceSpinBoost = 0;
+  let hasActiveDrift = false;
+
+  const applySpringDewAndCascadeVisuals = (): void => {
+    // 1. Front Yard farm bed subtle refreshed morning-dew soil sheen & rain barrel water glow
+    if (springSluiceOpen) {
+      soilWetMat.color.setHex(springMaintained ? 0x735b49 : 0x806550);
+      soilWetMat.emissive.setHex(0x1b4f58);
+      soilWetMat.emissiveIntensity = springMaintained ? 0.15 : 0.09;
+      soilDryMat.emissive.setHex(0x133840);
+      soilDryMat.emissiveIntensity = springMaintained ? 0.06 : 0.035;
+
+      barrelWaterMat.color.setHex(springMaintained ? 0x9cf8ff : 0x7cecf5);
+      barrelWaterMat.emissive.setHex(0x36b5c8);
+      barrelWaterMat.emissiveIntensity = springMaintained ? 0.35 : 0.2;
+    } else {
+      soilWetMat.color.setHex(0x8c6d54);
+      soilWetMat.emissive.setHex(0x000000);
+      soilWetMat.emissiveIntensity = 0;
+      soilDryMat.emissive.setHex(0x000000);
+      soilDryMat.emissiveIntensity = 0;
+
+      barrelWaterMat.color.setHex(0x4b7485);
+      barrelWaterMat.emissive.setHex(0x0d222b);
+      barrelWaterMat.emissiveIntensity = 0.04;
+    }
+
+    // 2. Back Yard 3-step weir cascade water, plunge foam, moss tufts & brass sluice status jewel
+    if (springSluiceOpen) {
+      springCascadeMat.opacity = springMaintained ? 0.94 : 0.84;
+      springCascadeMat.emissiveIntensity = springMaintained ? 0.34 : 0.2;
+      springPlungeFoam.visible = true;
+      sluiceStatusGemMat.color.setHex(springMaintained ? 0xb4fff2 : 0x8ef7ff);
+      sluiceStatusGemMat.emissive.setHex(springMaintained ? 0x42e8b8 : 0x35c8e6);
+      sluiceStatusGemMat.emissiveIntensity = springMaintained ? 0.72 : 0.48;
+    } else {
+      springCascadeMat.opacity = 0.22;
+      springCascadeMat.emissiveIntensity = 0.04;
+      springPlungeFoam.visible = false;
+      sluiceStatusGemMat.color.setHex(0xffc978);
+      sluiceStatusGemMat.emissive.setHex(0xd68428);
+      sluiceStatusGemMat.emissiveIntensity = 0.42;
+    }
+
+    sluiceMossGroup.visible = springSluiceOpen && !springMaintained;
+  };
+
+  const syncSpringSystem = (status: SpringWaterStatus): void => {
+    const stateChanged =
+      springStateInitialized &&
+      (status.sluiceOpen !== springSluiceOpen || status.maintainedToday !== springMaintained);
+    springSluiceOpen = status.sluiceOpen;
+    springMaintained = status.maintainedToday;
+    springStateInitialized = true;
+    if (stateChanged) {
+      sluiceSpinBoost = 1.0;
+    }
+
+    hasActiveDrift = status.driftKind !== null && !status.driftClaimedToday;
+    pondDriftGroup.visible = hasActiveDrift;
+    pondDriftHitbox.visible = hasActiveDrift;
+    if (hasActiveDrift) {
+      driftBottleGroup.visible = status.driftKind === 'bottle';
+      driftCrateGroup.visible = status.driftKind === 'crate';
+    }
+
+    applySpringDewAndCascadeVisuals();
+  };
 
   const updateMoonOrchidGlow = (mode: WeatherVisualMode, t = 0): void => {
     const isNightGlow = mode === 'blackout' || mode === 'blood_moon';
@@ -2574,33 +3104,42 @@ export function createSafeHouseYards(): SafeHouseYardsController {
       gardenLampMat.emissiveIntensity = 0.35;
     }
 
-    // Pond water mood palette by weather (translucent pastel aqua resin so swimming koi stay crisply visible!)
+    // Pond water & spring weir cascade mood palette by weather
     if (mode === 'blizzard') {
       pondWaterMat.color.setHex(0xc8f0ff);
       pondWaterMat.emissive.setHex(0x88cde6);
       pondWaterMat.emissiveIntensity = 0.1;
       pondWaterMat.opacity = 0.68;
       waterShimmerMat.color.setHex(0xeefaff);
+      springCascadeMat.color.setHex(0xd8f5ff);
+      springCascadeMat.emissive.setHex(0x52aac4);
     } else if (mode === 'acid_rain') {
       pondWaterMat.color.setHex(0x8ec99a);
       pondWaterMat.emissive.setHex(0x5aa368);
       pondWaterMat.emissiveIntensity = 0.14;
       pondWaterMat.opacity = 0.6;
       waterShimmerMat.color.setHex(0xc8e8c8);
+      springCascadeMat.color.setHex(0xb8e6c4);
+      springCascadeMat.emissive.setHex(0x469664);
     } else if (mode === 'blood_moon') {
       pondWaterMat.color.setHex(0x996d84);
       pondWaterMat.emissive.setHex(0x7a4259);
       pondWaterMat.emissiveIntensity = 0.12;
       pondWaterMat.opacity = 0.62;
       waterShimmerMat.color.setHex(0xf2b8c4);
+      springCascadeMat.color.setHex(0xd8b2c6);
+      springCascadeMat.emissive.setHex(0x753c58);
     } else {
       pondWaterMat.color.setHex(0xaef4f7);
       pondWaterMat.emissive.setHex(0x4cc4d4);
       pondWaterMat.emissiveIntensity = mode === 'blackout' ? 0.18 : 0.08;
       pondWaterMat.opacity = 0.58;
       waterShimmerMat.color.setHex(0xd4fcff);
+      springCascadeMat.color.setHex(mode === 'blackout' ? 0x8cc2d4 : 0xffffff);
+      springCascadeMat.emissive.setHex(mode === 'blackout' ? 0x26748a : 0x3ec4d6);
     }
 
+    applySpringDewAndCascadeVisuals();
     updateMoonOrchidGlow(mode);
   };
 
@@ -2626,6 +3165,45 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     waterShimmerMesh.scale.set(1.25 * rippleScale, 1.45 * rippleScale, 1);
     waterShimmerMesh.rotation.z = t * 0.22;
     waterShimmerMat.opacity = (currentMode === 'blizzard' ? 0.14 : 0.22) + Math.sin(t * 2.1) * 0.06;
+
+    // 3-step cascading spring weir & east spillway flow animation + brass sluice wheel feedback
+    const cascadeSpeed = !springSluiceOpen ? 0.04 : springMaintained ? 1.24 : 0.78;
+    springCascadeTex.offset.y = (springCascadeTex.offset.y + dt * cascadeSpeed) % 1;
+    if (springPlungeFoam.visible) {
+      const foamPulse = 0.84 + Math.sin(t * (springMaintained ? 4.4 : 3.0)) * 0.22;
+      springPlungeFoam.scale.set(foamPulse, foamPulse, 1);
+      springFoamMat.opacity = (springMaintained ? 0.78 : 0.62) + Math.sin(t * 3.6) * 0.14;
+    }
+    if (sluiceSpinBoost > 0) {
+      sluiceSpinBoost = Math.max(0, sluiceSpinBoost - dt * 1.4);
+      sluiceWheelSpin.rotation.z -= dt * (5.2 * sluiceSpinBoost + 0.5);
+    } else if (springSluiceOpen) {
+      sluiceWheelSpin.rotation.z -= dt * (springMaintained ? 0.42 : 0.18);
+    }
+    sluiceStatusGem.rotation.y = t * 1.4;
+    sluiceStatusGem.position.y = 1.46 + Math.sin(t * 2.4) * 0.025;
+
+    // Waterfall Drift Treasure Node bobbing + pulsing warm-gold water ripples
+    if (hasActiveDrift) {
+      driftFloatPivot.position.y = driftBaseY + Math.sin(t * 2.45) * 0.024;
+      driftFloatPivot.rotation.z = Math.sin(t * 1.9) * 0.09;
+      driftFloatPivot.rotation.x = Math.cos(t * 1.55) * 0.07;
+      driftFloatPivot.rotation.y = Math.sin(t * 0.85) * 0.35;
+
+      const d1 = (t * 0.92) % 1;
+      const ds1 = 0.72 + d1 * 2.15;
+      driftRingOuter.scale.set(ds1, ds1, 1);
+      driftRingOuterMat.opacity = (1 - d1) * 0.88;
+
+      const d2 = (t * 0.92 + 0.5) % 1;
+      const ds2 = 0.68 + d2 * 1.95;
+      driftRingInner.scale.set(ds2, ds2, 1);
+      driftRingInnerMat.opacity = (1 - d2) * 0.82;
+
+      driftSparkle.position.y = 0.58 + Math.sin(t * 3.1) * 0.085;
+      driftSparkle.rotation.y = t * 2.2;
+      driftSparkleMat.emissiveIntensity = 0.68 + Math.sin(t * 3.6) * 0.16;
+    }
 
     // Live swimming koi & fish school gliding smoothly below the spring water surface
     const swimSpeedMult = currentMode === 'blizzard' ? 0.55 : fishingVisualPhase === 'bite' ? 1.45 : 1.0;
@@ -2803,11 +3381,14 @@ export function createSafeHouseYards(): SafeHouseYardsController {
     gardenSlotHitboxes,
     pondHitbox,
     gardenHitbox,
+    springSluiceHitbox,
+    pondDriftHitbox,
     syncFarmPlots,
     triggerPlotBounce,
     setFishingVisual,
     syncGardenSlots,
     triggerGardenBounce,
+    syncSpringSystem,
     setWeatherAndPower,
     update,
     dispose: () => {

@@ -1,3 +1,4 @@
+import type { WeatherVisualMode } from './disasters';
 import type { ItemId } from './items';
 
 export type FarmCropId = 'lettuce' | 'strawberry' | 'golden_wheat' | 'chili_pepper';
@@ -143,7 +144,45 @@ export const GUARD_DOG_INFO = {
 
 // ==================== PHASE 3: BACK YARD POND FISHING & BONSAI GARDEN ====================
 
-export type PondCatchId = 'silver_carp' | 'river_shrimp' | 'golden_koi' | 'rainbow_trout' | 'drift_bottle';
+export type PondCatchId =
+  | 'silver_carp'
+  | 'river_shrimp'
+  | 'golden_koi'
+  | 'rainbow_trout'
+  | 'drift_bottle'
+  | 'frost_char'
+  | 'glow_loach'
+  | 'amber_crab'
+  | 'moss_turtle';
+
+export type PondDriftKind = 'bottle' | 'crate';
+
+export interface SpringWaterStatus {
+  sluiceOpen: boolean;
+  maintainedToday: boolean;
+  b1FilterFlushedToday: boolean;
+  bonusWaterDays: number; // 0 if closed, 2.0 if open, 3.5 if open & maintained
+  autoWaterPlots: number; // 0 if closed, 3 if open, 6 if open & maintained
+  autoWaterGardens: number; // 0 if closed, 2 if open, 4 if open & maintained
+  dailyWaterJugFill: number; // 0 if closed, 1 if open, 2 if open & maintained
+  fishBiteSpeedMult: number; // 1.0 if closed, 0.78 if open, 0.68 if open & maintained
+  rareFishWeightMult: number; // 1.0 if closed, 1.35 if open, 1.65 if open & maintained
+  driftKind: PondDriftKind | null;
+  driftClaimedToday: boolean;
+  pollinatedGreenhouseBonus: number; // +1 if >=3 blooming garden slots, else 0
+  pondFishStock: number;
+  dogFishDigDoneToday: boolean;
+  discoveredClueNotes: string[];
+}
+
+export const DOWNHILL_CLUE_NOTES: readonly string[] = [
+  '🗺️ 线索① · 北步行街货运暂存箱：十字步行街最北端巷尾停着一只未上锁的货运暂存箱，内藏矿泉水与应急口粮！',
+  '🗺️ 线索② · 老街夜市东南角：夜市小吃摊后方的角落暗藏一只应急补给箱，里头有装潢建材包与发条闹钟！',
+  '🗺️ 线索③ · 社区仓储超市后仓：灾后推开超市东侧装卸后仓，店长暗格应急保险箱里藏着雪花肥牛与鲜草莓！',
+  '🗺️ 线索④ · 24H 仁心大药房药库：绕过西侧社区诊室潜入北侧处方恒温药库，院长秘藏急诊柜与东侧捷径门就在里头！',
+  '🗺️ 线索⑤ · 极光户外能源站配电闸：在东街户外站西侧能源测试间合上应急配电总闸，就能升起极地密库卷帘门！',
+  '🗺️ 线索⑥ · 铁匠铺焊接间暗格：铁匠铺五金建材后仓焊接隔间藏着老师傅重工工具箱与直通步行街的捷径侧门！',
+];
 
 export interface PondCatchDef {
   id: PondCatchId;
@@ -151,6 +190,8 @@ export interface PondCatchDef {
   icon: string;
   rarity: 'common' | 'uncommon' | 'rare';
   weight: number;
+  preferredWeathers?: WeatherVisualMode[];
+  edible?: boolean;
   rewardItems: Partial<Record<ItemId, number>>;
   rewardCash: number;
   moodBonus: number;
@@ -167,11 +208,12 @@ export const POND_CATCHES: PondCatchDef[] = [
     icon: '🐟',
     rarity: 'common',
     weight: 34,
+    edible: true,
     rewardItems: { shrimp_paste: 1 },
     rewardCash: 35,
     moodBonus: 3,
     accentHex: '#7be8ff',
-    description: '清冽山泉滋养的肥美活鲫鱼，直入冷库化作火锅极品鲜味！',
+    description: '清冽山泉滋养的肥美活鲫鱼，直入冷库化作火锅极品鲜味，还可去前院投喂阿柴寻宝！',
   },
   {
     id: 'river_shrimp',
@@ -179,11 +221,12 @@ export const POND_CATCHES: PondCatchDef[] = [
     icon: '🦐',
     rarity: 'common',
     weight: 28,
+    edible: true,
     rewardItems: { shrimp_paste: 2 },
     rewardCash: 25,
     moodBonus: 4,
     accentHex: '#ff9d6c',
-    description: '蹦蹦跳跳的活河虾，手打两份鲜嫩虾滑，今晚牛油锅直接升级！',
+    description: '蹦蹦跳跳的活河虾，手打两份鲜嫩虾滑，今晚牛油锅直接升级，也能顺手奖给阿柴！',
   },
   {
     id: 'rainbow_trout',
@@ -191,11 +234,12 @@ export const POND_CATCHES: PondCatchDef[] = [
     icon: '🐠',
     rarity: 'uncommon',
     weight: 18,
+    edible: true,
     rewardItems: { beef_rolls: 1, iced_cola: 1 },
     rewardCash: 65,
     moodBonus: 6,
     accentHex: '#66f0c2',
-    description: '鳞光斑斓的山顶冷水彩虹鳟，鲜嫩堪比雪花肥牛，冰镇下锅满屋生香！',
+    description: '鳞光斑斓的山顶冷水彩虹鳟，鲜嫩堪比雪花肥牛，冰镇下锅或投喂阿柴都超赞！',
   },
   {
     id: 'golden_koi',
@@ -203,6 +247,7 @@ export const POND_CATCHES: PondCatchDef[] = [
     icon: '🎏',
     rarity: 'uncommon',
     weight: 12,
+    edible: false,
     rewardItems: {},
     rewardCash: 180,
     moodBonus: 8,
@@ -215,11 +260,68 @@ export const POND_CATCHES: PondCatchDef[] = [
     icon: '🍾',
     rarity: 'rare',
     weight: 8,
+    edible: false,
     rewardItems: { decor_materials: 1, alarm_clock: 1 },
     rewardCash: 95,
     moodBonus: 6,
     accentHex: '#c88cff',
-    description: '顺着山涧暗泉漂来的防水补给密封筒，内藏装潢建材、发条闹钟与私房零钱！',
+    description: '顺着山涧暗泉漂来的防水补给密封筒，内藏装潢建材、发条闹钟、私房零钱与山下线索！',
+  },
+  {
+    id: 'frost_char',
+    name: '冰泉红点鲑',
+    icon: '❄️',
+    rarity: 'rare',
+    weight: 8,
+    preferredWeathers: ['blizzard'],
+    edible: true,
+    rewardItems: { beef_rolls: 1, shrimp_paste: 1 },
+    rewardCash: 115,
+    moodBonus: 9,
+    accentHex: '#7ce8ff',
+    description: '极寒暴雪天里沿着冰泉瀑布游入后院的珍稀红点鲑！肉质鲜甜紧致，入锅或喂阿柴寻宝两相宜！',
+  },
+  {
+    id: 'glow_loach',
+    name: '荧光山溪鳅',
+    icon: '✨',
+    rarity: 'rare',
+    weight: 7,
+    preferredWeathers: ['blackout'],
+    edible: false,
+    rewardItems: { battery_pack: 1 },
+    rewardCash: 210,
+    moodBonus: 9,
+    accentHex: '#6ef7ff',
+    description: '全城停电夜沿着北崖渡槽游来的罕见荧光小溪鳅，微光如星，可换取稀缺电池与高额易物赏金！',
+  },
+  {
+    id: 'amber_crab',
+    name: '琥珀溪蟹',
+    icon: '🦀',
+    rarity: 'rare',
+    weight: 8,
+    preferredWeathers: ['drought'],
+    edible: true,
+    rewardItems: { shrimp_paste: 2, water_jug: 1 },
+    rewardCash: 135,
+    moodBonus: 8,
+    accentHex: '#ff9e4a',
+    description: '市政断水荒里被后院活水山泉吸引而来的膏满琥珀溪蟹，鲜美肥硕还可给阿柴加餐寻宝！',
+  },
+  {
+    id: 'moss_turtle',
+    name: '翠甲小山龟',
+    icon: '🐢',
+    rarity: 'rare',
+    weight: 8,
+    preferredWeathers: ['rain_calm', 'acid_rain'],
+    edible: false,
+    rewardItems: { decor_materials: 1, vitamin_pack: 1 },
+    rewardCash: 145,
+    moodBonus: 10,
+    accentHex: '#69e08b',
+    description: '细雨与酸雨天顺着北崖青石渡槽游进后院的背苔萌龟，温顺治愈，合影放生后收获建材与好心情！',
   },
 ];
 

@@ -22,6 +22,7 @@ import {
   GARDEN_SPECIES_MAP,
   GUARD_DOG_INFO,
   POND_DAILY_LIMIT,
+  type SpringWaterStatus,
 } from '../data/yard';
 import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type StockTransfer } from '../state/gameStore';
@@ -80,6 +81,9 @@ export interface InteractiveTarget {
     | 'garden_slot'
     | 'back_pond_preview'
     | 'back_garden_preview'
+    | 'spring_sluice'
+    | 'pond_drift'
+    | 'b1_spring_intake'
     | 'peephole'
     | 'greenhouse'
     | 'workbench'
@@ -261,7 +265,10 @@ export class SafeHouseDiorama {
   private lastInteractiveFloor: SafeHouseFloor | null = null;
   private lastInteractiveZone: SafeHouseZone | null = null;
   private lastInteractiveCatOutdoors = false;
+  private lastInteractiveDriftActive = false;
   private lastInteractiveDecorVersion = -1;
+  private pondDriftActive = false;
+  private suppressNextDogFishDigEvent = false;
   private cutawayWalls: CutawayWall[] = [];
 
   private activeFloor: SafeHouseFloor = 'ground';
@@ -290,6 +297,7 @@ export class SafeHouseDiorama {
   private dogTail: THREE.Object3D | null = null;
   private dogPaws: THREE.Object3D[] = [];
   private dogJoyTimer = 0;
+  private dogJoyDuration = 0.9;
   private dogPatrolClock = 0;
   private dogGuardHopClock = 0;
   private dogGuardHopPhase = 0;
@@ -308,6 +316,13 @@ export class SafeHouseDiorama {
   private basementElevatorGroup!: THREE.Group;
   private groundElevatorPad!: THREE.Mesh;
   private basementElevatorPad!: THREE.Mesh;
+  private b1SightGlassMat: THREE.MeshLambertMaterial | null = null;
+  private b1GaugeNeedle: THREE.Object3D | null = null;
+  private b1FlushWheel: THREE.Object3D | null = null;
+  private b1GaugeTargetAngle = 0.32;
+  private b1FlushAnimTimer = 0;
+  private b1SpringSluiceOpen = true;
+  private b1SpringMaintained = false;
 
   private containers3D = new Map<string, Container3D>();
   private porchGroup = new THREE.Group();
@@ -463,7 +478,9 @@ export class SafeHouseDiorama {
     this.eventUnsubscribers.push(
       gameEvents.on('farm-changed', (payload) => this.handleFarmChangedEvent(payload)),
       gameEvents.on('dog-interacted', (payload) => this.handleDogInteractedEvent(payload)),
+      gameEvents.on('dog-fish-dig', (payload) => this.handleDogFishDigEvent(payload)),
       gameEvents.on('garden-changed', (payload) => this.handleGardenChangedEvent(payload)),
+      gameEvents.on('spring-water-changed', (payload) => this.handleSpringWaterChangedEvent(payload)),
       gameEvents.on('trigger-pond-cast', () => this.handlePondFishingAction(true)),
       gameEvents.on('travel-scene', () => this.cancelFishing(true)),
       gameEvents.on('day-advanced', () => this.cancelFishing(true))
@@ -506,6 +523,7 @@ export class SafeHouseDiorama {
       this.lastInteractiveFloor === this.activeFloor &&
       this.lastInteractiveZone === this.activeZone &&
       this.lastInteractiveCatOutdoors === this.catOutdoors &&
+      this.lastInteractiveDriftActive === this.pondDriftActive &&
       this.lastInteractiveDecorVersion === decorVersion
     ) {
       return this.interactiveMeshesCache;
@@ -519,6 +537,9 @@ export class SafeHouseDiorama {
         out.push(this.basementInteractiveMeshes[i]);
       }
     } else if (this.activeZone === 'yard') {
+      if (this.pondDriftActive && this.yardsCtrl?.pondDriftHitbox) {
+        out.push(this.yardsCtrl.pondDriftHitbox);
+      }
       for (let i = 0; i < this.yardInteractiveMeshes.length; i++) {
         out.push(this.yardInteractiveMeshes[i]);
       }
@@ -547,6 +568,7 @@ export class SafeHouseDiorama {
     this.lastInteractiveFloor = this.activeFloor;
     this.lastInteractiveZone = this.activeZone;
     this.lastInteractiveCatOutdoors = this.catOutdoors;
+    this.lastInteractiveDriftActive = this.pondDriftActive;
     this.lastInteractiveDecorVersion = decorVersion;
     return out;
   }
@@ -857,6 +879,8 @@ export class SafeHouseDiorama {
     this.doorThumpClock = 0;
     this.fenceZapClock = 0;
     this.dogJoyTimer = 0;
+    this.dogJoyDuration = 0.9;
+    this.b1FlushAnimTimer = 0;
     this.dogPatrolClock = 0;
     this.dogGuardHopClock = 0;
     this.dogGuardHopPhase = 0;
@@ -2881,6 +2905,175 @@ export class SafeHouseDiorama {
     });
     root.add(utility);
 
+    // ==================== B1 Mountain Spring Live-Water Intake Pipe & Brass Pressure Gauge (0 PointLights!) ====================
+    // Mounted right on B1 north concrete wall behind Utility Machinery at (6.6, 0.9..3.85, -4.62) -> (6.6, 1.35, -4.25),
+    // vertically aligned with Branch 2 on the North-Cliff Aqueduct above!
+    const intakeGroup = new THREE.Group();
+    intakeGroup.name = 'b1_spring_intake_assembly';
+
+    const intakeStatic = new THREE.Group();
+    intakeStatic.name = 'b1_spring_intake_static';
+
+    const pipeSteelMat = new THREE.MeshLambertMaterial({ color: 0x8ea2b5 });
+    const pipeSteelDarkMat = new THREE.MeshLambertMaterial({ color: 0x4f5d6b });
+    const pipeBrassMat = new THREE.MeshLambertMaterial({ color: 0xdba542 });
+    const pipeCopperMat = new THREE.MeshLambertMaterial({ color: 0xb87344 });
+    const gaugeFaceMat = new THREE.MeshLambertMaterial({ color: 0xfaf6ea });
+    const filterHousingMat = new THREE.MeshLambertMaterial({ color: 0x3b8ea8 });
+
+    // Ceiling penetration collar + upper brushed-steel riser (y = 2.60..3.86)
+    const ceilCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.12, 10), pipeSteelDarkMat);
+    ceilCollar.position.set(6.6, 3.84, -4.54);
+    const upperRiser = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 1.24, 10), pipeSteelMat);
+    upperRiser.position.set(6.6, 3.22, -4.54);
+    // Wall clamp straps anchoring pipe cleanly to B1 north concrete wall (z = -4.72)
+    for (const cy of [3.48, 2.66, 1.56, 1.0]) {
+      const clamp = new THREE.Mesh(optimizeRoundedBox(0.24, 0.08, 0.24, 1, 0.015), pipeSteelDarkMat);
+      clamp.position.set(6.6, cy, -4.62);
+      intakeStatic.add(clamp);
+    }
+
+    // Top & bottom brass sight-glass flanges + 2 slim guard rods
+    const sightFlangeTop = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.075, 10), pipeBrassMat);
+    sightFlangeTop.position.set(6.6, 2.59, -4.54);
+    const sightFlangeBot = sightFlangeTop.clone();
+    sightFlangeBot.position.y = 1.66;
+    for (const gx of [-0.115, 0.115]) {
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.94, 6), pipeBrassMat);
+      rod.position.set(6.6 + gx, 2.125, -4.54);
+      intakeStatic.add(rod);
+    }
+
+    // Lower manifold riser (y = 0.88..1.66) + brass bottom cap + cartridge filter canister on east cheek
+    const lowerRiser = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.098, 0.78, 10), pipeSteelMat);
+    lowerRiser.position.set(6.6, 1.27, -4.54);
+    const lowerCap = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.09, 10), pipeBrassMat);
+    lowerCap.position.set(6.6, 0.9, -4.54);
+    const filterStub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.28, 8), pipeCopperMat);
+    filterStub.rotation.z = Math.PI * 0.5;
+    filterStub.position.set(6.76, 1.28, -4.5);
+    const filterCartridge = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.44, 10), filterHousingMat);
+    filterCartridge.position.set(6.9, 1.18, -4.5);
+    const filterCap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10), pipeBrassMat);
+    filterCap.position.set(6.9, 1.41, -4.5);
+
+    // Horizontal feed elbow from north wall (6.6, 1.35, -4.54) -> (6.6, 1.35, -4.22) and across into 1000L IBC Water Tank cap (5.92, 1.22, -3.79)!
+    const feedFwd = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.36, 8), pipeCopperMat);
+    feedFwd.rotation.x = Math.PI * 0.5;
+    feedFwd.position.set(6.6, 1.35, -4.36);
+    const feedTee = new THREE.Mesh(new THREE.SphereGeometry(0.082, 8, 6), pipeBrassMat);
+    feedTee.position.set(6.6, 1.35, -4.22);
+    const feedToTankPts = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(6.6, 1.35, -4.22),
+      new THREE.Vector3(6.32, 1.35, -4.08),
+      new THREE.Vector3(5.92, 1.32, -3.86),
+      new THREE.Vector3(5.92, 1.18, -3.79),
+    ]);
+    const feedToTankTube = new THREE.Mesh(new THREE.TubeGeometry(feedToTankPts, 10, 0.045, 7, false), pipeCopperMat);
+
+    // Round Brass Pressure Gauge housing & cream dial face at (6.6, 1.54, -4.34)
+    const gaugeStem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 6), pipeBrassMat);
+    gaugeStem.rotation.x = Math.PI * 0.5;
+    gaugeStem.position.set(6.6, 1.54, -4.44);
+    const gaugeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.08, 14), pipeBrassMat);
+    gaugeBody.rotation.x = Math.PI * 0.5;
+    gaugeBody.position.set(6.6, 1.54, -4.36);
+    const gaugeFace = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.118, 0.02, 14), gaugeFaceMat);
+    gaugeFace.rotation.x = Math.PI * 0.5;
+    gaugeFace.position.set(6.6, 1.54, -4.315);
+
+    intakeStatic.add(
+      ceilCollar,
+      upperRiser,
+      sightFlangeTop,
+      sightFlangeBot,
+      lowerRiser,
+      lowerCap,
+      filterStub,
+      filterCartridge,
+      filterCap,
+      feedFwd,
+      feedTee,
+      feedToTankTube,
+      gaugeStem,
+      gaugeBody,
+      gaugeFace
+    );
+    intakeStatic.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = false;
+        o.receiveShadow = true;
+      }
+    });
+    mergeStaticSubtree(intakeStatic, { convertToLambert: true });
+    intakeGroup.add(intakeStatic);
+
+    // Dynamic Glowing Cyan Live-Water Sight-Glass Column (noDedupe = true, userData.noMerge = true, 0 PointLights!)
+    const b1SightMat = new THREE.MeshLambertMaterial({
+      color: 0x9cf8ff,
+      emissive: 0x3ed4eb,
+      emissiveIntensity: 0.48,
+      transparent: true,
+      opacity: 0.9,
+    });
+    b1SightMat.userData.noDedupe = true;
+    this.b1SightGlassMat = b1SightMat;
+    const sightGlassMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.094, 0.88, 12), b1SightMat);
+    sightGlassMesh.position.set(6.6, 2.125, -4.54);
+    sightGlassMesh.castShadow = false;
+    sightGlassMesh.receiveShadow = false;
+    sightGlassMesh.userData.noMerge = true;
+
+    // Dynamic Pressure Gauge Needle pivoted cleanly at dial center (6.6, 1.54, -4.30)
+    const needlePivot = new THREE.Group();
+    needlePivot.position.set(6.6, 1.54, -4.3);
+    needlePivot.userData.noMerge = true;
+    const needleBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.1, 0.015),
+      new THREE.MeshLambertMaterial({ color: 0xd93a32 })
+    );
+    needleBar.position.y = 0.036;
+    needleBar.castShadow = false;
+    const needlePin = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.022, 8), pipeSteelDarkMat);
+    needlePin.rotation.x = Math.PI * 0.5;
+    needlePin.castShadow = false;
+    needlePivot.add(needleBar, needlePin);
+    this.b1GaugeNeedle = needlePivot;
+
+    // Dynamic Interactive Brass Filter-Flush Handwheel at (6.6, 1.08, -4.34)
+    const flushWheelGroup = new THREE.Group();
+    flushWheelGroup.position.set(6.6, 1.08, -4.34);
+    flushWheelGroup.userData.noMerge = true;
+    const flushWheelMat = new THREE.MeshLambertMaterial({ color: 0xe69f3a });
+    const fwRim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.026, 7, 14), flushWheelMat);
+    const fwSpoke1 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.26, 6), pipeBrassMat);
+    const fwSpoke2 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.26, 6), pipeBrassMat);
+    fwSpoke2.rotation.z = Math.PI * 0.5;
+    for (const p of [fwRim, fwSpoke1, fwSpoke2]) {
+      p.castShadow = false;
+    }
+    flushWheelGroup.add(fwRim, fwSpoke1, fwSpoke2);
+    this.b1FlushWheel = flushWheelGroup;
+
+    // Generous invisible clickable hitbox covering B1 Mountain Spring Intake Pipe & Gauge
+    const b1SpringHitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 2.9, 0.94),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+    );
+    b1SpringHitbox.position.set(6.6, 1.78, -4.32);
+    b1SpringHitbox.name = 'b1_spring_intake_hitbox';
+    b1SpringHitbox.castShadow = false;
+    b1SpringHitbox.receiveShadow = false;
+    b1SpringHitbox.userData.noMerge = true;
+
+    intakeGroup.add(sightGlassMesh, needlePivot, flushWheelGroup, b1SpringHitbox);
+    root.add(intakeGroup);
+    this.registerInteractive('basement', b1SpringHitbox, {
+      type: 'b1_spring_intake',
+      id: 'b1_spring_intake',
+      object: intakeGroup,
+    });
+
     // ==================== B1 Upward Hydraulic Cargo Elevator at (-6.8, 0, 2.8) ====================
     const { group: bElevGroup, pad: bElevPad } = this.createCargoElevator('up', false);
     bElevGroup.position.copy(this.basementElevatorPos);
@@ -2928,6 +3121,17 @@ export class SafeHouseDiorama {
       type: 'back_pond_preview',
       id: 'back_pond_preview',
       object: this.yardsCtrl.pondHitbox,
+    });
+    this.registerInteractive('yard', this.yardsCtrl.springSluiceHitbox, {
+      type: 'spring_sluice',
+      id: 'spring_sluice',
+      object: this.yardsCtrl.springSluiceHitbox,
+    });
+    // Pond drift hitbox is registered in targetMap and conditionally added in getInteractiveMeshes() only while drift is active!
+    this.targetMap.set(this.yardsCtrl.pondDriftHitbox, {
+      type: 'pond_drift',
+      id: 'pond_drift',
+      object: this.yardsCtrl.pondDriftHitbox,
     });
     for (const [slotId, hitbox] of this.yardsCtrl.gardenSlotHitboxes.entries()) {
       this.registerInteractive('yard', hitbox, {
@@ -3296,9 +3500,10 @@ export class SafeHouseDiorama {
       this.applyZoneLighting(performance.now() * 0.0025, weatherMode, powerDays);
     }
 
-    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden & Outdoor Orange Cat Cross-Zone Sync
+    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden, Mountain Spring Water-Cycle & Outdoor Orange Cat Sync
     this.yardsCtrl.syncFarmPlots(state.farmPlots, state.farmCanopyClosed);
     this.yardsCtrl.syncGardenSlots(state.gardenSlots, weatherMode);
+    this.syncSpringVisuals(gameStore.getSpringWaterStatus());
     this.syncOrangeCatZone(weatherMode);
 
     // 6. Sync 3D decorations for active floor & zone
@@ -3385,6 +3590,142 @@ export class SafeHouseDiorama {
     }
   }
 
+  private syncSpringVisuals(st: SpringWaterStatus): void {
+    this.hilltopEnv?.setSpringSluiceFlow(st.sluiceOpen, st.maintainedToday);
+    this.yardsCtrl?.syncSpringSystem(st);
+
+    const driftActive = st.driftKind !== null && !st.driftClaimedToday;
+    if (driftActive !== this.pondDriftActive) {
+      this.pondDriftActive = driftActive;
+      this.interactiveMeshesDirty = true;
+    }
+
+    this.b1SpringSluiceOpen = st.sluiceOpen;
+    this.b1SpringMaintained = st.maintainedToday;
+    this.b1GaugeTargetAngle = !st.sluiceOpen ? -0.92 : st.maintainedToday ? 0.92 : 0.34;
+    if (this.b1SightGlassMat) {
+      if (st.sluiceOpen) {
+        this.b1SightGlassMat.color.setHex(st.maintainedToday ? 0xb8fdff : 0x92f0fa);
+        this.b1SightGlassMat.emissive.setHex(st.maintainedToday ? 0x4ae6f8 : 0x34bdd4);
+        this.b1SightGlassMat.emissiveIntensity = st.maintainedToday ? 0.66 : 0.44;
+        this.b1SightGlassMat.opacity = 0.92;
+      } else {
+        this.b1SightGlassMat.color.setHex(0x5a6e7a);
+        this.b1SightGlassMat.emissive.setHex(0x182730);
+        this.b1SightGlassMat.emissiveIntensity = 0.06;
+        this.b1SightGlassMat.opacity = 0.48;
+      }
+    }
+  }
+
+  private handleSpringWaterChangedEvent(payload: { action: 'toggle' | 'maintain' | 'drift' | 'b1_flush' }): void {
+    this.syncSpringVisuals(gameStore.getSpringWaterStatus());
+    if (payload.action === 'b1_flush') {
+      this.b1FlushAnimTimer = 1.15;
+    }
+  }
+
+  private interactWithSpringSluice(): void {
+    this.cancelFishing(true);
+    const st = gameStore.getSpringWaterStatus();
+    const floatPos = new THREE.Vector3(15.72, 1.72, -5.45);
+
+    if (!st.sluiceOpen) {
+      const res = gameStore.toggleSpringSluice();
+      sfx.playWaterSluice(res.open);
+      gameEvents.emit('spring-water-changed', { action: 'toggle' });
+      this.onFloatMsg(floatPos, '💧 山泉活水已开闸通流！', '#7ef2ff');
+      gameStore.notifyToast(res.message);
+      return;
+    }
+
+    if (!st.maintainedToday) {
+      const res = gameStore.maintainSpringSluice();
+      if (res.ok) {
+        sfx.playWaterSluice(true);
+        gameEvents.emit('spring-water-changed', { action: 'maintain' });
+        this.onFloatMsg(floatPos, `✨ 疏通石堰满压！+${res.moodGain || 4}%心情 · +3.5天净水`, '#9effd8');
+      } else {
+        sfx.playPop(2);
+      }
+      gameStore.notifyToast(res.message);
+      return;
+    }
+
+    sfx.playWaterSluice(true);
+    this.onFloatMsg(floatPos, '💧 山泉满压运行中 (+3.5天净水 · 6块晨露)', '#8ef5ff');
+    gameStore.notifyToast('💧 北崖山泉石堰今日已疏通完毕，满压活水正滋养池塘、前院菜地与 B1 净水机房！');
+  }
+
+  private interactWithPondDrift(): void {
+    this.cancelFishing(true);
+    const st = gameStore.getSpringWaterStatus();
+    if (st.driftKind === null || st.driftClaimedToday) {
+      this.handlePondFishingAction();
+      return;
+    }
+
+    const res = gameStore.claimPondDrift();
+    if (res.ok) {
+      sfx.playTreasureDiscover();
+      gameEvents.emit('spring-water-changed', { action: 'drift' });
+      this.onFloatMsg(
+        new THREE.Vector3(15.15, 1.24, -1.65),
+        `🍾 ${res.title ?? '打捞瀑布漂流宝物'}!`,
+        '#ffe26a'
+      );
+      if (res.rewards && res.rewards.length > 0) {
+        this.onFloatMsg(
+          new THREE.Vector3(15.15, 1.72, -1.65),
+          `✨ ${res.rewards.slice(0, 2).join(' · ')}`,
+          '#fff3b0'
+        );
+      }
+      if (res.clueNote) {
+        this.onFloatMsg(new THREE.Vector3(15.15, 2.18, -1.65), '🗺️ 发现山下秘宝线索！', '#8ef5e8');
+      }
+    } else {
+      sfx.playPop(2);
+    }
+    gameStore.notifyToast(res.message);
+  }
+
+  private interactWithB1SpringIntake(): void {
+    const res = gameStore.flushB1SpringFilter();
+    if (res.ok) {
+      this.b1FlushAnimTimer = 1.15;
+      sfx.playWaterSluice(true);
+      gameEvents.emit('spring-water-changed', { action: 'b1_flush' });
+      this.onFloatMsg(
+        new THREE.Vector3(6.6, 2.26, -4.18),
+        `💧 冲洗山泉滤芯 · +${res.addedJugs || 1} 桶净水入库!`,
+        '#7ef2ff'
+      );
+    } else {
+      const st = gameStore.getSpringWaterStatus();
+      sfx.playPop(2);
+      this.onFloatMsg(
+        new THREE.Vector3(6.6, 2.16, -4.18),
+        !st.sluiceOpen ? '🚰 请先去后院开启山泉闸轮' : '💧 山泉滤芯今日已冲洗完成',
+        '#a8e6ff'
+      );
+    }
+    gameStore.notifyToast(res.message);
+  }
+
+  private triggerDogFishDigCelebration(rewardText: string): void {
+    this.dogJoyDuration = 2.0;
+    this.dogJoyTimer = 2.0;
+    const floatPos = this.dogGroup.position.clone().add(new THREE.Vector3(0, 1.32, 0));
+    this.onFloatMsg(floatPos, `🐟 ${rewardText}`, '#ffe066');
+  }
+
+  private handleDogFishDigEvent(payload: { rewardText: string }): void {
+    if (this.suppressNextDogFishDigEvent) return;
+    sfx.playDogBark();
+    this.triggerDogFishDigCelebration(payload.rewardText);
+  }
+
   private interactWithGuardDog(): void {
     const state = gameStore.getState();
     const floatPos = this.dogGroup.position.clone().add(new THREE.Vector3(0, 1.15, 0));
@@ -3392,9 +3733,29 @@ export class SafeHouseDiorama {
     if (!state.dogPettedToday) {
       const res = gameStore.petGuardDog();
       sfx.playDogBark();
+      this.dogJoyDuration = 0.9;
       this.dogJoyTimer = 0.9;
       this.onFloatMsg(floatPos, `🐕 汪汪！幸福度 +${res.moodGain || 4}%`, '#ffd97d');
       gameStore.notifyToast(res.msg);
+      return;
+    }
+
+    const springSt = gameStore.getSpringWaterStatus();
+    if (springSt.pondFishStock > 0 && !springSt.dogFishDigDoneToday) {
+      const res = gameStore.feedDogFreshFish();
+      if (res.ok) {
+        sfx.playDogBark();
+        sfx.playTreasureDiscover();
+        const labelText = res.rewardText ?? '阿柴吃鲜鱼开心刨出宝藏！';
+        this.triggerDogFishDigCelebration(labelText);
+        if (res.clueNote) {
+          this.onFloatMsg(floatPos.clone().add(new THREE.Vector3(0, 0.56, 0)), '🗺️ 刨出山下秘宝线索！', '#8ef5e8');
+        }
+        this.suppressNextDogFishDigEvent = true;
+        gameEvents.emit('dog-fish-dig', { rewardText: labelText });
+        this.suppressNextDogFishDigEvent = false;
+      }
+      gameStore.notifyToast(res.message);
       return;
     }
 
@@ -3402,6 +3763,7 @@ export class SafeHouseDiorama {
       const res = gameStore.feedGuardDog();
       sfx.playDogBark();
       sfx.playPop(4);
+      this.dogJoyDuration = 0.9;
       this.dogJoyTimer = 0.9;
       this.onFloatMsg(floatPos, '🦴 阿柴吃饱！今夜护门减伤 50%', '#9effb2');
       gameStore.notifyToast(res.msg);
@@ -3409,6 +3771,7 @@ export class SafeHouseDiorama {
     }
 
     sfx.playDogBark();
+    this.dogJoyDuration = 0.65;
     this.dogJoyTimer = 0.65;
     this.onFloatMsg(floatPos, '🐕 汪呜～阿柴精神满满！', '#ffe699');
     gameStore.notifyToast(`🐕 ${GUARD_DOG_INFO.name}开心地摇着大卷尾蹭了蹭你，今夜护门减伤 50% 已生效！`);
@@ -3416,6 +3779,7 @@ export class SafeHouseDiorama {
 
   private handleDogInteractedEvent(payload: { action: 'pet' | 'feed' }): void {
     const floatPos = this.dogGroup.position.clone().add(new THREE.Vector3(0, 1.15, 0));
+    this.dogJoyDuration = 0.9;
     this.dogJoyTimer = 0.9;
     // Note: UIController already triggers sfx.playDogBark() before emitting 'dog-interacted'.
     if (payload.action === 'pet') {
@@ -3546,14 +3910,21 @@ export class SafeHouseDiorama {
     }
 
     const isRainy = weatherMode === 'rain_calm' || weatherMode === 'acid_rain';
+    const springStatus = gameStore.getSpringWaterStatus();
+    const biteSpeedMult = THREE.MathUtils.clamp(springStatus.fishBiteSpeedMult || 1, 0.5, 1.25);
+    const baseWait = (isRainy ? 1.15 : 1.6) + Math.random() * (isRainy ? 0.75 : 1.1);
     this.fishingPhase = 'waiting';
-    this.fishingTimer = (isRainy ? 1.15 : 1.6) + Math.random() * (isRainy ? 0.75 : 1.1);
+    this.fishingTimer = Math.max(0.65, baseWait * biteSpeedMult);
     sfx.playCastLine();
     this.yardsCtrl.setFishingVisual('waiting');
     this.emitFishingState();
     this.onFloatMsg(
       new THREE.Vector3(14.35, 1.08, -2.05),
-      isRainy ? '🌧️ 雨天抛竿！鱼群更活跃...' : '🎣 抛竿入水，静候鱼儿咬钩...',
+      isRainy
+        ? '🌧️ 雨天抛竿！鱼群更活跃...'
+        : springStatus.sluiceOpen
+          ? '💧 山泉活水抛竿！鱼群迅速聚拢...'
+          : '🎣 抛竿入水，静候鱼儿咬钩...',
       '#8ef2ff'
     );
   }
@@ -3695,6 +4066,15 @@ export class SafeHouseDiorama {
         break;
       case 'back_pond_preview':
         this.handlePondFishingAction();
+        break;
+      case 'spring_sluice':
+        this.interactWithSpringSluice();
+        break;
+      case 'pond_drift':
+        this.interactWithPondDrift();
+        break;
+      case 'b1_spring_intake':
+        this.interactWithB1SpringIntake();
         break;
       case 'back_garden_preview':
         this.openGardenModal();
@@ -4167,6 +4547,15 @@ export class SafeHouseDiorama {
         case 'back_pond_preview':
           this.handlePondFishingAction();
           return true;
+        case 'spring_sluice':
+          this.interactWithSpringSluice();
+          return true;
+        case 'pond_drift':
+          this.interactWithPondDrift();
+          return true;
+        case 'b1_spring_intake':
+          this.interactWithB1SpringIntake();
+          return true;
         case 'back_garden':
         case 'back_garden_preview':
           this.openGardenModal();
@@ -4250,13 +4639,21 @@ export class SafeHouseDiorama {
         clickable: true,
       });
 
+      const springStatus = gameStore.getSpringWaterStatus();
+      const canFeedDogFreshFish = springStatus.pondFishStock > 0 && !springStatus.dogFishDigDoneToday;
       const dogPos = this.dogGroup.position;
       const dogLabelText = !state.dogPettedToday
         ? '🐕 阿柴 [摸头+心情]'
-        : !state.dogFedToday
-          ? '🦴 阿柴 [喂食护门]'
-          : '🛡️ 阿柴守护中';
-      const dogLabelClass = !state.dogPettedToday ? 'chip-door' : !state.dogFedToday ? 'chip-full' : undefined;
+        : canFeedDogFreshFish
+          ? '🐟 阿柴 [喂鲜鱼寻宝]'
+          : !state.dogFedToday
+            ? '🦴 阿柴 [喂食护门]'
+            : '🛡️ 阿柴守护中';
+      const dogLabelClass = !state.dogPettedToday
+        ? 'chip-door'
+        : canFeedDogFreshFish || !state.dogFedToday
+          ? 'chip-full'
+          : undefined;
       labels.push({
         id: 'lbl_guard_dog',
         position: new THREE.Vector3(dogPos.x, dogPos.y + 1.18, dogPos.z),
@@ -4294,6 +4691,37 @@ export class SafeHouseDiorama {
         className: pondChipClass,
         clickable: true,
       });
+
+      // Keep world labels clean: show Drift label ONLY when active, Sluice label when unmaintained/closed or near Back Yard!
+      if (springStatus.driftKind !== null && !springStatus.driftClaimedToday) {
+        labels.push({
+          id: 'lbl_pond_drift',
+          position: new THREE.Vector3(15.15, 1.02, -1.65),
+          text: '🍾 打捞瀑布漂流物 [E]',
+          className: 'chip-door',
+          clickable: true,
+        });
+      }
+
+      if (!springStatus.sluiceOpen || !springStatus.maintainedToday || this.playerGroup.position.x >= 9.2) {
+        const sluiceText = !springStatus.sluiceOpen
+          ? '🚰 山泉闸轮 [开闸]'
+          : !springStatus.maintainedToday
+            ? '💧 山泉闸轮 [疏通]'
+            : '💧 山泉活水 · 满压';
+        const sluiceClass = !springStatus.sluiceOpen
+          ? 'chip-door'
+          : !springStatus.maintainedToday
+            ? 'chip-ice'
+            : undefined;
+        labels.push({
+          id: 'lbl_spring_sluice',
+          position: new THREE.Vector3(15.3, 1.12, -4.82),
+          text: sluiceText,
+          className: sluiceClass,
+          clickable: true,
+        });
+      }
 
       const gardenSum = gameStore.getGardenSummary();
       const gardenChipText =
@@ -4435,6 +4863,20 @@ export class SafeHouseDiorama {
         position: new THREE.Vector3(-6.8, 2.95, 2.8),
         text: '⬆ 返回 1F 生活层 [E]',
         className: 'chip-ice',
+        clickable: true,
+      });
+
+      const springStatus = gameStore.getSpringWaterStatus();
+      const b1PipeText = !springStatus.sluiceOpen
+        ? '💧 山泉进水管 [已关闸]'
+        : !springStatus.b1FilterFlushedToday
+          ? '💧 山泉进水管 [冲洗滤芯]'
+          : '💧 山泉进水管 [已冲洗]';
+      labels.push({
+        id: 'lbl_b1_spring_intake',
+        position: new THREE.Vector3(6.6, 2.76, -4.32),
+        text: b1PipeText,
+        className: springStatus.sluiceOpen && !springStatus.b1FilterFlushedToday ? 'chip-ice' : undefined,
         clickable: true,
       });
     }
@@ -4650,25 +5092,27 @@ export class SafeHouseDiorama {
     const playerNear = distToPlayer < 2.75;
     const yawToPlayer = Math.atan2(p.x - dogPos.x, p.z - dogPos.z);
 
-    // 1. Joyful pet/feed hop & spin animation takes priority
+    // 1. Joyful pet/feed/fresh-fish celebration hop & spin animation takes priority
     if (this.dogJoyTimer > 0) {
       this.dogJoyTimer = Math.max(0, this.dogJoyTimer - dt);
-      const u = 1 - this.dogJoyTimer / 0.9;
-      const hop = Math.abs(Math.sin(u * Math.PI * 2)) * 0.32;
+      const totalDur = Math.max(0.2, this.dogJoyDuration);
+      const u = 1 - this.dogJoyTimer / totalDur;
+      const isBigCelebration = totalDur > 1.2;
+      const hop = Math.abs(Math.sin(u * Math.PI * (isBigCelebration ? 5 : 2))) * (isBigCelebration ? 0.36 : 0.32);
       dogPos.y = 0.01 + hop;
-      if (u < 0.65) {
-        this.dogGroup.rotation.y += dt * Math.PI * 3.1;
+      if (u < (isBigCelebration ? 0.8 : 0.65)) {
+        this.dogGroup.rotation.y += dt * Math.PI * (isBigCelebration ? 3.8 : 3.1);
       } else {
         this.dogGroup.rotation.y = this.lerpAngle(this.dogGroup.rotation.y, yawToPlayer, Math.min(1, dt * 10));
       }
       this.dogGroup.scale.set(1 + hop * 0.16, 1 - hop * 0.08, 1 + hop * 0.16);
-      if (this.dogTail) this.dogTail.rotation.z = Math.sin(t * 18) * 0.55;
+      if (this.dogTail) this.dogTail.rotation.z = Math.sin(t * (isBigCelebration ? 24 : 18)) * 0.58;
       if (this.dogHead) {
         this.dogHead.rotation.y = THREE.MathUtils.lerp(this.dogHead.rotation.y, 0, Math.min(1, dt * 10));
-        this.dogHead.rotation.z = Math.sin(u * Math.PI * 4) * 0.14;
+        this.dogHead.rotation.z = Math.sin(u * Math.PI * (isBigCelebration ? 8 : 4)) * 0.16;
       }
       for (const paw of this.dogPaws) {
-        paw.rotation.x = THREE.MathUtils.lerp(paw.rotation.x, 0, Math.min(1, dt * 12));
+        paw.rotation.x = THREE.MathUtils.lerp(paw.rotation.x, isBigCelebration ? Math.sin(t * 20) * 0.35 : 0, Math.min(1, dt * 12));
       }
       return;
     }
@@ -5146,6 +5590,24 @@ export class SafeHouseDiorama {
         this.b1UtilityLights[i].intensity = blackoutSelfPowered ? 1.3 + Math.sin(t * 3.8) * 0.12 : 1.0;
       }
       this.basementElevatorPad.position.y = 0.09 + Math.sin(t * 1.6) * 0.014;
+
+      // Animate B1 Mountain Spring Live-Water Sight-Glass glow, Brass Pressure Gauge & Flush Handwheel
+      if (this.b1SightGlassMat && this.b1SpringSluiceOpen) {
+        const baseGlow = this.b1SpringMaintained ? 0.66 : 0.44;
+        this.b1SightGlassMat.emissiveIntensity = baseGlow + Math.sin(t * 3.6) * 0.08;
+      }
+      if (this.b1GaugeNeedle) {
+        const targetZ = -this.b1GaugeTargetAngle + (this.b1SpringSluiceOpen ? Math.sin(t * 4.2) * 0.04 : 0);
+        this.b1GaugeNeedle.rotation.z = THREE.MathUtils.lerp(this.b1GaugeNeedle.rotation.z, targetZ, Math.min(1, dt * 6));
+      }
+      if (this.b1FlushWheel) {
+        if (this.b1FlushAnimTimer > 0) {
+          this.b1FlushAnimTimer = Math.max(0, this.b1FlushAnimTimer - dt);
+          this.b1FlushWheel.rotation.z -= dt * 7.5;
+        } else if (this.b1SpringSluiceOpen) {
+          this.b1FlushWheel.rotation.z -= dt * 0.25;
+        }
+      }
     }
     this.weatherCtrl.update(dt, isGround);
 
@@ -5324,11 +5786,15 @@ export class SafeHouseDiorama {
       // 4. Guard Dog 「阿柴」
       const dogPos = this.dogGroup.position;
       if (Math.hypot(p.x - dogPos.x, p.z - dogPos.z) < 1.65) {
+        const springSt = gameStore.getSpringWaterStatus();
+        const canFeedFreshFish = springSt.pondFishStock > 0 && !springSt.dogFishDigDoneToday;
         const dogHint = !state.dogPettedToday
           ? `[E / 点击${GUARD_DOG_INFO.name}] 揉揉毛茸茸的守护柴犬（幸福度 +4%！）`
-          : !state.dogFedToday
-            ? `[E / 点击${GUARD_DOG_INFO.name}] 给${GUARD_DOG_INFO.name}喂食加餐（今夜护门减伤 50% + 额外零花钱！）`
-            : `[E / 点击${GUARD_DOG_INFO.name}] 夸夸精神抖擞守护山顶庄园的${GUARD_DOG_INFO.name}！`;
+          : canFeedFreshFish
+            ? `[E / 点击${GUARD_DOG_INFO.name}] 喂${GUARD_DOG_INFO.name}一条后院山泉鲜鱼（触发寻宝刨土 +10%心情！）`
+            : !state.dogFedToday
+              ? `[E / 点击${GUARD_DOG_INFO.name}] 给${GUARD_DOG_INFO.name}喂食加餐（今夜护门减伤 50% + 额外零花钱！）`
+              : `[E / 点击${GUARD_DOG_INFO.name}] 夸夸精神抖擞守护山顶庄园的${GUARD_DOG_INFO.name}！`;
         return {
           hint: dogHint,
           action: () => this.interactWithGuardDog(),
@@ -5390,7 +5856,34 @@ export class SafeHouseDiorama {
         };
       }
 
-      // 8. Back Yard Mountain Spring Pond & Timber Fishing Deck (x ∈ [11.2, 13.6], z ∈ [-3.2, -0.8])
+      // 8A. Back Yard North Wall Mountain Spring Sluice Wheel & 3-Step Weir (15.72, -5.45)
+      if (Math.hypot(p.x - 15.65, p.z - -5.35) < 2.45) {
+        const springSt = gameStore.getSpringWaterStatus();
+        const sluiceHint = !springSt.sluiceOpen
+          ? '[E / 点击山泉闸轮] 重新开启北崖山泉活水闸门（恢复池塘活水、前院晨露与 B1 净水！）'
+          : !springSt.maintainedToday
+            ? '[E / 点击山泉闸轮] 清理石堰青苔并疏通活水（+4%心情 · 净水升级至 +3.5天 · 前院6块晨露自灌！）'
+            : '[E / 点击山泉闸轮] 北崖山泉石堰正满压活水运行中（+3.5天净水 · 垂钓提速！）';
+        return {
+          hint: sluiceHint,
+          action: () => this.interactWithSpringSluice(),
+        };
+      }
+
+      // 8B. Back Yard Pond Waterfall Drift Treasure Node (when active!)
+      const springStPond = gameStore.getSpringWaterStatus();
+      if (
+        springStPond.driftKind !== null &&
+        !springStPond.driftClaimedToday &&
+        Math.hypot(p.x - 15.15, p.z - -1.65) < 3.15
+      ) {
+        return {
+          hint: '[E / 点击瀑布漂流物] 打捞随山泉漂来的漂流瓶/补给箱（稀有物资 + 现金 + 山下秘宝线索！）',
+          action: () => this.interactWithPondDrift(),
+        };
+      }
+
+      // 8C. Back Yard Mountain Spring Pond & Timber Fishing Deck (x ∈ [11.2, 13.6], z ∈ [-3.2, -0.8])
       if (p.x >= 11.2 && p.x <= 13.6 && p.z >= -3.2 && p.z <= -0.8) {
         const pondRem = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
         return {
@@ -5605,6 +6098,20 @@ export class SafeHouseDiorama {
           action: () => this.triggerElevator(),
         };
       }
+
+      // Basement B1 Utility Room: Mountain Spring Live-Water Intake Pipe & Filter Flush
+      if (p.x >= 5.1 && p.x <= 8.1 && p.z <= -2.05 && Math.hypot(p.x - 6.6, p.z - -3.85) < 2.65) {
+        const springSt = gameStore.getSpringWaterStatus();
+        const pipeHint = !springSt.sluiceOpen
+          ? '[E / 点击山泉进水管] 山泉总闸目前关闭，请先去后院开启北崖山泉闸轮！'
+          : !springSt.b1FilterFlushedToday
+            ? '[E / 点击山泉进水管] 冲洗 B1 山泉净水滤芯（+1 桶净水入库 + 3% 心情！）'
+            : `[E / 点击山泉进水管] 山泉活水正稳定供水（+${springSt.bonusWaterDays.toFixed(1)} 天净水冗余 · 滤芯今日已冲洗）`;
+        return {
+          hint: pipeHint,
+          action: () => this.interactWithB1SpringIntake(),
+        };
+      }
     }
 
     // Nearest storage container on active floor
@@ -5738,6 +6245,10 @@ export class SafeHouseDiorama {
     this.catMeshes.length = 0;
     this.dogPaws.length = 0;
     this.greenhouseRacks.length = 0;
+    this.b1SightGlassMat?.dispose();
+    this.b1SightGlassMat = null;
+    this.b1GaugeNeedle = null;
+    this.b1FlushWheel = null;
     this.b1UtilityLights.length = 0;
     this.lastContainerSignatures.clear();
   }

@@ -27,6 +27,7 @@ import { ITEM_MAP, ITEMS, type ContainerKind, type ItemId } from '../data/items'
 import { SHOP_MAP, type ShopId } from '../data/locations';
 import type { SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import {
+  DOWNHILL_CLUE_NOTES,
   FARM_CROP_MAP,
   FARM_PLOT_DEFS,
   FARM_PLOT_MAP,
@@ -45,6 +46,8 @@ import {
   type GardenSpeciesId,
   type PondCatchDef,
   type PondCatchId,
+  type PondDriftKind,
+  type SpringWaterStatus,
 } from '../data/yard';
 import type { DayAdvancePayload } from '../events/gameEvents';
 
@@ -140,6 +143,14 @@ export interface GameState {
   pondFishesCaughtToday: number;
   pondTotalCatches: number;
   pondCaughtSpecies: PondCatchId[];
+  springSluiceOpen: boolean;
+  springSluiceMaintainedToday: boolean;
+  b1FilterFlushedToday: boolean;
+  pondDriftKind: PondDriftKind | null;
+  pondDriftClaimedToday: boolean;
+  pondFishStock: number;
+  dogFishDigDoneToday: boolean;
+  discoveredClueNotes: string[];
   ownedWeapons: WeaponId[];
   equippedWeapon: WeaponId;
   ownedArmors: ArmorId[];
@@ -347,6 +358,14 @@ function createInitialState(): GameState {
     pondFishesCaughtToday: 0,
     pondTotalCatches: 0,
     pondCaughtSpecies: [],
+    springSluiceOpen: true,
+    springSluiceMaintainedToday: false,
+    b1FilterFlushedToday: false,
+    pondDriftKind: 'bottle',
+    pondDriftClaimedToday: false,
+    pondFishStock: 0,
+    dogFishDigDoneToday: false,
+    discoveredClueNotes: [],
     ownedWeapons: ['baseball_bat'],
     equippedWeapon: 'baseball_bat',
     ownedArmors: ['none'],
@@ -586,6 +605,46 @@ class GameStore {
         parsed.pondCaughtSpecies = Array.from(
           new Set(parsed.pondCaughtSpecies.filter((id): id is PondCatchId => typeof id === 'string' && id in POND_CATCH_MAP))
         );
+      }
+
+      // Safe migration for M1 Mountain Spring Water-Cycle & Pond-Waterfall Synergy fields
+      if (typeof parsed.springSluiceOpen !== 'boolean') {
+        parsed.springSluiceOpen = true;
+      }
+      if (typeof parsed.springSluiceMaintainedToday !== 'boolean') {
+        parsed.springSluiceMaintainedToday = false;
+      }
+      if (typeof parsed.b1FilterFlushedToday !== 'boolean') {
+        parsed.b1FilterFlushedToday = false;
+      }
+      if (parsed.pondDriftKind !== 'bottle' && parsed.pondDriftKind !== 'crate' && parsed.pondDriftKind !== null) {
+        parsed.pondDriftKind = parsed.springSluiceOpen ? 'bottle' : null;
+      }
+      if (typeof parsed.pondDriftClaimedToday !== 'boolean') {
+        parsed.pondDriftClaimedToday = false;
+      }
+      if (
+        typeof parsed.pondFishStock !== 'number' ||
+        !Number.isFinite(parsed.pondFishStock) ||
+        parsed.pondFishStock < 0
+      ) {
+        parsed.pondFishStock = 0;
+      } else {
+        parsed.pondFishStock = Math.trunc(parsed.pondFishStock);
+      }
+      if (typeof parsed.dogFishDigDoneToday !== 'boolean') {
+        parsed.dogFishDigDoneToday = false;
+      }
+      if (!Array.isArray(parsed.discoveredClueNotes)) {
+        parsed.discoveredClueNotes = [];
+      } else {
+        parsed.discoveredClueNotes = Array.from(
+          new Set(
+            parsed.discoveredClueNotes.filter(
+              (note): note is string => typeof note === 'string' && note.trim().length > 0
+            )
+          )
+        ).slice(0, DOWNHILL_CLUE_NOTES.length);
       }
 
       if (!parsed.shopShelfStocksToday || typeof parsed.shopShelfStocksToday !== 'object') {
@@ -1058,6 +1117,10 @@ class GameStore {
       }
     }
 
+    // Mountain Spring live-water cycle directly augments safe-house survival water supply!
+    const springWaterBonus = this.getSpringWaterStatus().bonusWaterDays;
+    waterDays += springWaterBonus;
+
     // Balanced comfortable-days metric that rewards both food and water without harsh drop to 0
     const effectiveWater = waterDays + 3.0; // built-in starter household water reserve
     const comfortableDays =
@@ -1165,17 +1228,32 @@ class GameStore {
         };
       }
       case 'drought': {
+        const springStatus = this.getSpringWaterStatus();
         const waterOk = metrics.waterDays >= 5;
         const waterUnits = this.getTotalItemCount('water_case') + this.getTotalItemCount('water_jug');
-        const waterWallOk = waterUnits >= 2;
+        const waterWallOk = waterUnits >= 2 || (springStatus.sluiceOpen && springStatus.maintainedToday);
+        const springNote = springStatus.sluiceOpen
+          ? springStatus.maintainedToday
+            ? ` · 💧满压山泉活水 +${springStatus.bonusWaterDays} 天`
+            : ` · 💧山泉活水循环 +${springStatus.bonusWaterDays} 天`
+          : ' · 💡后院开启山泉闸门可额外获活水储备';
         return {
           ready: waterOk && waterWallOk,
           checks: [
-            { label: '净水储备 ≥ 5 天', ok: waterOk, detail: `当前 ${metrics.waterDays} 天` },
             {
-              label: '整箱矿泉水墙（≥2 件）',
+              label: '净水储备 ≥ 5 天（含山泉活水）',
+              ok: waterOk,
+              detail: `当前 ${metrics.waterDays} 天${springNote}`,
+            },
+            {
+              label: '整箱矿泉水墙（≥2 件）或满压山泉',
               ok: waterWallOk,
-              detail: `整箱水/大桶水 ${waterUnits} 件`,
+              detail:
+                waterUnits >= 2
+                  ? `整箱水/大桶水 ${waterUnits} 件`
+                  : springStatus.sluiceOpen && springStatus.maintainedToday
+                    ? `山泉满压活水保供中（库存水 ${waterUnits} 件）`
+                    : `整箱水/大桶水 ${waterUnits} 件（或去后院疏通山泉闸轮）`,
             },
           ],
         };
@@ -1651,7 +1729,8 @@ class GameStore {
     }
 
     const isAcidRain = this.state.weather.activeDisaster === 'acid_rain';
-    const harvestQty = isAcidRain ? 3 : 2;
+    const pollinatedBonus = this.getSpringWaterStatus().pollinatedGreenhouseBonus;
+    const harvestQty = (isAcidRain ? 3 : 2) + pollinatedBonus;
     const r1 = this.depositItem('hydro_veggies', harvestQty, true, true);
     const r2 = this.depositItem('fresh_strawberry', harvestQty, true, true);
     const transfers = [...r1.transfers, ...r2.transfers];
@@ -1670,12 +1749,13 @@ class GameStore {
           : toCart > 0
             ? '冰柜已爆仓，新鲜果蔬已装入购物车！'
             : '已直飞大冷库恒温保鲜！';
+    const pollinationNote = pollinatedBonus > 0 ? ' 🌸 后院盛放盆栽山风授粉额外 +1！' : '';
 
     return {
       ok: true,
       msg: isAcidRain
-        ? `☣️ 屋外酸雨毒雾，2F 净土温室照常大丰收！现摘【水培脆嫩生菜 ×${harvestQty} + 温室红颜草莓 ×${harvestQty}】，${destHint}`
-        : `🌱 水培温室大丰收！现摘【水培脆嫩生菜 ×${harvestQty} + 温室红颜草莓 ×${harvestQty}】，${destHint}`,
+        ? `☣️ 屋外酸雨毒雾，2F 净土温室照常大丰收！现摘【水培脆嫩生菜 ×${harvestQty} + 温室红颜草莓 ×${harvestQty}】，${destHint}${pollinationNote}`
+        : `🌱 水培温室大丰收！现摘【水培脆嫩生菜 ×${harvestQty} + 温室红颜草莓 ×${harvestQty}】，${destHint}${pollinationNote}`,
       transfers,
     };
   }
@@ -2558,9 +2638,10 @@ class GameStore {
     };
   }
 
-  private advanceFarmPlotsOnNewDay(prevWeather: WeatherVisualMode, nextWeather: WeatherVisualMode): void {
+  private advanceFarmPlotsOnNewDay(prevWeather: WeatherVisualMode, prevSpring: SpringWaterStatus): void {
     const severeUnprotected =
       (prevWeather === 'blizzard' || prevWeather === 'acid_rain') && !this.state.farmCanopyClosed;
+    let springAutoUsed = 0;
     for (const plot of this.state.farmPlots) {
       if (!plot.cropId || plot.stage === 0) {
         plot.wateredToday = false;
@@ -2568,17 +2649,261 @@ class GameStore {
       }
       const crop = FARM_CROP_MAP[plot.cropId];
       if (!crop) continue;
-      if (plot.stage < 3 && !severeUnprotected && (plot.wateredToday || prevWeather === 'rain_calm')) {
-        plot.progressDays += 1;
+      let wateredOvernight = plot.wateredToday || prevWeather === 'rain_calm';
+      if (!wateredOvernight && plot.stage < 3 && prevSpring.sluiceOpen && springAutoUsed < prevSpring.autoWaterPlots) {
+        wateredOvernight = true;
+        springAutoUsed++;
+      }
+      if (plot.stage < 3 && !severeUnprotected && wateredOvernight) {
+        // Maintained live mountain spring grants +1 extra overnight growth, countering drought stall!
+        const growthGain = prevSpring.maintainedToday ? 2 : 1;
+        plot.progressDays += growthGain;
         if (plot.progressDays >= crop.growDays) {
           plot.stage = 3;
         } else {
           plot.stage = 2;
         }
       }
-      // Rain automatically waters all planted plots at dawn!
-      plot.wateredToday = nextWeather === 'rain_calm';
+      plot.wateredToday = false;
     }
+  }
+
+  // ==================== M1: MOUNTAIN SPRING WATER-CYCLE & POND-WATERFALL SYNERGY ====================
+
+  public getSpringWaterStatus(): SpringWaterStatus {
+    const sluiceOpen = this.state.springSluiceOpen;
+    const maintainedToday = sluiceOpen && this.state.springSluiceMaintainedToday;
+    const bloomingCount = this.state.gardenSlots.reduce(
+      (sum, slot) => sum + (slot.speciesId && slot.stage >= 3 ? 1 : 0),
+      0
+    );
+    return {
+      sluiceOpen,
+      maintainedToday,
+      b1FilterFlushedToday: this.state.b1FilterFlushedToday,
+      bonusWaterDays: !sluiceOpen ? 0 : maintainedToday ? 3.5 : 2.0,
+      autoWaterPlots: !sluiceOpen ? 0 : maintainedToday ? 6 : 3,
+      autoWaterGardens: !sluiceOpen ? 0 : maintainedToday ? 4 : 2,
+      dailyWaterJugFill: !sluiceOpen ? 0 : maintainedToday ? 2 : 1,
+      fishBiteSpeedMult: !sluiceOpen ? 1.0 : maintainedToday ? 0.68 : 0.78,
+      rareFishWeightMult: !sluiceOpen ? 1.0 : maintainedToday ? 1.65 : 1.35,
+      driftKind: this.state.pondDriftKind,
+      driftClaimedToday: this.state.pondDriftClaimedToday,
+      pollinatedGreenhouseBonus: bloomingCount >= 3 ? 1 : 0,
+      pondFishStock: this.state.pondFishStock,
+      dogFishDigDoneToday: this.state.dogFishDigDoneToday,
+      discoveredClueNotes: [...this.state.discoveredClueNotes],
+    };
+  }
+
+  public toggleSpringSluice(): { ok: boolean; open: boolean; message: string } {
+    this.state.springSluiceOpen = !this.state.springSluiceOpen;
+    const open = this.state.springSluiceOpen;
+    this.emit();
+    const st = this.getSpringWaterStatus();
+    const message = open
+      ? st.maintainedToday
+        ? `💧 已开启北崖山泉总闸（满压运行）！B1 净水 +${st.bonusWaterDays} 天 · 晨露自灌 ${st.autoWaterPlots} 块菜地！`
+        : `💧 已开启北崖山泉引泉渡槽！B1 净水 +${st.bonusWaterDays} 天 · 每日自动灌水并滋润菜地、盆栽与锦鲤池！`
+      : '🚰 已暂时关闭北崖山泉闸轮，渡槽水流暂停（随时可重新开闸恢复山泉活水加成）。';
+    return { ok: true, open, message };
+  }
+
+  public maintainSpringSluice(): { ok: boolean; message: string; moodGain: number } {
+    if (!this.state.springSluiceOpen) {
+      return {
+        ok: false,
+        moodGain: 0,
+        message: '🚰 山泉总闸当前处于关闭状态，请先开启闸轮再疏通石堰青苔！',
+      };
+    }
+    if (this.state.springSluiceMaintainedToday) {
+      return {
+        ok: false,
+        moodGain: 0,
+        message: '🔧 今日已完成北崖叠水石堰疏通，山泉正以满压状态奔涌运行（+3.5 天净水）！',
+      };
+    }
+    this.state.springSluiceMaintainedToday = true;
+    const moodGain = 4;
+    this.state.mood = Math.min(100, this.state.mood + moodGain);
+    this.emit();
+    return {
+      ok: true,
+      moodGain,
+      message:
+        '🔧 清理北崖叠水石堰青苔完毕！山泉升级【满压活水】：B1 净水 +3.5 天 · 晨露全灌 6 块菜地 · 次日自动灌满 2 桶净水！（幸福度 +4%）',
+    };
+  }
+
+  public flushB1SpringFilter(): { ok: boolean; message: string; addedJugs: number } {
+    if (!this.state.springSluiceOpen) {
+      return {
+        ok: false,
+        addedJugs: 0,
+        message: '🚰 后院山泉总闸已关闭，B1 活水总管暂无进水压力！请先去后院开启山泉闸轮。',
+      };
+    }
+    if (this.state.b1FilterFlushedToday) {
+      return {
+        ok: false,
+        addedJugs: 0,
+        message: '💧 今日已冲洗过 B1 山泉净水滤芯，水压澄澈稳定，明天再来保养吧！',
+      };
+    }
+
+    this.state.b1FilterFlushedToday = true;
+    let addedJugs = 0;
+    let destText = '';
+
+    const waterDef = CONTAINER_MAP.water_1;
+    const waterFree = waterDef ? Math.max(0, waterDef.capacity - this.getContainerCount('water_1')) : 0;
+    if (waterFree > 0) {
+      this.state.containers.water_1.water_jug = (this.state.containers.water_1.water_jug ?? 0) + 1;
+      this.markDiscovered('water_jug');
+      addedJugs = 1;
+      destText = '已直灌 1 桶【5L大桶纯净水】入 B1 整箱水区';
+    } else {
+      const cartFree = Math.max(0, this.state.cartCapacity - this.getCartCount());
+      if (cartFree > 0) {
+        this.state.cart.water_jug = (this.state.cart.water_jug ?? 0) + 1;
+        this.markDiscovered('water_jug');
+        addedJugs = 1;
+        destText = 'B1 整箱水区已满，已顺手灌装 1 桶【5L大桶纯净水】放入随身推车';
+      } else {
+        destText = 'B1 水区与推车均已爆满，滤芯冲洗焕新完毕';
+      }
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + 3);
+    this.emit();
+    return {
+      ok: true,
+      addedJugs,
+      message: `💧 B1 山泉活水滤芯反冲洗完成！${destText}（幸福度 +3%）！`,
+    };
+  }
+
+  private unlockNextClueNote(): string | undefined {
+    if (this.state.discoveredClueNotes.length >= DOWNHILL_CLUE_NOTES.length) {
+      return undefined;
+    }
+    const next = DOWNHILL_CLUE_NOTES.find((note) => !this.state.discoveredClueNotes.includes(note));
+    if (!next) return undefined;
+    this.state.discoveredClueNotes.push(next);
+    return next;
+  }
+
+  public claimPondDrift(): {
+    ok: boolean;
+    kind?: PondDriftKind;
+    title?: string;
+    message: string;
+    rewards?: string[];
+    clueNote?: string;
+  } {
+    if (!this.state.pondDriftKind || this.state.pondDriftClaimedToday) {
+      return {
+        ok: false,
+        message: '🌊 今日锦鲤池中暂时没有新的瀑布漂流宝物，保持山泉开闸，明天换日还会顺流漂来惊喜哦！',
+      };
+    }
+
+    const kind = this.state.pondDriftKind;
+    this.state.pondDriftClaimedToday = true;
+    this.state.pondDriftKind = null;
+
+    const title = kind === 'crate' ? '📦 瀑布防水漂流补给箱' : '🍾 山泉瀑布漂流瓶';
+    const rewards: string[] = [];
+
+    const cashGain = kind === 'crate' ? 165 : 115;
+    this.state.cash += cashGain;
+    rewards.push(`+¥${cashGain}`);
+
+    const lootItems: ItemId[] =
+      kind === 'crate'
+        ? ['water_jug', 'decor_materials', 'medkit']
+        : [
+            'decor_materials',
+            (['water_jug', 'vitamin_pack', 'iced_cola', 'chocolate_bar'] as ItemId[])[
+              Math.floor(Math.random() * 4)
+            ],
+          ];
+
+    for (const itemId of lootItems) {
+      this.depositItem(itemId, 1, true, true);
+      rewards.push(`${ITEM_MAP[itemId]?.name ?? itemId} ×1`);
+    }
+
+    const moodGain = kind === 'crate' ? 7 : 5;
+    this.state.mood = Math.min(100, this.state.mood + moodGain);
+    rewards.push(`幸福度 +${moodGain}%`);
+
+    const clueNote = this.unlockNextClueNote();
+    if (clueNote) {
+      rewards.push('🗺️ 发现山下线索');
+    }
+
+    this.emit();
+
+    const clueSuffix = clueNote ? ` ｜ ${clueNote}` : '';
+    return {
+      ok: true,
+      kind,
+      title,
+      rewards,
+      clueNote,
+      message: `✨ 打捞起【${title}】！收获 ${rewards.join(' · ')}${clueSuffix}`,
+    };
+  }
+
+  public feedDogFreshFish(): { ok: boolean; message: string; rewardText?: string; clueNote?: string } {
+    if (this.state.dogFishDigDoneToday) {
+      return {
+        ok: false,
+        message: `🐕 ${GUARD_DOG_INFO.name}今天刚吃过山泉鲜鱼并刨过宝啦，正满足地晒太阳打盹，明天再喂吧！`,
+      };
+    }
+    if (this.state.pondFishStock <= 0) {
+      return {
+        ok: false,
+        message: `🐟 当前暂无现钓的山泉鲜鱼！先去东侧【后院锦鲤池】垂钓一条食用鲜鱼再来投喂${GUARD_DOG_INFO.name}吧！`,
+      };
+    }
+
+    this.state.pondFishStock -= 1;
+    this.state.dogFishDigDoneToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 10);
+
+    const bonusCash = 90 + Math.floor(Math.random() * 61);
+    this.state.cash += bonusCash;
+
+    const digLootPool: ItemId[] = [
+      'decor_materials',
+      'decor_materials',
+      'alarm_clock',
+      'vitamin_pack',
+      'canned_peach',
+      'repair_toolbox',
+    ];
+    const dugItem = digLootPool[Math.floor(Math.random() * digLootPool.length)];
+    this.depositItem(dugItem, 1, true, true);
+    const dugItemName = ITEM_MAP[dugItem]?.name ?? dugItem;
+
+    // Guaranteed clue on first fresh-fish dig if none discovered yet, otherwise 65% chance when clues remain
+    const shouldRevealClue = this.state.discoveredClueNotes.length === 0 || Math.random() < 0.65;
+    const clueNote = shouldRevealClue ? this.unlockNextClueNote() : undefined;
+
+    this.emit();
+
+    const rewardText = `+¥${bonusCash} · ${dugItemName} ×1${clueNote ? ' · 🗺️新线索' : ''}`;
+    const clueSuffix = clueNote ? ` 还叼出一张防水纸条：${clueNote}` : '';
+    return {
+      ok: true,
+      rewardText,
+      clueNote,
+      message: `🐕 ${GUARD_DOG_INFO.name}狼吞虎咽炫完山泉鲜鱼，开心得在前院疯狂刨土寻宝！挖出【${dugItemName} ×1 + ¥${bonusCash}】（幸福度 +10%）！${clueSuffix}`,
+    };
   }
 
   // ==================== PHASE 3: BACK YARD POND FISHING & BONSAI GARDEN ====================
@@ -2612,7 +2937,7 @@ class GameStore {
     return { bloomingCount, dryCount, plantedCount, emptyCount, cozyBonus };
   }
 
-  public catchPondFish(weatherMode: WeatherVisualMode): {
+  public catchPondFish(weatherMode: WeatherVisualMode = this.getWeatherVisualMode()): {
     ok: boolean;
     catchDef?: PondCatchDef;
     newlyDiscovered?: boolean;
@@ -2625,9 +2950,23 @@ class GameStore {
       };
     }
 
-    // Rain slightly boosts uncommon/rare catch weights!
-    const rainBoost = weatherMode === 'rain_calm' || weatherMode === 'blackout' ? 1.35 : 1.0;
-    const weights = POND_CATCHES.map((c) => (c.rarity === 'common' ? c.weight : c.weight * rainBoost));
+    // Weight weather-synced mountain-spring rare catches using active weatherMode + live spring rareFishWeightMult!
+    const springStatus = this.getSpringWaterStatus();
+    const rainBoost = weatherMode === 'rain_calm' || weatherMode === 'blackout' ? 1.25 : 1.0;
+    const springRareMult = springStatus.rareFishWeightMult;
+    const weights = POND_CATCHES.map((c) => {
+      let w = c.weight;
+      if (c.preferredWeathers && c.preferredWeathers.length > 0) {
+        if (c.preferredWeathers.includes(weatherMode)) {
+          w *= 2.8 * springRareMult;
+        } else {
+          w *= springStatus.sluiceOpen ? 0.18 * springRareMult : 0.05;
+        }
+      } else if (c.rarity !== 'common') {
+        w *= rainBoost * springRareMult;
+      }
+      return w;
+    });
     const totalW = weights.reduce((a, b) => a + b, 0);
     let roll = Math.random() * totalW;
     let picked = POND_CATCHES[0];
@@ -2646,6 +2985,15 @@ class GameStore {
       this.state.pondCaughtSpecies.push(picked.id);
     }
 
+    if (picked.edible) {
+      this.state.pondFishStock += 1;
+    }
+
+    let clueUnlocked = false;
+    if (picked.id === 'drift_bottle') {
+      clueUnlocked = Boolean(this.unlockNextClueNote());
+    }
+
     const itemTexts: string[] = [];
     for (const [id, qty] of Object.entries(picked.rewardItems)) {
       if (!qty || qty <= 0) continue;
@@ -2662,6 +3010,8 @@ class GameStore {
       ...itemTexts,
       picked.rewardCash > 0 ? `+¥${picked.rewardCash}` : '',
       `幸福度 +${picked.moodBonus}%`,
+      picked.edible ? `🐟 鲜鱼库存 ${this.state.pondFishStock}` : '',
+      clueUnlocked ? '🗺️ 发现山下线索!' : '',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -2781,7 +3131,8 @@ class GameStore {
     };
   }
 
-  private advanceGardenSlotsOnNewDay(prevWeather: WeatherVisualMode, nextWeather: WeatherVisualMode): void {
+  private advanceGardenSlotsOnNewDay(prevWeather: WeatherVisualMode, prevSpring: SpringWaterStatus): void {
+    let springAutoUsed = 0;
     for (const slot of this.state.gardenSlots) {
       if (!slot.speciesId || slot.stage === 0) {
         slot.wateredToday = false;
@@ -2789,7 +3140,17 @@ class GameStore {
       }
       const sp = GARDEN_SPECIES_MAP[slot.speciesId];
       if (!sp) continue;
-      if (slot.stage < 3 && (slot.wateredToday || prevWeather === 'rain_calm' || sp.droughtResilient)) {
+      let wateredOvernight = slot.wateredToday || prevWeather === 'rain_calm' || Boolean(sp.droughtResilient);
+      if (
+        !wateredOvernight &&
+        slot.stage < 3 &&
+        prevSpring.sluiceOpen &&
+        springAutoUsed < prevSpring.autoWaterGardens
+      ) {
+        wateredOvernight = true;
+        springAutoUsed++;
+      }
+      if (slot.stage < 3 && wateredOvernight) {
         slot.progressDays += 1;
         if (slot.progressDays >= sp.growDays) {
           slot.stage = 3;
@@ -2797,7 +3158,7 @@ class GameStore {
           slot.stage = 2;
         }
       }
-      slot.wateredToday = nextWeather === 'rain_calm' || Boolean(sp.droughtResilient);
+      slot.wateredToday = Boolean(sp.droughtResilient);
     }
   }
 
@@ -3213,14 +3574,86 @@ class GameStore {
     return { ok: true, usedItem: picked, message };
   }
 
-  private buildEstateDawnNote(nextWeather: WeatherVisualMode): string {
+  private finalizeSpringCycleForDawn(prevSpring: SpringWaterStatus, springFilledJugs: number): string {
+    this.state.springSluiceMaintainedToday = false;
+    this.state.b1FilterFlushedToday = false;
+    this.state.dogFishDigDoneToday = false;
+    this.state.pondDriftClaimedToday = false;
+
+    const newWeather = this.getWeatherVisualMode();
+
+    // Apply dawn watering (rain waters all; open mountain spring applies morning dew up to autoWaterPlots / autoWaterGardens)
+    let dewPlots = 0;
+    for (const plot of this.state.farmPlots) {
+      if (!plot.cropId || plot.stage === 0) continue;
+      if (newWeather === 'rain_calm') {
+        plot.wateredToday = true;
+      } else if (plot.stage < 3 && prevSpring.sluiceOpen && dewPlots < prevSpring.autoWaterPlots) {
+        plot.wateredToday = true;
+        dewPlots++;
+      }
+    }
+
+    let dewGardens = 0;
+    for (const slot of this.state.gardenSlots) {
+      if (!slot.speciesId || slot.stage === 0) continue;
+      const sp = GARDEN_SPECIES_MAP[slot.speciesId];
+      if (newWeather === 'rain_calm' || sp?.droughtResilient) {
+        slot.wateredToday = true;
+      } else if (slot.stage < 3 && prevSpring.sluiceOpen && dewGardens < prevSpring.autoWaterGardens) {
+        slot.wateredToday = true;
+        dewGardens++;
+      }
+    }
+
+    // Respawn waterfall drift bottle/crate when mountain spring sluice is open
+    // 100% in rain_calm / acid_rain / blizzard / blood_moon, 70% in clear_pre / drought / blackout
+    if (this.state.springSluiceOpen) {
+      const guaranteedDrift =
+        newWeather === 'rain_calm' ||
+        newWeather === 'acid_rain' ||
+        newWeather === 'blizzard' ||
+        newWeather === 'blood_moon';
+      const chance = guaranteedDrift ? 1.0 : 0.7;
+      if (Math.random() < chance) {
+        const crateChance = guaranteedDrift || prevSpring.maintainedToday ? 0.45 : 0.32;
+        this.state.pondDriftKind = Math.random() < crateChance ? 'crate' : 'bottle';
+      } else {
+        this.state.pondDriftKind = null;
+      }
+    } else {
+      this.state.pondDriftKind = null;
+    }
+
+    return this.buildEstateDawnNote(newWeather, springFilledJugs, dewPlots, dewGardens);
+  }
+
+  private buildEstateDawnNote(
+    nextWeather: WeatherVisualMode,
+    springFilledJugs = 0,
+    dewPlots = 0,
+    dewGardens = 0
+  ): string {
     const farm = this.getFarmSummary();
     const garden = this.getGardenSummary();
     const parts: string[] = [];
     if (farm.ripeCount > 0) parts.push(`前院 ${farm.ripeCount} 块菜地已成熟可摘`);
     if (garden.bloomingCount > 0) parts.push(`后院 ${garden.bloomingCount} 盆花卉盛放(+${garden.cozyBonus}温馨)`);
+    if (springFilledJugs > 0) parts.push(`山泉自动灌满 B1 净水 ×${springFilledJugs} 桶`);
     if (nextWeather === 'rain_calm' && (farm.plantedCount > 0 || garden.plantedCount > 0)) {
       parts.push('晨雨已为庄园自动浇水');
+    } else if (dewPlots > 0 || dewGardens > 0) {
+      const dewBits: string[] = [];
+      if (dewPlots > 0) dewBits.push(`${dewPlots} 块菜地`);
+      if (dewGardens > 0) dewBits.push(`${dewGardens} 盆花木`);
+      parts.push(`山泉晨露已自灌${dewBits.join('与')}`);
+    }
+    if (this.state.pondDriftKind) {
+      parts.push(
+        this.state.pondDriftKind === 'crate'
+          ? '后院池面漂来防水补给箱可打捞'
+          : '后院池面漂来山泉漂流瓶可打捞'
+      );
     }
     return parts.length > 0 ? ` 🌿 庄园晨报：${parts.join('，')}！` : '';
   }
@@ -3228,6 +3661,7 @@ class GameStore {
   public advanceDay(): DayAdvancePayload {
     const prevWeather = this.getWeatherVisualMode();
     const dogGuardActive = this.state.dogFedToday;
+    const prevSpring = this.getSpringWaterStatus();
 
     if (this.state.day < -1) {
       this.state.day += 1;
@@ -3255,10 +3689,24 @@ class GameStore {
     this.state.dogFedToday = false;
     this.state.pondFishesCaughtToday = 0;
     this.decorInteractedToday.clear();
-    const nextWeather = this.getWeatherVisualMode();
-    this.advanceFarmPlotsOnNewDay(prevWeather, nextWeather);
-    this.advanceGardenSlotsOnNewDay(prevWeather, nextWeather);
-    const estateDawnNote = this.buildEstateDawnNote(nextWeather);
+
+    // Mountain Spring overnight auto-fill into B1 water_1 (+1 jug if open, +2 if maintained) when space permits
+    let springFilledJugs = 0;
+    if (prevSpring.dailyWaterJugFill > 0) {
+      const waterDef = CONTAINER_MAP.water_1;
+      if (waterDef) {
+        const free = Math.max(0, waterDef.capacity - this.getContainerCount('water_1'));
+        const add = Math.min(prevSpring.dailyWaterJugFill, free);
+        if (add > 0) {
+          this.state.containers.water_1.water_jug = (this.state.containers.water_1.water_jug ?? 0) + add;
+          this.markDiscovered('water_jug');
+          springFilledJugs = add;
+        }
+      }
+    }
+
+    this.advanceFarmPlotsOnNewDay(prevWeather, prevSpring);
+    this.advanceGardenSlotsOnNewDay(prevWeather, prevSpring);
 
     // Move pending online orders to porch boxes (only pre-apocalypse or final morning of Day 1!)
     const deliveredCount = this.state.pendingTomorrowBoxes.length;
@@ -3269,6 +3717,7 @@ class GameStore {
 
     // Pre-apocalypse days (-2, -1)
     if (this.state.day === -2) {
+      const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
       this.emit();
       return {
         day: -2,
@@ -3287,6 +3736,7 @@ class GameStore {
     }
 
     if (this.state.day === -1) {
+      const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
       this.emit();
       return {
         day: -1,
@@ -3324,6 +3774,7 @@ class GameStore {
       weather.forecastDisaster = firstForecast;
       weather.lastSettlement = null;
 
+      const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
       this.emit();
       return {
         day: 1,
@@ -3361,6 +3812,7 @@ class GameStore {
         this.state.mood = Math.min(100, this.state.mood + 2);
       }
 
+      const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
       this.emit();
       return {
         day: this.state.day,
@@ -3453,6 +3905,7 @@ class GameStore {
       weather.forecastDisaster = nextForecast;
       weather.lastSettlement = settlement;
 
+      const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
       this.emit();
       return {
         day: this.state.day,
@@ -3489,6 +3942,7 @@ class GameStore {
         this.state.mood = Math.min(100, this.state.mood + 2);
       }
 
+      const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
       this.emit();
       return {
         day: this.state.day,
@@ -3511,6 +3965,7 @@ class GameStore {
       const wear = dogGuardActive ? 1 : 2;
       this.state.doorIntegrity = Math.max(72, this.state.doorIntegrity - wear);
     }
+    const estateDawnNote = this.finalizeSpringCycleForDawn(prevSpring, springFilledJugs);
     this.emit();
 
     return {

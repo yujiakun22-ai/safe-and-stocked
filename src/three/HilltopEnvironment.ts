@@ -365,6 +365,15 @@ export class HilltopEnvironment {
   private metalVertexMat!: THREE.MeshStandardMaterial;
   private waterVertexMat!: THREE.MeshLambertMaterial;
   private waterTex!: THREE.CanvasTexture;
+  private aqueductWaterTex!: THREE.CanvasTexture;
+  private aqueductWaterMat!: THREE.MeshLambertMaterial;
+  private aqueductSightMat!: THREE.MeshLambertMaterial;
+  private aqueductBranchFlowMesh: THREE.Mesh | null = null;
+  private springSluiceOpen = true;
+  private springSluiceMaintained = false;
+  private readonly aqueductWeatherColor = new THREE.Color(0xffffff);
+  private readonly aqueductWeatherEmissive = new THREE.Color(0x287886);
+  private aqueductWeatherEmissiveBase = 0.18;
   private hazardMat!: THREE.MeshLambertMaterial;
   private snowMat!: THREE.MeshLambertMaterial;
 
@@ -443,6 +452,7 @@ export class HilltopEnvironment {
     this.buildElectricPerimeterFence();
     const towerGroup = this.buildFortifiedGateAndWatchtower(pendingSnowMeshes);
     this.buildCanyonWaterfallAndRiver(terrainAndValleyGroup);
+    this.buildNorthCliffSpringAqueduct(terrainAndValleyGroup, pendingSnowMeshes);
     this.buildSwitchbackRoadAndValleyTown(terrainAndValleyGroup, pendingSnowMeshes, roadCurve);
     this.buildSupplyCableway(terrainAndValleyGroup, pendingSnowMeshes);
 
@@ -506,6 +516,31 @@ export class HilltopEnvironment {
         emissiveIntensity: 0.16,
         vertexColors: true,
         side: THREE.DoubleSide,
+      })
+    );
+    this.aqueductWaterTex = this.waterTex.clone();
+    this.aqueductWaterTex.wrapS = THREE.RepeatWrapping;
+    this.aqueductWaterTex.wrapT = THREE.RepeatWrapping;
+    this.aqueductWaterTex.needsUpdate = true;
+    this.aqueductWaterMat = this.markDynamic(
+      new THREE.MeshLambertMaterial({
+        map: this.aqueductWaterTex,
+        color: 0xffffff,
+        emissive: 0x287886,
+        emissiveIntensity: 0.2,
+        transparent: true,
+        opacity: 0.9,
+        vertexColors: true,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.aqueductSightMat = this.markDynamic(
+      new THREE.MeshLambertMaterial({
+        color: 0x9cf5ff,
+        emissive: 0x3ecae0,
+        emissiveIntensity: 0.42,
+        transparent: true,
+        opacity: 0.88,
       })
     );
     this.hazardMat = new THREE.MeshLambertMaterial({
@@ -2280,6 +2315,555 @@ export class HilltopEnvironment {
 
     setShadowFlags(waterGroup, false, true);
     parent.add(waterGroup);
+  }
+
+  // ============================================================================
+  // 4B. NORTH-CLIFF MOUNTAIN SPRING AQUEDUCT (NW Waterfall -> Front Barrel -> B1 Riser -> Back Koi Pond)
+  // ============================================================================
+  private buildNorthCliffSpringAqueduct(parent: THREE.Group, pendingSnowMeshes: THREE.Mesh[]): void {
+    const aqStaticGroup = new THREE.Group();
+    aqStaticGroup.name = 'NorthCliffSpringAqueductStatic';
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const bluestoneMain = 0x8d9ca6;
+    const bluestoneDark = 0x71808c;
+    const bluestoneMoss = 0x6f9c6d;
+    const cedarWarm = 0xb9824f;
+    const cedarDark = 0x8f5f37;
+    const brassHex = 0xdba542;
+    const steelHex = 0x98aab8;
+
+    // Gentle gravity slope along North Cliff shelf (z = -6.84, cleanly visible above the 1.25m blast wall
+    // and safely below the 2.05m electric fence wire, with stone/cedar piers grounded into the cliff moss!)
+    const aqZ = -6.84;
+    const aqStartX = -20.2;
+    const aqEndX = 15.85;
+    const aqStartY = 1.42;
+    const aqEndY = 1.24;
+    const getMainY = (x: number): number => {
+      const u = THREE.MathUtils.clamp((x - aqStartX) / (aqEndX - aqStartX), 0, 1);
+      return THREE.MathUtils.lerp(aqStartY, aqEndY, u);
+    };
+
+    // --- 1. NW Canyon Upper Spring Mossy Bluestone Intake Rock Weir at (-22.4, 1.54, -11.6) ---
+    // Solid stepped stone masonry abutment anchored deep into NW cliffside (ZERO floating!)
+    const intakePier = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(1.52, 2.75, 1.52, 1, 0.08), bluestoneDark),
+      this.graniteVertexMat
+    );
+    intakePier.position.set(-22.4, 0.14, -11.6);
+    aqStaticGroup.add(intakePier);
+
+    // Carved semicircular mossy catch basin walls framing the spring weir
+    const basinFloor = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(1.36, 0.16, 1.36, 1, 0.04), bluestoneMain),
+      this.graniteVertexMat
+    );
+    basinFloor.position.set(-22.4, 1.46, -11.6);
+    aqStaticGroup.add(basinFloor);
+
+    const basinWalls: Array<[number, number, number, number, number, number]> = [
+      [-22.4, 1.64, -12.22, 1.36, 0.28, 0.16], // North lip catching feeder stream
+      [-23.02, 1.66, -11.6, 0.16, 0.32, 1.28], // West retaining lip
+      [-21.78, 1.66, -11.6, 0.16, 0.32, 1.28], // East cliff-hugging cheek
+    ];
+    for (const [wx, wy, wz, ww, wh, wd] of basinWalls) {
+      const wMesh = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(ww, wh, wd, 1, 0.03), bluestoneMain),
+        this.graniteVertexMat
+      );
+      wMesh.position.set(wx, wy, wz);
+      aqStaticGroup.add(wMesh);
+    }
+
+    // Lush mossy rock weir boulders flanking the intake basin
+    const weirBoulders: Array<[number, number, number, number, number, number, number]> = [
+      [-23.08, 1.72, -12.18, 0.36, 0.24, 0.34, bluestoneMoss],
+      [-21.74, 1.74, -12.14, 0.38, 0.28, 0.34, bluestoneMoss],
+      [-23.1, 1.62, -11.02, 0.32, 0.22, 0.3, bluestoneMain],
+      [-21.82, 1.58, -10.98, 0.3, 0.22, 0.28, bluestoneMoss],
+    ];
+    for (const [bx, by, bz, sx, sy, sz, col] of weirBoulders) {
+      const rock = new THREE.Mesh(
+        paintGeometry(new THREE.DodecahedronGeometry(1, 0), col),
+        this.matteVertexMat
+      );
+      rock.position.set(bx, by, bz);
+      rock.scale.set(sx, sy, sz);
+      rock.rotation.set(bx * 0.4, bz * 0.6, 0.15);
+      aqStaticGroup.add(rock);
+    }
+
+    // Small intake splash foam puffs where feeder cascade drops into catch basin
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + 0.5;
+      const foam = new THREE.Mesh(
+        paintGeometry(new THREE.DodecahedronGeometry(0.16, 0), 0xf0fcff),
+        this.matteVertexMat
+      );
+      foam.position.set(-22.4 + Math.cos(ang) * 0.24, 1.6, -11.75 + Math.sin(ang) * 0.22);
+      foam.scale.set(1.2, 0.52, 1.15);
+      aqStaticGroup.add(foam);
+    }
+
+    // --- 2. Curved NW Cliffside Aqueduct Trestle (-22.4, 1.54, -11.6) -> (-20.2, 1.42, -6.84) ---
+    // Hugs cleanly outside the NW crag corner with stone+cedar piers grounded down into cliff rock!
+    const nwCurvePts = [
+      new THREE.Vector3(-22.4, 1.54, -11.2),
+      new THREE.Vector3(-22.65, 1.51, -9.95),
+      new THREE.Vector3(-22.15, 1.48, -8.35),
+      new THREE.Vector3(-21.25, 1.45, -7.25),
+      new THREE.Vector3(aqStartX, aqStartY, aqZ),
+    ];
+    const nwCurve = new THREE.CatmullRomCurve3(nwCurvePts);
+    const nwSteps = 16;
+    const nwSamples = nwCurve.getSpacedPoints(nwSteps);
+
+    for (let i = 0; i < nwSteps; i++) {
+      const a = nwSamples[i];
+      const b = nwSamples[i + 1];
+      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const segLen = dir.length();
+      const yaw = Math.atan2(dir.x, dir.z);
+      const horizLen = Math.hypot(dir.x, dir.z) || 0.001;
+      const pitch = -Math.atan2(dir.y, horizLen);
+
+      const segGroup = new THREE.Group();
+      segGroup.position.copy(mid);
+      segGroup.rotation.order = 'YXZ';
+      segGroup.rotation.y = yaw;
+      segGroup.rotation.x = pitch;
+
+      // Carved stone trough floor & side walls (slight overlap +0.05m seals corners seamlessly!)
+      const floor = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.5, 0.14, segLen + 0.06, 1, 0.02), bluestoneDark),
+        this.graniteVertexMat
+      );
+      floor.position.y = -0.07;
+      const wallL = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.09, 0.21, segLen + 0.06, 1, 0.02), bluestoneMain),
+        this.graniteVertexMat
+      );
+      wallL.position.set(-0.21, 0.08, 0);
+      const wallR = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.09, 0.21, segLen + 0.06, 1, 0.02), bluestoneMain),
+        this.graniteVertexMat
+      );
+      wallR.position.set(0.21, 0.08, 0);
+
+      segGroup.add(floor, wallL, wallR);
+      aqStaticGroup.add(segGroup);
+
+      // Grounded stone masonry + cedar saddle piers along the NW curve
+      if (i === 3 || i === 7 || i === 11 || i === 14) {
+        const pierBot = -1.25;
+        const pierTop = mid.y - 0.12;
+        const pierH = Math.max(0.4, pierTop - pierBot);
+        const pier = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.42, pierH, 0.42, 1, 0.04), bluestoneDark),
+          this.graniteVertexMat
+        );
+        pier.position.set(mid.x, pierBot + pierH * 0.5, mid.z);
+        pier.rotation.y = yaw;
+        const cap = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.62, 0.1, 0.22, 1, 0.02), cedarWarm),
+          this.matteVertexMat
+        );
+        cap.position.set(mid.x, pierTop + 0.02, mid.z);
+        cap.rotation.y = yaw;
+        aqStaticGroup.add(pier, cap);
+      }
+    }
+
+    // --- 3. Main Camera-Facing North Cliff Aqueduct Run (x = -20.2 -> +15.85, z = -6.84) ---
+    const mainLen = aqEndX - aqStartX; // 36.05m
+    const mainMidX = (aqStartX + aqEndX) * 0.5;
+    const mainMidY = (aqStartY + aqEndY) * 0.5;
+    const mainSlopeZ = Math.atan2(aqEndY - aqStartY, mainLen);
+
+    const mainTroughGroup = new THREE.Group();
+    mainTroughGroup.position.set(mainMidX, mainMidY, aqZ);
+    mainTroughGroup.rotation.z = mainSlopeZ;
+
+    // Continuous carved bluestone channel bed + north/south channel parapet walls
+    const mainFloor = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(mainLen + 0.24, 0.14, 0.5, 1, 0.025), bluestoneDark),
+      this.graniteVertexMat
+    );
+    mainFloor.position.set(0, -0.07, 0);
+    const northWall = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(mainLen + 0.24, 0.21, 0.09, 1, 0.02), bluestoneMain),
+      this.graniteVertexMat
+    );
+    northWall.position.set(0, 0.08, -0.21);
+    const southWall = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(mainLen + 0.24, 0.21, 0.09, 1, 0.02), bluestoneMain),
+      this.graniteVertexMat
+    );
+    southWall.position.set(0, 0.08, 0.21);
+    mainTroughGroup.add(mainFloor, northWall, southWall);
+    aqStaticGroup.add(mainTroughGroup);
+
+    // 13 Sturdy Bluestone Piers + Warm Cedar Cross-Brackets + Mossy Accents along North Cliff Shelf
+    const pierXs = [-20.0, -17.0, -14.0, -11.0, -8.0, -5.0, -2.0, 1.0, 4.0, 7.0, 10.0, 13.0, 15.85];
+    for (let i = 0; i < pierXs.length; i++) {
+      const px = pierXs[i];
+      const py = getMainY(px);
+      const pierBot = -0.18;
+      const pierTop = py - 0.13;
+      const pierH = Math.max(0.4, pierTop - pierBot);
+
+      const pier = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.36, pierH, 0.42, 1, 0.03), i % 2 === 0 ? bluestoneDark : bluestoneMain),
+        this.graniteVertexMat
+      );
+      pier.position.set(px, pierBot + pierH * 0.5, aqZ);
+
+      // Warm cedar timber saddle crossbeam + twin side tie-brackets clamping the stone channel
+      const saddle = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.22, 0.1, 0.64, 1, 0.02), cedarWarm),
+        this.matteVertexMat
+      );
+      saddle.position.set(px, pierTop + 0.02, aqZ);
+
+      const braceN = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.14, 0.26, 0.08, 1, 0.015), cedarDark),
+        this.matteVertexMat
+      );
+      braceN.position.set(px, py + 0.04, aqZ - 0.27);
+      const braceS = braceN.clone();
+      braceS.position.z = aqZ + 0.27;
+
+      // Overhead wooden cross-tie slat spanning the channel every other pier for unmistakable aqueduct silhouette!
+      if (i % 2 === 0 && i < pierXs.length - 1) {
+        const tie = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.14, 0.06, 0.58, 1, 0.015), cedarWarm),
+          this.matteVertexMat
+        );
+        tie.position.set(px, py + 0.21, aqZ);
+        aqStaticGroup.add(tie);
+
+        // Blizzard snow cap on timber tie
+        const tieSnow = new THREE.Mesh(optimizeRoundedBox(0.16, 0.045, 0.56, 1, 0.015), this.snowMat);
+        tieSnow.position.set(px, py + 0.255, aqZ);
+        tieSnow.userData.noMerge = true;
+        aqStaticGroup.add(tieSnow);
+        pendingSnowMeshes.push(tieSnow);
+      }
+
+      // Subtle mossy accent tuft on alternating stone piers
+      if (i % 3 === 1) {
+        const moss = new THREE.Mesh(
+          paintGeometry(new THREE.DodecahedronGeometry(0.13, 0), bluestoneMoss),
+          this.matteVertexMat
+        );
+        moss.position.set(px + 0.16, py + 0.18, aqZ - 0.24);
+        moss.scale.set(1.3, 0.58, 0.9);
+        aqStaticGroup.add(moss);
+      }
+
+      aqStaticGroup.add(pier, saddle, braceN, braceS);
+    }
+
+    // NE Corner 90-degree Stone Elbow feeding south across the North Blast Wall into Back Yard Culvert (x = 15.85)
+    const elbowY = getMainY(aqEndX); // 1.24
+    const elbowBox = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.62, 0.36, 0.62, 1, 0.03), bluestoneMain),
+      this.graniteVertexMat
+    );
+    elbowBox.position.set(aqEndX, elbowY - 0.01, aqZ);
+    const spurFloor = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.46, 0.12, 0.62, 1, 0.02), bluestoneDark),
+      this.graniteVertexMat
+    );
+    spurFloor.position.set(aqEndX, elbowY - 0.07, -6.54);
+    const spurWallW = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.08, 0.2, 0.62, 1, 0.02), bluestoneMain),
+      this.graniteVertexMat
+    );
+    spurWallW.position.set(aqEndX - 0.19, elbowY + 0.07, -6.54);
+    const spurWallE = spurWallW.clone();
+    spurWallE.position.x = aqEndX + 0.19;
+    aqStaticGroup.add(elbowBox, spurFloor, spurWallW, spurWallE);
+
+    // --- 4. BRANCH 1: Front Yard Irrigation Tap at x = -10.82 (z = -6.84 -> -4.45 Rain Barrel!) ---
+    const b1X = -10.82;
+    const b1Y = getMainY(b1X); // ~1.373
+    // Brass diverter box + side handwheel mounted cleanly on the aqueduct south wall
+    const b1ValveBox = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.32, 0.26, 0.24, 1, 0.03), brassHex),
+      this.metalVertexMat
+    );
+    b1ValveBox.position.set(b1X, b1Y + 0.04, aqZ + 0.24);
+    const b1ValveWheel = new THREE.Mesh(
+      paintGeometry(new THREE.TorusGeometry(0.11, 0.024, 6, 12), brassHex),
+      this.metalVertexMat
+    );
+    b1ValveWheel.position.set(b1X, b1Y + 0.22, aqZ + 0.3);
+    aqStaticGroup.add(b1ValveBox, b1ValveWheel);
+
+    // Carved cedar & brass irrigation chute spanning over the north blast wall directly to Front Yard Rain Barrel (-10.82, 0.79, -4.45)
+    const b1Start = new THREE.Vector3(b1X, b1Y + 0.01, aqZ + 0.16);
+    const b1End = new THREE.Vector3(b1X, 1.08, -4.45);
+    const b1Dir = new THREE.Vector3().subVectors(b1End, b1Start);
+    const b1Len = b1Dir.length();
+    const b1Mid = new THREE.Vector3().addVectors(b1Start, b1End).multiplyScalar(0.5);
+    const b1Pitch = -Math.atan2(b1Dir.y, Math.hypot(b1Dir.x, b1Dir.z));
+
+    const b1Chute = new THREE.Group();
+    b1Chute.position.copy(b1Mid);
+    b1Chute.rotation.x = b1Pitch;
+    const b1Bottom = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.22, 0.06, b1Len, 1, 0.015), cedarWarm),
+      this.matteVertexMat
+    );
+    b1Bottom.position.y = -0.03;
+    const b1SideW = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.045, 0.1, b1Len, 1, 0.01), cedarDark),
+      this.matteVertexMat
+    );
+    b1SideW.position.set(-0.09, 0.03, 0);
+    const b1SideE = b1SideW.clone();
+    b1SideE.position.x = 0.09;
+    b1Chute.add(b1Bottom, b1SideW, b1SideE);
+    aqStaticGroup.add(b1Chute);
+
+    // Slim cedar support post tucked cleanly at north lawn curb (z = -6.02, outside player yardMinZ = -5.75!)
+    const b1SupportH = 1.24;
+    const b1Post = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.11, b1SupportH, 0.11, 1, 0.015), cedarDark),
+      this.matteVertexMat
+    );
+    b1Post.position.set(b1X, b1SupportH * 0.5 - 0.04, -6.02);
+    // Brass spout nozzle overhanging the Rain Barrel center (-10.82, 0.79, -4.45)
+    const b1Nozzle = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(0.055, 0.045, 0.14, 8), brassHex),
+      this.metalVertexMat
+    );
+    b1Nozzle.position.set(b1X, 1.03, -4.45);
+    aqStaticGroup.add(b1Post, b1Nozzle);
+
+    // --- 5. BRANCH 2: B1 Utility Intake Riser at x = 6.6 (z = -6.84 -> -5.72, aligned with B1 Water Filtration Room!) ---
+    const b2X = 6.6;
+    const b2Y = getMainY(b2X); // ~1.286
+    const b2DropZ = -5.72; // sits cleanly in the north alpine rim strip (north of house wall -5.4 & plinth -5.66!)
+
+    const b2Header = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.38, 0.3, 0.28, 1, 0.03), steelHex),
+      this.metalVertexMat
+    );
+    b2Header.position.set(b2X, b2Y + 0.02, aqZ + 0.22);
+
+    // Horizontal brushed-steel intake feed pipe spanning over the north blast wall to riser elbow
+    const b2HorizLen = Math.abs(b2DropZ - (aqZ + 0.2));
+    const b2HorizPipe = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(0.085, 0.085, b2HorizLen, 10), steelHex),
+      this.metalVertexMat
+    );
+    b2HorizPipe.rotation.x = Math.PI * 0.5;
+    b2HorizPipe.position.set(b2X, b2Y + 0.02, (aqZ + 0.2 + b2DropZ) * 0.5);
+
+    const b2Elbow = new THREE.Mesh(
+      paintGeometry(new THREE.SphereGeometry(0.11, 8, 6), brassHex),
+      this.metalVertexMat
+    );
+    b2Elbow.position.set(b2X, b2Y + 0.02, b2DropZ);
+
+    // Upper & lower brushed-steel riser sections framing the central glowing cyan sight-glass window
+    const b2UpperPipe = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(0.082, 0.082, 0.36, 10), steelHex),
+      this.metalVertexMat
+    );
+    b2UpperPipe.position.set(b2X, b2Y - 0.16, b2DropZ);
+    const b2LowerPipe = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(0.088, 0.095, 0.56, 10), steelHex),
+      this.metalVertexMat
+    );
+    b2LowerPipe.position.set(b2X, 0.14, b2DropZ);
+    const b2FlangeTop = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(0.125, 0.125, 0.06, 10), brassHex),
+      this.metalVertexMat
+    );
+    b2FlangeTop.position.set(b2X, 0.94, b2DropZ);
+    const b2FlangeBot = b2FlangeTop.clone();
+    b2FlangeBot.position.y = 0.42;
+    const b2BaseCollar = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.42, 0.16, 0.42, 1, 0.03), bluestoneDark),
+      this.graniteVertexMat
+    );
+    b2BaseCollar.position.set(b2X, -0.04, b2DropZ);
+    aqStaticGroup.add(b2Header, b2HorizPipe, b2Elbow, b2UpperPipe, b2LowerPipe, b2FlangeTop, b2FlangeBot, b2BaseCollar);
+
+    setShadowFlags(aqStaticGroup, false, true);
+    parent.add(aqStaticGroup);
+
+    // --- 6. DYNAMIC ANIMATED FLOWING TURQUOISE WATER RIBBONS (userData.noMerge = true, 2-3 draw calls total!) ---
+    const waterDynamicGroup = new THREE.Group();
+    waterDynamicGroup.name = 'NorthCliffAqueductDynamicWater';
+    waterDynamicGroup.userData.noMerge = true;
+
+    const rPos: number[] = [];
+    const rNorm: number[] = [];
+    const rUv: number[] = [];
+    const rCol: number[] = [];
+    const rIdx: number[] = [];
+    const waterTint = new THREE.Color(0xffffff);
+
+    const appendRibbonStrip = (pts: THREE.Vector3[], width: number, uvScale = 2.2) => {
+      const baseVertex = rPos.length / 3;
+      let accDist = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (i > 0) accDist += p.distanceTo(pts[i - 1]);
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const tang = new THREE.Vector3().subVectors(next, prev);
+        const horiz = new THREE.Vector3(tang.x, 0, tang.z);
+        if (horiz.lengthSq() < 1e-5) horiz.set(1, 0, 0);
+        horiz.normalize();
+        const side = new THREE.Vector3().crossVectors(horiz, upVec).normalize();
+        const halfW = width * 0.5;
+        const left = p.clone().addScaledVector(side, -halfW);
+        const right = p.clone().addScaledVector(side, halfW);
+        rPos.push(left.x, left.y, left.z, right.x, right.y, right.z);
+
+        const segTang = tang.lengthSq() > 1e-6 ? tang.clone().normalize() : new THREE.Vector3(1, 0, 0);
+        const norm = new THREE.Vector3().crossVectors(side, segTang).normalize();
+        if (norm.y < 0) norm.negate();
+        rNorm.push(norm.x, norm.y, norm.z, norm.x, norm.y, norm.z);
+
+        // Decreasing V downstream so positive offset.y scrolls water strictly from NW waterfall -> Back Yard pond!
+        const vCoord = -accDist / uvScale;
+        rUv.push(0, vCoord, 1, vCoord);
+        rCol.push(waterTint.r, waterTint.g, waterTint.b, waterTint.r, waterTint.g, waterTint.b);
+
+        if (i < pts.length - 1) {
+          const b = baseVertex + i * 2;
+          rIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+    };
+
+    // Strip A: Feeder side-cascade arcing off the high NW waterfall right into the catch basin
+    const feederPts: THREE.Vector3[] = [];
+    const fTop = new THREE.Vector3(-22.75, 2.02, -13.65);
+    const fBot = new THREE.Vector3(-22.4, 1.59, -11.78);
+    for (let s = 0; s <= 6; s++) {
+      const u = s / 6;
+      feederPts.push(
+        new THREE.Vector3(
+          THREE.MathUtils.lerp(fTop.x, fBot.x, u),
+          THREE.MathUtils.lerp(fTop.y, fBot.y, Math.pow(u, 1.25)),
+          THREE.MathUtils.lerp(fTop.z, fBot.z, u)
+        )
+      );
+    }
+    appendRibbonStrip(feederPts, 0.54, 1.8);
+
+    // Strip B: Intake catch basin + NW curved trestle + full North-Cliff straight run + NE culvert turn
+    const fullMainPts: THREE.Vector3[] = [new THREE.Vector3(-22.4, 1.59, -11.95)];
+    for (const p of nwSamples) {
+      fullMainPts.push(new THREE.Vector3(p.x, p.y + 0.11, p.z));
+    }
+    const straightSteps = 12;
+    for (let i = 1; i <= straightSteps; i++) {
+      const u = i / straightSteps;
+      const sx = THREE.MathUtils.lerp(aqStartX, aqEndX, u);
+      fullMainPts.push(new THREE.Vector3(sx, getMainY(sx) + 0.11, aqZ));
+    }
+    appendRibbonStrip(fullMainPts, 0.34, 2.2);
+
+    // Strip C: NE Elbow turn south across north blast wall into Back Yard Stone Arch Culvert
+    appendRibbonStrip(
+      [
+        new THREE.Vector3(aqEndX, elbowY + 0.11, aqZ),
+        new THREE.Vector3(aqEndX, elbowY + 0.08, -6.54),
+        new THREE.Vector3(aqEndX, elbowY + 0.05, -6.24),
+      ],
+      0.3,
+      1.6
+    );
+
+    // Strip D: Branch 1 irrigation trough ribbon flowing south into Front Yard Rain Barrel
+    appendRibbonStrip(
+      [
+        new THREE.Vector3(b1X, b1Y + 0.04, aqZ + 0.16),
+        new THREE.Vector3(b1X, (b1Y + 1.09) * 0.5 + 0.02, (aqZ + 0.16 - 4.45) * 0.5),
+        new THREE.Vector3(b1X, 1.11, -4.45),
+      ],
+      0.14,
+      1.4
+    );
+
+    const aqRibbonGeo = new THREE.BufferGeometry();
+    aqRibbonGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+    aqRibbonGeo.setAttribute('normal', new THREE.Float32BufferAttribute(rNorm, 3));
+    aqRibbonGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
+    aqRibbonGeo.setAttribute('color', new THREE.Float32BufferAttribute(rCol, 3));
+    aqRibbonGeo.setIndex(rIdx);
+
+    const aqRibbonMesh = new THREE.Mesh(aqRibbonGeo, this.aqueductWaterMat);
+    aqRibbonMesh.castShadow = false;
+    aqRibbonMesh.receiveShadow = false;
+    aqRibbonMesh.userData.noMerge = true;
+    waterDynamicGroup.add(aqRibbonMesh);
+
+    // Branch 1 vertical pouring trickle into Front Yard Rain Barrel (-10.82, 0.80..1.02, -4.45)
+    const barrelPourGeo = paintGeometry(new THREE.CylinderGeometry(0.026, 0.036, 0.28, 7), 0xdffbff);
+    const barrelPourMesh = new THREE.Mesh(barrelPourGeo, this.aqueductWaterMat);
+    barrelPourMesh.position.set(b1X, 0.9, -4.45);
+    barrelPourMesh.castShadow = false;
+    barrelPourMesh.receiveShadow = false;
+    barrelPourMesh.userData.noMerge = true;
+    this.aqueductBranchFlowMesh = barrelPourMesh;
+    waterDynamicGroup.add(barrelPourMesh);
+
+    // Branch 2 glowing cyan water sight-glass window on the vertical B1 intake riser (ZERO PointLights!)
+    const b2SightMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.092, 0.48, 10), this.aqueductSightMat);
+    b2SightMesh.position.set(b2X, 0.68, b2DropZ);
+    b2SightMesh.castShadow = false;
+    b2SightMesh.receiveShadow = false;
+    b2SightMesh.userData.noMerge = true;
+    waterDynamicGroup.add(b2SightMesh);
+
+    parent.add(waterDynamicGroup);
+    this.applyAqueductVisualState();
+  }
+
+  private applyAqueductVisualState(): void {
+    if (!this.aqueductWaterMat || !this.aqueductSightMat) return;
+    if (this.springSluiceOpen) {
+      this.aqueductWaterMat.color.copy(this.aqueductWeatherColor);
+      this.aqueductWaterMat.emissive.copy(this.aqueductWeatherEmissive);
+      this.aqueductWaterMat.emissiveIntensity =
+        this.aqueductWeatherEmissiveBase + (this.springSluiceMaintained ? 0.14 : 0.04);
+      this.aqueductWaterMat.opacity = this.springSluiceMaintained ? 0.96 : 0.88;
+
+      this.aqueductSightMat.color.setHex(this.springSluiceMaintained ? 0xb8fcff : 0x92eef8);
+      this.aqueductSightMat.emissive.setHex(this.springSluiceMaintained ? 0x4ae0f5 : 0x35b8cf);
+      this.aqueductSightMat.emissiveIntensity = this.springSluiceMaintained ? 0.6 : 0.4;
+      this.aqueductSightMat.opacity = 0.9;
+    } else {
+      this.aqueductWaterMat.color.setHex(0x6d8794);
+      this.aqueductWaterMat.emissive.setHex(0x162b34);
+      this.aqueductWaterMat.emissiveIntensity = 0.04;
+      this.aqueductWaterMat.opacity = 0.26;
+
+      this.aqueductSightMat.color.setHex(0x526570);
+      this.aqueductSightMat.emissive.setHex(0x1a2830);
+      this.aqueductSightMat.emissiveIntensity = 0.06;
+      this.aqueductSightMat.opacity = 0.45;
+    }
+    if (this.aqueductBranchFlowMesh) {
+      this.aqueductBranchFlowMesh.visible = this.springSluiceOpen;
+    }
+  }
+
+  public setSpringSluiceFlow(open: boolean, maintained: boolean): void {
+    this.springSluiceOpen = open;
+    this.springSluiceMaintained = maintained;
+    this.applyAqueductVisualState();
   }
 
   // ============================================================================
@@ -4374,6 +4958,11 @@ export class HilltopEnvironment {
         break;
     }
 
+    this.aqueductWeatherColor.copy(this.waterVertexMat.color);
+    this.aqueductWeatherEmissive.copy(this.waterVertexMat.emissive);
+    this.aqueductWeatherEmissiveBase = this.waterVertexMat.emissiveIntensity;
+    this.applyAqueductVisualState();
+
     this.baseMistOpacity = mistOpacity;
     this.valleyMistMesh.visible = mistVisible;
     this.valleyMistUpperMesh.visible = mistVisible;
@@ -4487,9 +5076,17 @@ export class HilltopEnvironment {
     // 4b. Glide Supply Cable Car Basket back & forth along diagonal canyon cableway with forced-perspective scaling!
     this.updateCableCarPose(this.elapsed);
 
-    // 4c. Gently flow canyon waterfalls & winding turquoise valley river downstream (0 extra draw calls!)
+    // 4c. Gently flow canyon waterfalls, North-Cliff aqueduct & winding turquoise valley river downstream!
     if (this.waterTex) {
       this.waterTex.offset.y = (this.waterTex.offset.y + step * 0.42) % 1;
+    }
+    if (this.aqueductWaterTex) {
+      const aqSpeed = !this.springSluiceOpen ? 0.04 : this.springSluiceMaintained ? 0.96 : 0.62;
+      this.aqueductWaterTex.offset.y = (this.aqueductWaterTex.offset.y + step * aqSpeed) % 1;
+      if (this.springSluiceOpen && this.aqueductSightMat) {
+        const baseGlow = this.springSluiceMaintained ? 0.6 : 0.4;
+        this.aqueductSightMat.emissiveIntensity = baseGlow + Math.sin(this.elapsed * 3.8) * 0.08;
+      }
     }
 
     // 5. Gently breathe & drift permanent valley basin & canyon waterfall translucent mist sheets
@@ -4527,6 +5124,10 @@ export class HilltopEnvironment {
     this.zapShardGeo.dispose();
     this.zapCoreGeo.dispose();
     this.zapSparkMat.dispose();
+    this.aqueductWaterTex?.dispose();
+    this.aqueductWaterMat?.dispose();
+    this.aqueductSightMat?.dispose();
+    this.aqueductBranchFlowMesh = null;
     disposeSceneChildren(this.group);
     this.cableCarGroup = null;
     this.cableCarCurve = null;

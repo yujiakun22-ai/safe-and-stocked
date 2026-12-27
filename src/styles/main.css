@@ -2762,7 +2762,7 @@ kbd {
 
 .codex-estate-pills {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 7px;
   min-width: 0;
 }
@@ -3194,6 +3194,30 @@ kbd {
   color: #7d4e0b;
 }
 
+.weather-spring-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--surface-sub);
+  border: 1.5px solid #d7cfc0;
+  color: var(--text-muted);
+}
+
+.weather-spring-strip.is-active {
+  background: #e3f5f6;
+  border-color: #93cfd6;
+  color: #134a54;
+}
+
+.weather-spring-strip strong {
+  font-weight: 900;
+  color: #0e6372;
+}
+
 .weather-card-footer {
   display: flex;
   align-items: center;
@@ -3572,12 +3596,42 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 8px 11px;
   border-radius: 14px;
   background: var(--surface-sub);
   border: 1.5px solid #e0d8c8;
   flex-wrap: wrap;
+}
+
+.farm-toolbar-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.farm-spring-dew-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+  background: #e1f5f6;
+  border: 1.5px solid #8ecbd4;
+  color: #134b54;
+  box-shadow: 0 2px 0 #b8dce2;
+}
+
+.farm-spring-dew-badge.is-full {
+  background: #d8f4ee;
+  border-color: #6cc4b4;
+  color: #0f473f;
+  box-shadow: 0 2px 0 #9cd6cb;
 }
 
 .farm-weather-badge {
@@ -4087,6 +4141,22 @@ kbd {
   color: #144a35;
 }
 
+.farm-dog-chip.is-fish-ready {
+  border-color: #e4ba48;
+  background: #fef3cc;
+  color: #543707;
+}
+
+.farm-dog-chip.is-fish-done {
+  border-color: #93cfd6;
+  background: #e3f5f6;
+  color: #134b54;
+}
+
+.farm-btn-dog-fish {
+  box-shadow: 0 3px 0 var(--butter-lip);
+}
+
 .farm-dog-actions {
   display: flex;
   align-items: center;
@@ -4137,6 +4207,205 @@ kbd {
 .garden-modal-body::-webkit-scrollbar-thumb {
   background: #cfc6b5;
   border-radius: 999px;
+}
+
+/* Mountain Spring Water-Cycle Synergy Strip (Matte Pastel-Aqua Nintendo Clay) */
+.spring-synergy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 15px;
+  background: #e3f5f6;
+  border: 1.5px solid #96d1d8;
+  box-shadow: 0 3px 0 #7bb9c2;
+  color: #12444d;
+}
+
+.spring-synergy-card.is-max {
+  background: #dcf5f1;
+  border-color: #74c9bc;
+  box-shadow: 0 3px 0 #59afa3;
+}
+
+.spring-synergy-card.is-closed {
+  background: #f3efe6;
+  border-color: #d6ccbc;
+  box-shadow: 0 3px 0 #c5baa8;
+  color: #525d6b;
+}
+
+.spring-synergy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.spring-synergy-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.spring-synergy-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #103e47;
+  letter-spacing: 0.01em;
+}
+
+.spring-synergy-card.is-closed .spring-synergy-title {
+  color: #46505e;
+}
+
+.spring-flow-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  white-space: nowrap;
+  background: var(--surface-pill);
+  border: 1.5px solid #86c7d1;
+  color: #115360;
+}
+
+.spring-flow-pill.is-max {
+  background: #67cba5;
+  border-color: #42a580;
+  color: #0e3326;
+}
+
+.spring-flow-pill.is-closed {
+  background: #e8e1d5;
+  border-color: #ccc2b0;
+  color: #5a6472;
+}
+
+.spring-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.spring-btn-maintain {
+  background: var(--mint);
+  border-color: #4aa784;
+  color: var(--mint-ink);
+  box-shadow: 0 3px 0 var(--mint-lip);
+}
+
+.spring-btn-maintain:hover:not(:disabled) {
+  background: #77d4b0;
+  border-color: #42a580;
+  box-shadow: 0 4px 0 var(--mint-lip);
+}
+
+.spring-btn-toggle {
+  background: var(--surface-pill);
+  border-color: #9dc8d0;
+  color: #1c4e59;
+  box-shadow: 0 3px 0 #89b5be;
+}
+
+.spring-btn-toggle:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #7eb5bf;
+  box-shadow: 0 4px 0 #89b5be;
+}
+
+.spring-btn-toggle.is-reopen {
+  background: var(--sky);
+  border-color: #5fa5ce;
+  color: var(--sky-ink);
+  box-shadow: 0 3px 0 var(--sky-lip);
+}
+
+.spring-btn-drift-ready {
+  box-shadow: 0 3px 0 var(--butter-lip);
+}
+
+.spring-btn-drift-idle {
+  background: #eef4f5;
+  border-color: #c8dce0;
+  color: #5b727a;
+  box-shadow: none;
+}
+
+.spring-bonus-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.spring-bonus-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(252, 250, 246, 0.78);
+  border: 1px solid #cad9dc;
+  color: #5c6c75;
+  white-space: nowrap;
+}
+
+.spring-bonus-pill.is-on {
+  background: var(--surface-pill);
+  border-color: #8cc9d2;
+  color: #124954;
+}
+
+.spring-bonus-pill.is-bloom {
+  background: #fce8f1;
+  border-color: #e3acc4;
+  color: #6b2344;
+}
+
+.spring-clue-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: #faf6eb;
+  border: 1px solid #d9d0bd;
+  color: #3a4654;
+  font-size: 11px;
+  line-height: 1.38;
+  min-width: 0;
+}
+
+.spring-clue-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  background: #dff4ea;
+  border: 1px solid #8ecfb4;
+  color: #164b37;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.spring-clue-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  color: #36414f;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .garden-toolbar {
@@ -4694,6 +4963,12 @@ kbd {
   background: #dff6ec;
   border-color: #75cca9;
   color: #164c36;
+}
+
+.pond-stat-chip.is-fish {
+  background: #fef3cc;
+  border-color: #e4ba48;
+  color: #543707;
 }
 
 .pond-catch-list {
@@ -5446,8 +5721,19 @@ body.modal-open .toast-stack {
   }
 
   .farm-dog-card,
-  .pond-log-strip {
+  .pond-log-strip,
+  .spring-synergy-card {
     padding: 7px 10px;
+    gap: 5px;
+  }
+
+  .spring-synergy-title {
+    font-size: 11.5px;
+  }
+
+  .spring-bonus-pill {
+    padding: 2px 7px;
+    font-size: 10px;
   }
 
   #top-hud {
