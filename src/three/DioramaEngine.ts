@@ -6,7 +6,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { sfx } from '../audio/sfx';
 import { DECOR_SLOTS, DECOR_SLOT_MAP } from '../data/decorations';
 import { HOME_GATE_POS, SHOP_MAP, type DistrictLocationId, type ShopId } from '../data/locations';
-import { isOutdoorRoom, ROOM_MAP, type RoomId, type SafeHouseFloor, type SafeHouseZone } from '../data/rooms';
+import { isOutdoorRoom, isRooftopRoom, ROOM_MAP, type RoomId, type SafeHouseFloor, type SafeHouseZone } from '../data/rooms';
+import { ROOFTOP_BOUNDS, SNIPER_RIFLE_MAP, SNIPER_RIFLE_TIER, type SniperRifleDef } from '../data/rooftop';
 import { gameEvents, type GraphicsQuality } from '../events/gameEvents';
 import { gameStore, type CameraMode, type SceneKey } from '../state/gameStore';
 import { renderAllItemThumbnails } from './itemThumbnails';
@@ -229,6 +230,23 @@ export class DioramaEngine {
   private lastHoverRaycastTime = 0;
   private lastCombatHudEmitTime = 0;
   private lastCombatHudSig = '';
+
+  // Real-Time 3D Rooftop Sniper Mode camera, ballistics & reticle aim rig (0 new PointLights!)
+  private sniperMode = false;
+  private sniperZoomLevel: 1 | 2 = 1;
+  private sniperFireCooldown = 0;
+  private sniperReloadTimer = 0;
+  private sniperRecoilPitch = 0;
+  private sniperBreathHeld = false;
+  private sniperAimSmooth = new THREE.Vector2(0, 0);
+  private sniperCurrentFov = BASE_CAMERA_FOV;
+  private sniperClock = 0;
+  private lastSniperHudEmitTime = 0;
+  private lastSniperHudSig = '';
+  private readonly sniperPerchCamPos = new THREE.Vector3(-8.4, 6.25, 1.35);
+  private readonly sniperLookScratch = new THREE.Vector3();
+  private readonly sniperAimWorldScratch = new THREE.Vector3();
+  private readonly sniperGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.5);
   private readonly projVec = new THREE.Vector3();
   private readonly scratchLookTarget = new THREE.Vector3();
   private readonly scratchForward = new THREE.Vector3();
@@ -479,6 +497,9 @@ export class DioramaEngine {
     if (floor === 'basement') {
       return DECOR_SLOTS.filter((s) => s.floor === 'basement');
     }
+    if (zone === 'rooftop') {
+      return [];
+    }
     if (zone === 'yard') {
       return DECOR_SLOTS.filter((s) => s.floor === 'ground' && Boolean(s.outdoor));
     }
@@ -487,6 +508,14 @@ export class DioramaEngine {
 
   private computeSafeHouseFollowLook(): THREE.Vector3 {
     const focus = this.safeHouse.getPlayerFocusState();
+    if (focus.floor === 'ground' && focus.zone === 'rooftop') {
+      // Crisp elevated rooftop follow framing showcasing the flat deck & west cliff vista!
+      return this.scratchFollowLook.set(
+        focus.position.x * 0.85 - 0.55,
+        focus.position.y + 0.9,
+        focus.position.z * 0.82 + 0.15
+      );
+    }
     if (focus.floor === 'ground' && focus.zone === 'yard') {
       if (this.safeHouse.isFishingActive()) {
         return this.scratchFollowLook.set(14.0, 0.85, -2.05);
@@ -621,6 +650,16 @@ export class DioramaEngine {
     this.handleResize();
   };
 
+  private onWindowPointerMove = (e: PointerEvent): void => {
+    if (!this.sniperMode || this.isModalLocked || this.isTransitioning) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+    const ny = THREE.MathUtils.clamp(-(((e.clientY - rect.top) / rect.height) * 2 - 1), -1, 1);
+    this.pointerNorm.set(nx, ny);
+    this.mouseNDC.set(nx, ny);
+  };
+
   private onWindowKeyDown = (e: KeyboardEvent): void => {
     if (e.key === 'F3' && !isTextInputElement(e.target)) {
       e.preventDefault();
@@ -631,6 +670,33 @@ export class DioramaEngine {
     }
 
     if (this.isModalLocked || isTextInputElement(e.target)) return;
+
+    // Dedicated Real-Time 3D Sniper Scope controls (suppresses WASD, floor hotkeys, decor & normal actions!)
+    if (this.sniperMode) {
+      const sk = e.key.toLowerCase();
+      if (e.key === 'Escape' || sk === 'q') {
+        e.preventDefault();
+        if (!e.repeat) {
+          gameEvents.emit('sniper-mode-change', false);
+        }
+        return;
+      }
+      if (sk === 'r') {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.tryStartSniperReload();
+        }
+        return;
+      }
+      if (e.key === 'Shift') {
+        if (!e.repeat) {
+          this.sniperBreathHeld = !this.sniperBreathHeld;
+          this.emitSniperState(null);
+        }
+        return;
+      }
+      return;
+    }
 
     if (e.code === 'Space') {
       if (this.activeScene === 'DistrictScene' && !this.isTransitioning) {
@@ -675,6 +741,10 @@ export class DioramaEngine {
           if (this.safeHouse.getActiveFloor() !== 'basement') {
             gameEvents.emit('switch-floor', 'basement');
           }
+        } else if (k === '3') {
+          if (this.safeHouse.getActiveFloor() !== 'ground' || this.safeHouse.getActiveZone() !== 'rooftop') {
+            gameEvents.emit('enter-safehouse-zone', { zone: 'rooftop', entry: 'front' });
+          }
         } else if (k === '0' || k === '`') {
           if (this.safeHouse.getActiveFloor() !== 'ground' || this.safeHouse.getActiveZone() !== 'yard') {
             gameEvents.emit('enter-safehouse-zone', { zone: 'yard', entry: 'front' });
@@ -718,11 +788,16 @@ export class DioramaEngine {
       e.preventDefault();
     });
 
-    // Mouse Wheel Zoom with seamless Follow <-> Overview auto-switching in BOTH SafeHouse & Commercial Street!
+    // Mouse Wheel Zoom (toggles 1.8x <-> 3.2x in Sniper Mode; Follow <-> Overview zoom normally!)
     canvas.addEventListener(
       'wheel',
       (e) => {
         if (this.isModalLocked || this.isTransitioning) return;
+        if (this.sniperMode) {
+          e.preventDefault();
+          this.toggleSniperZoom();
+          return;
+        }
         e.preventDefault();
         const rawDelta = Math.sign(e.deltaY) * Math.min(0.14, Math.max(0.055, Math.abs(e.deltaY) * 0.001));
         const nextZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.42, 1.3);
@@ -765,9 +840,28 @@ export class DioramaEngine {
       { passive: false }
     );
 
-    // Right-Click (button 2) or Middle-Click (button 1) Drag Pan
+    // Sniper Mode fire/zoom OR Right-Click (button 2) / Middle-Click (button 1) Drag Pan
     canvas.addEventListener('pointerdown', (e) => {
       if (this.isModalLocked || this.isTransitioning) return;
+      if (this.sniperMode) {
+        const targetEl = e.target as Element | null;
+        if (targetEl?.closest('.sniper-controls-bar')) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const nx = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+          const ny = THREE.MathUtils.clamp(-(((e.clientY - rect.top) / rect.height) * 2 - 1), -1, 1);
+          this.pointerNorm.set(nx, ny);
+          this.mouseNDC.set(nx, ny);
+        }
+        if (e.button === 0) {
+          e.preventDefault();
+          this.fireSniperShot();
+        } else if (e.button === 2) {
+          e.preventDefault();
+          this.toggleSniperZoom();
+        }
+        return;
+      }
       if (e.button === 2 || e.button === 1) {
         e.preventDefault();
         this.isPanning = true;
@@ -821,6 +915,11 @@ export class DioramaEngine {
         return;
       }
 
+      if (this.sniperMode) {
+        canvas.style.cursor = 'crosshair';
+        return;
+      }
+
       // Throttle hover cursor raycast (~15Hz) so pointermove does not hammer CPU traversing hundreds of sub-meshes
       const now = performance.now();
       if (now - this.lastHoverRaycastTime < 66) return;
@@ -837,6 +936,7 @@ export class DioramaEngine {
     });
 
     canvas.addEventListener('click', (e) => {
+      if (this.sniperMode) return;
       if (e.button !== 0 || this.isPanning || this.isTransitioning || this.isModalLocked) return;
       const rect = canvas.getBoundingClientRect();
       this.mouseNDC.set(
@@ -880,6 +980,7 @@ export class DioramaEngine {
     window.addEventListener('keydown', this.onWindowKeyDown);
     window.addEventListener('keyup', this.onWindowKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('pointermove', this.onWindowPointerMove);
 
     this.unsubscribers.push(
       gameEvents.on('modal-lock-change', (locked: boolean) => {
@@ -933,6 +1034,9 @@ export class DioramaEngine {
         }
       }),
       gameEvents.on('switch-floor', (floor: SafeHouseFloor) => {
+        if (this.sniperMode) {
+          this.exitSniperMode(true, true);
+        }
         gameStore.setSafeHouseFloor(floor);
         if (this.safeHouse.getActiveFloor() !== floor) {
           this.safeHouse.setFloor(floor, false);
@@ -960,6 +1064,9 @@ export class DioramaEngine {
         }
       }),
       gameEvents.on('enter-safehouse-zone', ({ zone, entry, focusOnly }) => {
+        if (this.sniperMode && zone !== 'rooftop') {
+          this.exitSniperMode(true, true);
+        }
         if (this.safeHouse.getActiveFloor() !== 'ground') {
           gameStore.setSafeHouseFloor('ground');
           this.safeHouse.setFloor('ground', false);
@@ -1027,11 +1134,38 @@ export class DioramaEngine {
       gameEvents.on('focus-hilltop-target', (target) => {
         this.applyHilltopTargetFocus(target);
       }),
+      gameEvents.on('sniper-mode-change', (active: boolean) => {
+        if (active) {
+          this.enterSniperMode();
+        } else {
+          this.exitSniperMode(true, false);
+        }
+      }),
+      gameEvents.on('sniper-reload-request', () => {
+        if (this.sniperMode) {
+          this.tryStartSniperReload();
+        }
+      }),
+      gameEvents.on('sniper-trigger-wave', () => {
+        this.safeHouse.spawnSniperPatrolWave();
+        if (this.sniperMode) {
+          this.emitSniperState(null);
+        }
+      }),
+      gameEvents.on('rooftop-changed', () => {
+        if (this.sniperMode) {
+          this.emitSniperState(null);
+        }
+      }),
       gameEvents.on('focus-district-shop', (target: DistrictLocationId | 'overview') => {
         this.applyDistrictShopFocus(target);
       }),
       gameEvents.on('toggle-decor-mode', (explicit?: boolean) => {
         const next = typeof explicit === 'boolean' ? explicit : !this.safeHouse.decorRenderer.isDecorMode();
+        if (next && this.safeHouse.getActiveFloor() === 'ground' && this.safeHouse.getActiveZone() === 'rooftop') {
+          this.safeHouse.setDecorMode(false);
+          return;
+        }
         this.safeHouse.setDecorMode(next);
         if (next) {
           const activeFloor = this.safeHouse.getActiveFloor();
@@ -1113,6 +1247,9 @@ export class DioramaEngine {
         this.forceShadowUpdate();
       }),
       gameEvents.on('game-reset', () => {
+        if (this.sniperMode) {
+          this.exitSniperMode(true, true);
+        }
         this.transitionFlight = null;
         this.isTransitioning = false;
         this.resetCameraFov();
@@ -1127,8 +1264,225 @@ export class DioramaEngine {
     );
   }
 
+  private emitSniperState(hitMarker: 'body' | 'head' | 'kill' | null = null): void {
+    const rt = gameStore.getRooftopStatus();
+    const rifle = SNIPER_RIFLE_MAP[rt.sniperRifleId] ?? SNIPER_RIFLE_MAP.air_hunter;
+    const counts = this.safeHouse.getSniperThreatCounts();
+    this.lastSniperHudSig = `${this.sniperMode ? 1 : 0}:${this.sniperZoomLevel}:${rt.sniperRifleId}:${rt.sniperMag}:${rt.sniperReserveAmmo}:${this.sniperReloadTimer > 0 ? 1 : 0}:${this.sniperBreathHeld ? 1 : 0}:${counts.zombies}:${counts.raiders}:${rt.totalSnipeKills}:${rt.totalHeadshots}`;
+    this.lastSniperHudEmitTime = performance.now();
+    gameEvents.emit('sniper-state-update', {
+      active: this.sniperMode,
+      zoomLevel: this.sniperZoomLevel,
+      rifleName: rifle.name,
+      mag: rt.sniperMag,
+      magMax: rifle.magSize,
+      reserve: rt.sniperReserveAmmo,
+      reloading: this.sniperReloadTimer > 0,
+      breathHeld: this.sniperBreathHeld,
+      aliveZombies: counts.zombies,
+      aliveRaiders: counts.raiders,
+      totalKills: rt.totalSnipeKills,
+      totalHeadshots: rt.totalHeadshots,
+      hitMarker,
+    });
+  }
+
+  private enterSniperMode(): void {
+    if (this.isTransitioning) return;
+    if (this.activeScene !== 'SafeHouseScene') {
+      this.commitSceneSwitch('SafeHouseScene', true);
+    }
+    if (this.safeHouse.decorRenderer.isDecorMode()) {
+      gameEvents.emit('toggle-decor-mode', false);
+    }
+    if (this.safeHouse.getActiveFloor() !== 'ground') {
+      gameStore.setSafeHouseFloor('ground');
+      this.safeHouse.setFloor('ground', false);
+    }
+    if (this.safeHouse.getActiveZone() !== 'rooftop') {
+      this.safeHouse.setZone('rooftop', 'front', true);
+    }
+
+    this.sniperMode = true;
+    this.sniperZoomLevel = 1;
+    this.sniperFireCooldown = 0;
+    this.sniperReloadTimer = 0;
+    this.sniperRecoilPitch = 0;
+    this.sniperBreathHeld = false;
+    this.sniperClock = 0;
+    this.sniperCurrentFov = this.camera.fov;
+    this.sniperAimSmooth.copy(this.pointerNorm);
+    this.isPanning = false;
+    this.panPointerId = null;
+    this.temporaryFocusTarget = null;
+    this.temporaryFocusZoom = null;
+    this.targetPanOffset.set(0, 0, 0);
+    this.currentPanOffset.set(0, 0, 0);
+    this.keysDown.clear();
+    this.queuedPress.clear();
+    this.clearWorldLabels();
+    this.renderer.domElement.style.cursor = 'crosshair';
+    this.emitSniperState(null);
+  }
+
+  private exitSniperMode(emitStateUpdate = true, emitModeChange = false): void {
+    if (!this.sniperMode) return;
+    this.sniperMode = false;
+    this.sniperZoomLevel = 1;
+    this.sniperFireCooldown = 0;
+    this.sniperReloadTimer = 0;
+    this.sniperRecoilPitch = 0;
+    this.sniperBreathHeld = false;
+    this.sniperCurrentFov = BASE_CAMERA_FOV;
+    this.resetCameraFov();
+    this.safeHouse.setSniperAimPoint(null);
+    this.renderer.domElement.style.cursor = 'default';
+    if (this.activeScene === 'SafeHouseScene') {
+      this.snapCameraForSafeHouse();
+      this.updateCameraRig(1);
+    }
+    if (emitModeChange) {
+      gameEvents.emit('sniper-mode-change', false);
+    }
+    if (emitStateUpdate) {
+      this.emitSniperState(null);
+    }
+  }
+
+  private toggleSniperZoom(): void {
+    if (!this.sniperMode) return;
+    this.sniperZoomLevel = this.sniperZoomLevel === 1 ? 2 : 1;
+    this.emitSniperState(null);
+  }
+
+  private tryStartSniperReload(): void {
+    if (!this.sniperMode || this.sniperReloadTimer > 0) return;
+    const rt = gameStore.getRooftopStatus();
+    const rifle = SNIPER_RIFLE_MAP[rt.sniperRifleId] ?? SNIPER_RIFLE_MAP.air_hunter;
+    if (rt.sniperMag >= rifle.magSize) {
+      gameStore.notifyToast('🎯 弹匣已满，随时可以击发！');
+      return;
+    }
+    if (rt.sniperReserveAmmo <= 0) {
+      gameStore.notifyToast('弹药耗尽！可领天台弹药箱或在装备铺补充');
+      return;
+    }
+    this.sniperReloadTimer = rifle.reloadTime;
+    sfx.playSniperReload();
+    this.emitSniperState(null);
+  }
+
+  private fireSniperShot(): void {
+    if (!this.sniperMode || this.isModalLocked || this.isTransitioning) return;
+    if (this.sniperFireCooldown > 0 || this.sniperReloadTimer > 0) return;
+
+    const rt = gameStore.getRooftopStatus();
+    const rifle: SniperRifleDef = SNIPER_RIFLE_MAP[rt.sniperRifleId] ?? SNIPER_RIFLE_MAP.air_hunter;
+    if (rt.sniperMag <= 0) {
+      if (rt.sniperReserveAmmo > 0) {
+        this.tryStartSniperReload();
+      } else {
+        gameStore.notifyToast('弹药耗尽！可领天台弹药箱或在装备铺补充');
+      }
+      return;
+    }
+
+    const consumed = gameStore.consumeSniperRound();
+    if (!consumed.ok) return;
+
+    const tier = SNIPER_RIFLE_TIER[rifle.id] ?? 1;
+    sfx.playSniperShot(tier);
+    this.sniperFireCooldown = rifle.fireCooldown;
+    this.sniperRecoilPitch = 0.036;
+
+    // Raycast crosshair NDC directly against live sniper target hitboxes (<=16 meshes -> <0.05ms!)
+    this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+    const hits = this.raycaster.intersectObjects(this.safeHouse.getSniperTargetMeshes(), false);
+    let hitObj: THREE.Object3D | null = null;
+    if (hits.length > 0) {
+      const bestHit =
+        hits.find((h) => h.object.userData?.zone === 'head' && h.distance <= hits[0].distance + 0.25) ?? hits[0];
+      hitObj = bestHit.object;
+      this.sniperAimWorldScratch.copy(bestHit.point);
+    } else {
+      const hitPlane = this.raycaster.ray.intersectPlane(this.sniperGroundPlane, this.sniperAimWorldScratch);
+      if (!hitPlane) {
+        this.raycaster.ray.at(24, this.sniperAimWorldScratch);
+      }
+    }
+
+    this.safeHouse.setSniperAimPoint(this.sniperAimWorldScratch);
+    const res = this.safeHouse.handleSniperShot(hitObj, this.sniperAimWorldScratch, rifle);
+    const hitMarker: 'body' | 'head' | 'kill' | null =
+      res.killed ? 'kill' : res.hitZone === 'head' ? 'head' : res.hitZone === 'body' ? 'body' : null;
+    this.emitSniperState(hitMarker);
+  }
+
+  private updateSniperRig(dt: number, now: number): void {
+    this.sniperClock += dt;
+    if (this.sniperFireCooldown > 0) {
+      this.sniperFireCooldown = Math.max(0, this.sniperFireCooldown - dt);
+    }
+    if (this.sniperReloadTimer > 0) {
+      this.sniperReloadTimer = Math.max(0, this.sniperReloadTimer - dt);
+      if (this.sniperReloadTimer === 0) {
+        gameStore.reloadSniperMag();
+        this.emitSniperState(null);
+      }
+    }
+
+    // Damped pitch recoil kick recovery
+    this.sniperRecoilPitch = THREE.MathUtils.lerp(this.sniperRecoilPitch, 0, Math.min(1, dt * 11));
+    this.sniperAimSmooth.lerp(this.pointerNorm, Math.min(1, dt * 9.5));
+
+    // Smoothly perch camera above the rooftop sniper sandbag nest
+    this.camera.position.lerp(this.sniperPerchCamPos, Math.min(1, dt * 10));
+
+    // Base look (-20.4, 0.85, 1.45), tracking pointer (Note: facing -X means screen right = -Z!)
+    const swayMult = this.sniperBreathHeld ? 0.15 : 1.0;
+    const swayZ = Math.sin(this.sniperClock * 1.45) * 0.14 * swayMult;
+    const swayY = Math.cos(this.sniperClock * 2.15) * 0.09 * swayMult;
+    const recoilLookY = this.sniperRecoilPitch * 12.0;
+
+    const lookX = THREE.MathUtils.clamp(-20.4 - this.sniperAimSmooth.y * 2.1, -24.5, -18.0);
+    const lookY = THREE.MathUtils.clamp(0.85 + this.sniperAimSmooth.y * 1.45 + swayY + recoilLookY, -1.0, 2.6);
+    const lookZ = THREE.MathUtils.clamp(1.45 - this.sniperAimSmooth.x * 5.6 + swayZ, -5.6, 8.4);
+
+    this.sniperLookScratch.set(lookX, lookY, lookZ);
+    this.camera.lookAt(this.sniperLookScratch);
+
+    // Smooth dual-magnification FOV zoom (1.8x -> 20deg, 3.2x -> rifle.zoomMaxFov)
+    const rt = gameStore.getRooftopStatus();
+    const rifle = SNIPER_RIFLE_MAP[rt.sniperRifleId] ?? SNIPER_RIFLE_MAP.air_hunter;
+    const targetFov = this.sniperZoomLevel === 1 ? 20 : rifle.zoomMaxFov;
+    this.sniperCurrentFov = THREE.MathUtils.lerp(this.sniperCurrentFov, targetFov, Math.min(1, dt * 11));
+    if (Math.abs(this.camera.fov - this.sniperCurrentFov) > 0.01) {
+      this.camera.fov = this.sniperCurrentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Pivot visible 3D rooftop rifle smoothly toward current crosshair aim ray
+    this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+    if (!this.raycaster.ray.intersectPlane(this.sniperGroundPlane, this.sniperAimWorldScratch)) {
+      this.raycaster.ray.at(22, this.sniperAimWorldScratch);
+    }
+    this.safeHouse.setSniperAimPoint(this.sniperAimWorldScratch);
+
+    // Keep live threat counters synced when targets respawn or waves spawn (~4Hz dirty-checked)
+    if (now - this.lastSniperHudEmitTime >= 240) {
+      const counts = this.safeHouse.getSniperThreatCounts();
+      const sig = `${this.sniperMode ? 1 : 0}:${this.sniperZoomLevel}:${rt.sniperRifleId}:${rt.sniperMag}:${rt.sniperReserveAmmo}:${this.sniperReloadTimer > 0 ? 1 : 0}:${this.sniperBreathHeld ? 1 : 0}:${counts.zombies}:${counts.raiders}:${rt.totalSnipeKills}:${rt.totalHeadshots}`;
+      if (sig !== this.lastSniperHudSig) {
+        this.emitSniperState(null);
+      }
+    }
+  }
+
   private applyRoomFocus(target: RoomId | 'overview'): void {
     if (this.activeScene !== 'SafeHouseScene') return;
+    if (this.sniperMode) {
+      this.exitSniperMode(true, true);
+    }
 
     if (target === 'overview') {
       this.applyCameraMode('overview', false, true);
@@ -1137,6 +1491,24 @@ export class DioramaEngine {
 
     const room = ROOM_MAP[target];
     if (!room) return;
+
+    if (isRooftopRoom(target)) {
+      if (this.safeHouse.getActiveFloor() !== 'ground') {
+        gameStore.setSafeHouseFloor('ground');
+        this.safeHouse.setFloor('ground', false);
+        gameEvents.emit('switch-floor', 'ground');
+      }
+      if (this.safeHouse.getActiveZone() !== 'rooftop') {
+        this.safeHouse.setZone('rooftop', 'front');
+      }
+      this.temporaryFocusTarget = new THREE.Vector3(room.centerX, ROOFTOP_BOUNDS.deckY + 0.9, room.centerZ);
+      this.temporaryFocusZoom = 0.56;
+      this.targetLook.copy(this.temporaryFocusTarget);
+      this.targetZoom = 0.56;
+      this.targetPanOffset.set(0, 0, 0);
+      this.forceShadowUpdate();
+      return;
+    }
 
     if (isOutdoorRoom(target)) {
       if (this.safeHouse.getActiveFloor() !== 'ground') {
@@ -1174,8 +1546,21 @@ export class DioramaEngine {
     this.forceShadowUpdate();
   }
 
-  private applyHilltopTargetFocus(target: 'spring_sluice' | 'cableway_landing' | 'b1_utility' | 'hotpot'): void {
+  private applyHilltopTargetFocus(
+    target:
+      | 'spring_sluice'
+      | 'cableway_landing'
+      | 'b1_utility'
+      | 'hotpot'
+      | 'rooftop_solar'
+      | 'rooftop_rain'
+      | 'rooftop_conservatory'
+      | 'rooftop_sniper'
+  ): void {
     if (this.activeScene !== 'SafeHouseScene') return;
+    if (this.sniperMode) {
+      this.exitSniperMode(true, true);
+    }
 
     if (target === 'b1_utility') {
       if (this.safeHouse.getActiveFloor() !== 'basement') {
@@ -1198,7 +1583,37 @@ export class DioramaEngine {
       gameEvents.emit('switch-floor', 'ground');
     }
 
-    if (target === 'hotpot') {
+    if (
+      target === 'rooftop_solar' ||
+      target === 'rooftop_rain' ||
+      target === 'rooftop_conservatory' ||
+      target === 'rooftop_sniper'
+    ) {
+      if (this.safeHouse.getActiveZone() !== 'rooftop') {
+        this.safeHouse.setZone('rooftop', 'front');
+      }
+      if (target === 'rooftop_solar') {
+        this.temporaryFocusTarget = new THREE.Vector3(ROOFTOP_BOUNDS.solarPos.x, ROOFTOP_BOUNDS.deckY + 0.85, -0.55);
+        this.temporaryFocusZoom = 0.5;
+      } else if (target === 'rooftop_rain') {
+        this.temporaryFocusTarget = new THREE.Vector3(
+          ROOFTOP_BOUNDS.rainPos.x,
+          ROOFTOP_BOUNDS.deckY + 1.15,
+          ROOFTOP_BOUNDS.rainPos.z
+        );
+        this.temporaryFocusZoom = 0.48;
+      } else if (target === 'rooftop_conservatory') {
+        this.temporaryFocusTarget = new THREE.Vector3(7.1, ROOFTOP_BOUNDS.deckY + 1.0, 2.1);
+        this.temporaryFocusZoom = 0.5;
+      } else {
+        this.temporaryFocusTarget = new THREE.Vector3(
+          ROOFTOP_BOUNDS.sniperPerchPos.x,
+          ROOFTOP_BOUNDS.deckY + 0.95,
+          ROOFTOP_BOUNDS.sniperPerchPos.z
+        );
+        this.temporaryFocusZoom = 0.48;
+      }
+    } else if (target === 'hotpot') {
       if (this.safeHouse.getActiveZone() !== 'interior') {
         this.safeHouse.setZone('interior', 'front');
       }
@@ -1306,6 +1721,9 @@ export class DioramaEngine {
 
   private switchScene(target: SceneKey, immediate = false): void {
     const normalized = normalizeSceneKey(target);
+    if (this.sniperMode) {
+      this.exitSniperMode(true, true);
+    }
 
     if (immediate) {
       this.transitionFlight = null;
@@ -1627,7 +2045,7 @@ export class DioramaEngine {
   }
 
   private computeScreenAlignedMovement(): { moveX: number; moveZ: number } {
-    if (this.isTransitioning || this.isModalLocked) return { moveX: 0, moveZ: 0 };
+    if (this.isTransitioning || this.isModalLocked || this.sniperMode) return { moveX: 0, moveZ: 0 };
 
     let sx = 0;
     let sy = 0;
@@ -1907,35 +2325,47 @@ export class DioramaEngine {
         }
       }
     } else if (this.activeScene === 'SafeHouseScene') {
-      this.safeHouse.update(dt, {
-        moveX,
-        moveZ,
-        interactPressed,
-        stockAllPressed,
-        repairDoorPressed: batPressed,
-      });
+      if (this.sniperMode) {
+        // Keep outdoor enemies, animations & ballistics 100% live while suppressing walking & world chips!
+        this.safeHouse.update(dt, {
+          moveX: 0,
+          moveZ: 0,
+          interactPressed: false,
+          stockAllPressed: false,
+          repairDoorPressed: false,
+        });
+        this.updateSniperRig(dt, now);
+      } else {
+        this.safeHouse.update(dt, {
+          moveX,
+          moveZ,
+          interactPressed,
+          stockAllPressed,
+          repairDoorPressed: batPressed,
+        });
 
-      // Room-aware Follow Camera & smooth WASD pan recovery
-      if (this.cameraMode === 'follow') {
-        if (moveX !== 0 || moveZ !== 0) {
-          this.temporaryFocusTarget = null;
-          this.temporaryFocusZoom = null;
-          this.targetPanOffset.lerp(ZERO_VEC, Math.min(1, dt * 4.5));
+        // Room-aware Follow Camera & smooth WASD pan recovery
+        if (this.cameraMode === 'follow') {
+          if (moveX !== 0 || moveZ !== 0) {
+            this.temporaryFocusTarget = null;
+            this.temporaryFocusZoom = null;
+            this.targetPanOffset.lerp(ZERO_VEC, Math.min(1, dt * 4.5));
+          }
+
+          if (this.temporaryFocusTarget) {
+            this.targetLook.copy(this.temporaryFocusTarget);
+            this.targetZoom = this.temporaryFocusZoom ?? this.followZoom;
+          } else {
+            this.targetLook.copy(this.computeSafeHouseFollowLook());
+            this.targetZoom = this.followZoom;
+          }
+        } else if (!this.temporaryFocusTarget) {
+          this.targetLook.copy(this.getOverviewLookForSafeHouse());
         }
 
-        if (this.temporaryFocusTarget) {
-          this.targetLook.copy(this.temporaryFocusTarget);
-          this.targetZoom = this.temporaryFocusZoom ?? this.followZoom;
-        } else {
-          this.targetLook.copy(this.computeSafeHouseFollowLook());
-          this.targetZoom = this.followZoom;
-        }
-      } else if (!this.temporaryFocusTarget) {
-        this.targetLook.copy(this.getOverviewLookForSafeHouse());
+        this.updateCameraRig(Math.min(1, dt * 6.5));
+        this.syncWorldLabels(this.safeHouse.getWorldLabels());
       }
-
-      this.updateCameraRig(Math.min(1, dt * 6.5));
-      this.syncWorldLabels(this.safeHouse.getWorldLabels());
     } else {
       this.district.update(dt, { moveX, moveZ, interactPressed, alarmPressed, batPressed, blockPressed });
 
@@ -2044,6 +2474,7 @@ export class DioramaEngine {
     }
     this.transitionFlight = null;
     this.isTransitioning = false;
+    this.exitSniperMode(false);
     this.resetCameraFov();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -2052,6 +2483,7 @@ export class DioramaEngine {
     window.removeEventListener('keydown', this.onWindowKeyDown);
     window.removeEventListener('keyup', this.onWindowKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('pointermove', this.onWindowPointerMove);
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers.length = 0;
 

@@ -2062,6 +2062,235 @@ class CozyAudioEngine {
       });
     }
   }
+
+  public playSniperShot(tier: 1 | 2 | 3): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Punchy tactical rifle crack (filtered noise transient)
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.getNoiseBuffer(ctx);
+    const crackFilter = ctx.createBiquadFilter();
+    crackFilter.type = 'bandpass';
+    crackFilter.frequency.setValueAtTime(tier === 3 ? 2400 : tier === 2 ? 1650 : 1280, now);
+    crackFilter.frequency.exponentialRampToValueAtTime(tier === 3 ? 620 : 340, now + 0.14);
+    crackFilter.Q.setValueAtTime(tier === 3 ? 1.5 : 0.9, now);
+
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.001, now);
+    crackGain.gain.linearRampToValueAtTime(tier === 1 ? 0.2 : tier === 2 ? 0.27 : 0.24, now + 0.004);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + (tier === 1 ? 0.12 : 0.17));
+
+    crack.connect(crackFilter);
+    crackFilter.connect(crackGain);
+    crackGain.connect(out);
+    crack.start(now, Math.random() * 0.3);
+    crack.stop(now + 0.19);
+
+    // 2. Deep sub-bass recoil thump
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = tier === 3 ? 'triangle' : 'sine';
+    thump.frequency.setValueAtTime(tier === 2 ? 165 : tier === 3 ? 190 : 138, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.15);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(tier === 1 ? 0.19 : 0.25, now + 0.005);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thump.connect(thumpGain);
+    thumpGain.connect(out);
+    thump.start(now);
+    thump.stop(now + 0.19);
+
+    // 3. Tier-distinct signature (pneumatic snap / bolt cycle / railgun harmonic zip)
+    if (tier === 3) {
+      // High-tech electromagnetic rail zip + harmonic discharge
+      const zip = ctx.createOscillator();
+      const zipFilter = ctx.createBiquadFilter();
+      const zipGain = ctx.createGain();
+      zip.type = 'sawtooth';
+      zip.frequency.setValueAtTime(2200, now);
+      zip.frequency.exponentialRampToValueAtTime(360, now + 0.14);
+      zipFilter.type = 'bandpass';
+      zipFilter.frequency.setValueAtTime(2600, now);
+      zipFilter.frequency.exponentialRampToValueAtTime(920, now + 0.16);
+      zipFilter.Q.setValueAtTime(2.6, now);
+      zipGain.gain.setValueAtTime(0.001, now);
+      zipGain.gain.linearRampToValueAtTime(0.14, now + 0.006);
+      zipGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      zip.connect(zipFilter);
+      zipFilter.connect(zipGain);
+      zipGain.connect(out);
+      zip.start(now);
+      zip.stop(now + 0.21);
+
+      const charge = ctx.createOscillator();
+      const chargeGain = ctx.createGain();
+      charge.type = 'sine';
+      charge.frequency.setValueAtTime(520, now + 0.12);
+      charge.frequency.exponentialRampToValueAtTime(1480, now + 0.29);
+      chargeGain.gain.setValueAtTime(0.0008, now + 0.12);
+      chargeGain.gain.linearRampToValueAtTime(0.055, now + 0.18);
+      chargeGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.31);
+      charge.connect(chargeGain);
+      chargeGain.connect(out);
+      charge.start(now + 0.12);
+      charge.stop(now + 0.33);
+    } else {
+      // Crisp metallic bolt cycle after the shot
+      const clicks =
+        tier === 2
+          ? [
+              { offset: 0.16, f0: 980, f1: 540, vol: 0.085 },
+              { offset: 0.24, f0: 660, f1: 1180, vol: 0.075 },
+            ]
+          : [{ offset: 0.14, f0: 760, f1: 480, vol: 0.065 }];
+
+      clicks.forEach((c) => {
+        const start = now + c.offset;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(c.f0, start);
+        osc.frequency.exponentialRampToValueAtTime(c.f1, start + 0.04);
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(c.vol, start + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.001, start + 0.055);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(start);
+        osc.stop(start + 0.065);
+      });
+    }
+  }
+
+  public playSniperReload(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Magazine release click -> firm mag seat -> crisp bolt rack
+    const steps = [
+      { offset: 0.0, f0: 680, f1: 360, dur: 0.055, vol: 0.095 },
+      { offset: 0.16, f0: 320, f1: 620, dur: 0.065, vol: 0.12 },
+      { offset: 0.31, f0: 940, f1: 540, dur: 0.055, vol: 0.09 },
+      { offset: 0.39, f0: 640, f1: 1260, dur: 0.075, vol: 0.105 },
+    ];
+
+    steps.forEach((s) => {
+      const start = now + s.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(s.f0, start);
+      osc.frequency.exponentialRampToValueAtTime(s.f1, start + s.dur * 0.8);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(s.vol, start + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + s.dur);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(start);
+      osc.stop(start + s.dur + 0.015);
+    });
+
+    // Metallic slide brush during bolt rack
+    const slideStart = now + 0.305;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200, slideStart);
+    bp.Q.setValueAtTime(2.4, slideStart);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, slideStart);
+    nGain.gain.linearRampToValueAtTime(0.065, slideStart + 0.015);
+    nGain.gain.exponentialRampToValueAtTime(0.001, slideStart + 0.12);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(out);
+    noise.start(slideStart, Math.random() * 0.3);
+    noise.stop(slideStart + 0.13);
+  }
+
+  public playHeadshotDing(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Crisp metallic ping (A6 + E7 + A7)
+    [1760, 2637.02, 3520].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.0008, now);
+      g.gain.linearRampToValueAtTime(0.13 - idx * 0.032, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + (idx === 0 ? 0.34 : 0.26));
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    });
+
+    // 2. Warm reward shimmer flourish
+    [1318.51, 2093.0].forEach((freq, idx) => {
+      const start = now + 0.055 + idx * 0.048;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.0008, start);
+      g.gain.linearRampToValueAtTime(0.085, start + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, start + 0.3);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.32);
+    });
+  }
+
+  public playRooftopMaintain(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Clean tactile ratchet double-click
+    [0, 0.068].forEach((offset, idx) => {
+      const start = now + offset;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(idx === 0 ? 520 : 680, start);
+      osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 840 : 1080, start + 0.04);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.095, start + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.055);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.065);
+    });
+
+    // 2. Uplifting sunlit rooftop chime (D5 -> A5 -> D6)
+    [587.33, 880.0, 1174.66].forEach((freq, idx) => {
+      const start = now + 0.11 + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.0008, start);
+      g.gain.linearRampToValueAtTime(0.095, start + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0008, start + 0.28);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();

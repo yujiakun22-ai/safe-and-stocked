@@ -36,6 +36,17 @@ import {
 } from '../data/locations';
 import type { SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import {
+  ROOFTOP_POT_DEFAULTS,
+  SNIPER_AMMO_PACK_COST,
+  SNIPER_AMMO_PACK_COUNT,
+  SNIPER_RIFLE_MAP,
+  createInitialRooftopConservatory,
+  type RooftopPotSlot,
+  type RooftopStatus,
+  type SniperEnemyKind,
+  type SniperRifleId,
+} from '../data/rooftop';
+import {
   DOWNHILL_CLUE_NOTES,
   FARM_CROP_MAP,
   FARM_PLOT_DEFS,
@@ -83,6 +94,10 @@ function isValidWeaponId(val: unknown): val is WeaponId {
 
 function isValidArmorId(val: unknown): val is ArmorId {
   return typeof val === 'string' && val in ARMOR_MAP;
+}
+
+function isValidSniperRifleId(val: unknown): val is SniperRifleId {
+  return typeof val === 'string' && val in SNIPER_RIFLE_MAP;
 }
 
 function normalizeSceneKey(scene: SceneKey): 'SafeHouseScene' | 'DistrictScene' {
@@ -193,6 +208,19 @@ export interface GameState {
   estatePantry: EstatePantry;
   expeditionBuff: ExpeditionBuff | null;
   weather: WeatherState;
+  rooftopSolarCleanedToday: boolean;
+  rooftopRainCoverClosed: boolean;
+  rooftopRainHarvestedToday: boolean;
+  rooftopRainBufferJugs: number;
+  rooftopConservatory: RooftopPotSlot[];
+  sniperRifleId: SniperRifleId;
+  ownedSniperRifles: SniperRifleId[];
+  sniperMag: number;
+  sniperReserveAmmo: number;
+  rooftopAmmoCrateClaimedToday: boolean;
+  sniperKillsTotal: number;
+  sniperHeadshotsTotal: number;
+  sniperRaidersRepelledTotal: number;
 }
 
 export interface DerivedMetrics {
@@ -421,6 +449,19 @@ function createInitialState(): GameState {
       disasterCycleIndex: 0,
       lastSettlement: null,
     },
+    rooftopSolarCleanedToday: false,
+    rooftopRainCoverClosed: false,
+    rooftopRainHarvestedToday: false,
+    rooftopRainBufferJugs: 1,
+    rooftopConservatory: createInitialRooftopConservatory(),
+    sniperRifleId: 'air_hunter',
+    ownedSniperRifles: ['air_hunter'],
+    sniperMag: SNIPER_RIFLE_MAP.air_hunter.magSize,
+    sniperReserveAmmo: 12,
+    rooftopAmmoCrateClaimedToday: false,
+    sniperKillsTotal: 0,
+    sniperHeadshotsTotal: 0,
+    sniperRaidersRepelledTotal: 0,
   };
 }
 
@@ -491,7 +532,11 @@ class GameStore {
       if (parsed.safeHouseFloor !== 'ground' && parsed.safeHouseFloor !== 'basement') {
         parsed.safeHouseFloor = 'ground';
       }
-      if (parsed.safeHouseZone !== 'yard' && parsed.safeHouseZone !== 'interior') {
+      if (
+        parsed.safeHouseZone !== 'yard' &&
+        parsed.safeHouseZone !== 'interior' &&
+        parsed.safeHouseZone !== 'rooftop'
+      ) {
         parsed.safeHouseZone = 'yard';
       }
       if (parsed.cameraMode !== 'follow' && parsed.cameraMode !== 'overview') {
@@ -969,6 +1014,98 @@ class GameStore {
         }
       }
 
+      // Safe migration for Walkable Rooftop + 4 Rooftop Stations + Sniper Perch fields
+      if (typeof parsed.rooftopSolarCleanedToday !== 'boolean') {
+        parsed.rooftopSolarCleanedToday = false;
+      }
+      if (typeof parsed.rooftopRainCoverClosed !== 'boolean') {
+        parsed.rooftopRainCoverClosed = false;
+      }
+      if (typeof parsed.rooftopRainHarvestedToday !== 'boolean') {
+        parsed.rooftopRainHarvestedToday = false;
+      }
+      if (typeof parsed.rooftopRainBufferJugs !== 'number' || !Number.isFinite(parsed.rooftopRainBufferJugs)) {
+        parsed.rooftopRainBufferJugs = 1;
+      } else {
+        parsed.rooftopRainBufferJugs = Math.max(0, Math.min(3, Math.trunc(parsed.rooftopRainBufferJugs)));
+      }
+      if (
+        !Array.isArray(parsed.rooftopConservatory) ||
+        parsed.rooftopConservatory.length !== ROOFTOP_POT_DEFAULTS.length
+      ) {
+        parsed.rooftopConservatory = createInitialRooftopConservatory();
+      } else {
+        parsed.rooftopConservatory = ROOFTOP_POT_DEFAULTS.map((def, idx) => {
+          const raw = parsed.rooftopConservatory[idx];
+          return {
+            id: def.id,
+            species: def.species,
+            label: def.label,
+            icon: def.icon,
+            stage: raw?.stage === 'ready' ? 'ready' : 'growing',
+            wateredToday: Boolean(raw?.wateredToday),
+          };
+        });
+      }
+
+      const cleanedRifles = new Set<SniperRifleId>(['air_hunter']);
+      if (Array.isArray(parsed.ownedSniperRifles)) {
+        for (const rawR of parsed.ownedSniperRifles) {
+          if (isValidSniperRifleId(rawR)) cleanedRifles.add(rawR);
+        }
+      }
+      parsed.ownedSniperRifles = Array.from(cleanedRifles);
+      parsed.sniperRifleId =
+        isValidSniperRifleId(parsed.sniperRifleId) && cleanedRifles.has(parsed.sniperRifleId)
+          ? parsed.sniperRifleId
+          : 'air_hunter';
+
+      const equippedMagMax = SNIPER_RIFLE_MAP[parsed.sniperRifleId].magSize;
+      if (typeof parsed.sniperMag !== 'number' || !Number.isFinite(parsed.sniperMag)) {
+        parsed.sniperMag = equippedMagMax;
+      } else {
+        parsed.sniperMag = Math.max(0, Math.min(equippedMagMax, Math.trunc(parsed.sniperMag)));
+      }
+      if (
+        typeof parsed.sniperReserveAmmo !== 'number' ||
+        !Number.isFinite(parsed.sniperReserveAmmo) ||
+        parsed.sniperReserveAmmo < 0
+      ) {
+        parsed.sniperReserveAmmo = 12;
+      } else {
+        parsed.sniperReserveAmmo = Math.trunc(parsed.sniperReserveAmmo);
+      }
+      if (typeof parsed.rooftopAmmoCrateClaimedToday !== 'boolean') {
+        parsed.rooftopAmmoCrateClaimedToday = false;
+      }
+      if (
+        typeof parsed.sniperKillsTotal !== 'number' ||
+        !Number.isFinite(parsed.sniperKillsTotal) ||
+        parsed.sniperKillsTotal < 0
+      ) {
+        parsed.sniperKillsTotal = 0;
+      } else {
+        parsed.sniperKillsTotal = Math.trunc(parsed.sniperKillsTotal);
+      }
+      if (
+        typeof parsed.sniperHeadshotsTotal !== 'number' ||
+        !Number.isFinite(parsed.sniperHeadshotsTotal) ||
+        parsed.sniperHeadshotsTotal < 0
+      ) {
+        parsed.sniperHeadshotsTotal = 0;
+      } else {
+        parsed.sniperHeadshotsTotal = Math.trunc(parsed.sniperHeadshotsTotal);
+      }
+      if (
+        typeof parsed.sniperRaidersRepelledTotal !== 'number' ||
+        !Number.isFinite(parsed.sniperRaidersRepelledTotal) ||
+        parsed.sniperRaidersRepelledTotal < 0
+      ) {
+        parsed.sniperRaidersRepelledTotal = 0;
+      } else {
+        parsed.sniperRaidersRepelledTotal = Math.trunc(parsed.sniperRaidersRepelledTotal);
+      }
+
       return parsed;
     } catch {
       return createInitialState();
@@ -1289,16 +1426,18 @@ class GameStore {
       }
     }
 
-    // Mountain Spring live-water cycle directly augments safe-house survival water supply!
+    // Mountain Spring live-water cycle & Rooftop Solar/Rain/Conservatory directly augment survival metrics!
     const springWaterBonus = this.getSpringWaterStatus().bonusWaterDays;
-    waterDays += springWaterBonus;
+    const rooftopStatus = this.getRooftopStatus();
+    waterDays += springWaterBonus + rooftopStatus.rainBonusWaterDays;
+    powerDays += rooftopStatus.solarBonusPowerDays;
 
     // Balanced comfortable-days metric that rewards both food and water without harsh drop to 0
     const effectiveWater = waterDays + 3.0; // built-in starter household water reserve
     const comfortableDays =
       foodDays <= 0 ? 0 : Math.round(Math.min(foodDays, Math.max(effectiveWater, foodDays * 0.7)) * 10) / 10;
 
-    let cozyScore = 0;
+    let cozyScore = rooftopStatus.conservatoryCozyBonus;
     let placedDecorCount = 0;
     for (const decorId of Object.values(this.state.placedDecorations)) {
       if (!decorId) continue;
@@ -1343,6 +1482,7 @@ class GameStore {
 
   public evaluateDisasterReadiness(id: DisasterId): { ready: boolean; checks: ReadinessCheckItem[] } {
     const metrics = this.getMetrics();
+    const rooftop = this.getRooftopStatus();
     switch (id) {
       case 'blizzard': {
         const powerOk = metrics.powerDays >= 3;
@@ -1360,10 +1500,13 @@ class GameStore {
         const canopyTip = this.state.farmCanopyClosed
           ? ' · 🛡️前院菜棚已保温'
           : ' · 💡前院可拉防寒菜棚';
+        const solarTip = rooftop.solarSnowBlocked
+          ? ' · ⚠️天台光伏板积雪（扫雪可 +2.0 天电）'
+          : ` · ☀️天台光伏 +${rooftop.solarBonusPowerDays} 天`;
         return {
           ready: powerOk && warmthOk,
           checks: [
-            { label: '电力储备 ≥ 3 天', ok: powerOk, detail: `当前 ${metrics.powerDays} 天` },
+            { label: '电力储备 ≥ 3 天（含天台光伏）', ok: powerOk, detail: `当前 ${metrics.powerDays} 天${solarTip}` },
             {
               label: '火锅食材或壁炉',
               ok: warmthOk,
@@ -1390,7 +1533,11 @@ class GameStore {
         return {
           ready: powerOk && freezerOk,
           checks: [
-            { label: '备用电力 ≥ 4 天', ok: powerOk, detail: `当前 ${metrics.powerDays} 天` },
+            {
+              label: '备用电力 ≥ 4 天（含天台光伏）',
+              ok: powerOk,
+              detail: `当前 ${metrics.powerDays} 天（天台光伏 +${rooftop.solarBonusPowerDays} 天）`,
+            },
             {
               label: '冷库恒温保鲜',
               ok: freezerOk,
@@ -1403,29 +1550,34 @@ class GameStore {
         const springStatus = this.getSpringWaterStatus();
         const waterOk = metrics.waterDays >= 5;
         const waterUnits = this.getTotalItemCount('water_case') + this.getTotalItemCount('water_jug');
-        const waterWallOk = waterUnits >= 2 || (springStatus.sluiceOpen && springStatus.maintainedToday);
+        const rooftopWaterReady = rooftop.rainHarvestedToday || rooftop.rainBufferJugs >= 2;
+        const waterWallOk =
+          waterUnits >= 2 || (springStatus.sluiceOpen && springStatus.maintainedToday) || rooftopWaterReady;
         const springNote = springStatus.sluiceOpen
           ? springStatus.maintainedToday
-            ? ` · 💧满压山泉活水 +${springStatus.bonusWaterDays} 天`
-            : ` · 💧山泉活水循环 +${springStatus.bonusWaterDays} 天`
-          : ' · 💡后院开启山泉闸门可额外获活水储备';
+            ? ` · 💧满压山泉 +${springStatus.bonusWaterDays} 天`
+            : ` · 💧山泉活水 +${springStatus.bonusWaterDays} 天`
+          : ' · 💡后院开启山泉闸门可获活水储备';
+        const rainNote = ` · 🌧️天台雨水塔 +${rooftop.rainBonusWaterDays} 天`;
         return {
           ready: waterOk && waterWallOk,
           checks: [
             {
-              label: '净水储备 ≥ 5 天（含山泉活水）',
+              label: '净水储备 ≥ 5 天（含山泉 & 天台雨水）',
               ok: waterOk,
-              detail: `当前 ${metrics.waterDays} 天${springNote}`,
+              detail: `当前 ${metrics.waterDays} 天${springNote}${rainNote}`,
             },
             {
-              label: '整箱矿泉水墙（≥2 件）或满压山泉',
+              label: '整箱矿泉水墙（≥2 件）/ 满压山泉 / 天台雨水塔',
               ok: waterWallOk,
               detail:
                 waterUnits >= 2
                   ? `整箱水/大桶水 ${waterUnits} 件`
                   : springStatus.sluiceOpen && springStatus.maintainedToday
                     ? `山泉满压活水保供中（库存水 ${waterUnits} 件）`
-                    : `整箱水/大桶水 ${waterUnits} 件（或去后院疏通山泉闸轮）`,
+                    : rooftopWaterReady
+                      ? `天台雨水塔蓄水保供中（余水 ${rooftop.rainBufferJugs} 桶）`
+                      : `整箱水/大桶水 ${waterUnits} 件（或疏通山泉/导流天台雨水）`,
             },
           ],
         };
@@ -1435,28 +1587,34 @@ class GameStore {
         const disinfectCount = this.getTotalItemCount('disinfectant');
         const maskOk = maskCount >= 1;
         const shelterOk = metrics.comfortableDays >= 18;
-        const protectionOk = maskOk || disinfectCount >= 1 || shelterOk;
+        const protectionOk = maskOk || disinfectCount >= 1 || shelterOk || rooftop.acidRainProtected;
+        const rainCoverNote = rooftop.rainCoverClosed
+          ? ' · 🛡️天台防酸雨盖已闭'
+          : ' · 💡天台雨水塔可关闭防酸雨盖';
         return {
           ready: protectionOk,
           checks: [
             {
-              label: '防毒口罩 / 消毒喷雾 / 满仓 ≥18 天',
+              label: '防毒口罩 / 消毒喷雾 / 防酸雨盖 / 满仓 ≥18 天',
               ok: protectionOk,
               detail:
                 maskCount >= 1
-                  ? `已备防毒口罩 ${maskCount} 份`
+                  ? `已备防毒口罩 ${maskCount} 份${rainCoverNote}`
                   : disinfectCount >= 1
-                    ? `已备消毒喷雾 ${disinfectCount} 份`
-                    : shelterOk
-                      ? `全屋满仓足不出户（${metrics.comfortableDays} 天）`
-                      : '可去 24H 药房备齐口罩/消毒喷雾',
+                    ? `已备消毒喷雾 ${disinfectCount} 份${rainCoverNote}`
+                    : rooftop.acidRainProtected
+                      ? '🛡️ 天台雨水塔防酸雨过滤盖已闭，蓄水净土稳固'
+                      : shelterOk
+                        ? `全屋满仓足不出户（${metrics.comfortableDays} 天）${rainCoverNote}`
+                        : '可备口罩/消毒喷雾，或上天台关闭防酸雨顶盖',
             },
             {
-              label: '2F 温室 & 前院防雨棚',
+              label: '2F 温室 & 菜棚 & 天台雨水防酸雨盖',
               ok: true,
-              detail: this.state.farmCanopyClosed
-                ? '🛡️ 2F 温室 + 前院防雨棚双重防护中'
-                : '2F 温室运转中（前院菜地可拉防雨棚）',
+              detail:
+                (this.state.farmCanopyClosed
+                  ? '🛡️ 2F 温室 + 前院防雨棚双重防护中'
+                  : '2F 温室运转中（前院菜地可拉防雨棚）') + rainCoverNote,
             },
           ],
         };
@@ -4535,6 +4693,454 @@ class GameStore {
     return { ok: true, usedItem: picked, message };
   }
 
+  // ==================== WALKABLE ROOFTOP: SOLAR, RAIN, CONSERVATORY & SNIPER PERCH ====================
+
+  public getRooftopStatus(): RooftopStatus {
+    const weather = this.getWeatherVisualMode();
+    const isBlizzard = weather === 'blizzard';
+    const isAcidRain = weather === 'acid_rain';
+    const solarSnowBlocked = isBlizzard && !this.state.rooftopSolarCleanedToday;
+    const solarBonusPowerDays = isBlizzard
+      ? this.state.rooftopSolarCleanedToday
+        ? 2.5
+        : 0.5
+      : this.state.rooftopSolarCleanedToday
+        ? 3.0
+        : 1.5;
+
+    const acidRainProtected = this.state.rooftopRainCoverClosed;
+    let rainBonusWaterDays: number;
+    if (isAcidRain && !this.state.rooftopRainCoverClosed) {
+      rainBonusWaterDays = 1.0;
+    } else if (this.state.rooftopRainHarvestedToday) {
+      rainBonusWaterDays = 2.5;
+    } else if (this.state.rooftopRainBufferJugs >= 2) {
+      rainBonusWaterDays = 2.0;
+    } else if (this.state.rooftopRainBufferJugs >= 1) {
+      rainBonusWaterDays = 1.5;
+    } else {
+      rainBonusWaterDays = 1.0;
+    }
+
+    const conservatorySlots = this.state.rooftopConservatory.map((slot) => ({ ...slot }));
+    let conservatoryReadyCount = 0;
+    let tendedCount = 0;
+    for (const slot of conservatorySlots) {
+      if (slot.stage === 'ready') {
+        conservatoryReadyCount += 1;
+        tendedCount += 1;
+      } else if (slot.wateredToday) {
+        tendedCount += 1;
+      }
+    }
+    const conservatoryCozyBonus = 4 + Math.min(8, tendedCount * 2);
+
+    const rifleDef = SNIPER_RIFLE_MAP[this.state.sniperRifleId] ?? SNIPER_RIFLE_MAP.air_hunter;
+    return {
+      solarCleanedToday: this.state.rooftopSolarCleanedToday,
+      solarBonusPowerDays,
+      solarSnowBlocked,
+      rainCoverClosed: this.state.rooftopRainCoverClosed,
+      rainHarvestedToday: this.state.rooftopRainHarvestedToday,
+      rainBufferJugs: this.state.rooftopRainBufferJugs,
+      rainBonusWaterDays,
+      acidRainProtected,
+      conservatorySlots,
+      conservatoryReadyCount,
+      conservatoryCozyBonus,
+      sniperRifleId: rifleDef.id,
+      ownedSniperRifles: [...this.state.ownedSniperRifles],
+      sniperMag: this.state.sniperMag,
+      sniperMagMax: rifleDef.magSize,
+      sniperReserveAmmo: this.state.sniperReserveAmmo,
+      ammoCrateClaimedToday: this.state.rooftopAmmoCrateClaimedToday,
+      totalSnipeKills: this.state.sniperKillsTotal,
+      totalHeadshots: this.state.sniperHeadshotsTotal,
+      totalRaidersRepelled: this.state.sniperRaidersRepelledTotal,
+    };
+  }
+
+  public maintainRooftopSolar(): { ok: boolean; message: string; powerBonus: number } {
+    if (this.state.rooftopSolarCleanedToday) {
+      const currentBonus = this.getRooftopStatus().solarBonusPowerDays;
+      return {
+        ok: false,
+        powerBonus: currentBonus,
+        message: `☀️ 今日已完成天台太阳能板清理与追光校准，当前正满载输出 +${currentBonus} 天电力！`,
+      };
+    }
+
+    const wasSnowBlocked = this.getWeatherVisualMode() === 'blizzard';
+    this.state.rooftopSolarCleanedToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 3);
+    const status = this.getRooftopStatus();
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'solar' });
+
+    const message = wasSnowBlocked
+      ? `❄️ 铲净天台太阳能阵列积雪并重新校准倾角！光伏出力从 0.5 天飙升至 +${status.solarBonusPowerDays} 天电力（幸福度 +3%）！`
+      : `☀️ 完成天台太阳能阵列除尘与向阳追光校准！全屋电力加成提升至 +${status.solarBonusPowerDays} 天（幸福度 +3%）！`;
+    return {
+      ok: true,
+      powerBonus: status.solarBonusPowerDays,
+      message,
+    };
+  }
+
+  public toggleRooftopRainCover(): { ok: boolean; closed: boolean; message: string } {
+    this.state.rooftopRainCoverClosed = !this.state.rooftopRainCoverClosed;
+    const closed = this.state.rooftopRainCoverClosed;
+    const isAcidRain = this.getWeatherVisualMode() === 'acid_rain';
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'rain_valve' });
+
+    const message = closed
+      ? isAcidRain
+        ? '🛡️ 已关闭天台雨水收集塔【防酸雨过滤顶盖】！酸雨隔绝完毕，夜间可安全滤集 1 桶纯净水！'
+        : '🛡️ 已合上天台雨水收集塔【防酸雨过滤顶盖】！酸雨季来临时可保护蓄水塔免受污染！'
+      : isAcidRain
+        ? '⚠️ 已打开天台雨水塔顶盖！当前正值酸雨天气，请关闭防酸雨顶盖以保护蓄水洁净！'
+        : '🌧️ 已开启天台雨水收集塔宽口漏斗！换日将全速承接山顶清冽雨水！';
+    return { ok: true, closed, message };
+  }
+
+  public harvestRooftopRain(): { ok: boolean; message: string; addedJugs: number } {
+    if (this.state.rooftopRainHarvestedToday) {
+      return {
+        ok: false,
+        addedJugs: 0,
+        message: '💧 今日已将天台高空蓄水塔净水导流至 B1 水电机房，等换日重新蓄水吧！',
+      };
+    }
+    if (this.state.rooftopRainBufferJugs <= 0) {
+      return {
+        ok: false,
+        addedJugs: 0,
+        message: '🌧️ 天台雨水收集塔目前暂无蓄水余量，换日后再来放水入库吧！',
+      };
+    }
+    if (this.getWeatherVisualMode() === 'acid_rain' && !this.state.rooftopRainCoverClosed) {
+      return {
+        ok: false,
+        addedJugs: 0,
+        message: '☣️ 当前正值酸雨且防酸雨顶盖未关闭！请先切换关闭【防酸雨过滤顶盖】净化后再导流取水！',
+      };
+    }
+
+    const jugsToDrain = this.state.rooftopRainBufferJugs;
+    const dep = this.depositItem('water_jug', jugsToDrain, true, true);
+    const toWater = dep.transfers.reduce((sum, t) => sum + t.count, 0);
+    const addedJugs = toWater + dep.toCart + dep.toPorch;
+
+    this.state.rooftopRainBufferJugs = 0;
+    this.state.rooftopRainHarvestedToday = true;
+    this.state.mood = Math.min(100, this.state.mood + 3);
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'rain_collect' });
+
+    const destText =
+      dep.toPorch > 0
+        ? `B1 净水库与推车已满，余 ${dep.toPorch} 桶暂存 1F 玄关箱`
+        : dep.toCart > 0 && toWater > 0
+          ? `已导流 ${toWater} 桶入 B1 净水库、${dep.toCart} 桶装入推车`
+          : dep.toCart > 0
+            ? 'B1 净水库已满，已顺手装入随身推车'
+            : '已沿铜管直灌入 B1 水电机房净水区';
+
+    return {
+      ok: true,
+      addedJugs,
+      message: `💧 天台高空雨水塔放水成功！收获【5L大桶纯净水 ×${addedJugs}】（${destText}，净水加成升至 +2.5 天 · 幸福度 +3%）！`,
+    };
+  }
+
+  public tendRooftopConservatory(): {
+    ok: boolean;
+    message: string;
+    harvested: number;
+    watered: number;
+    rewards: string[];
+  } {
+    const speciesRewardMap: Record<RooftopPotSlot['species'], ItemId> = {
+      alpine_berry: 'fresh_strawberry',
+      rosemary: 'hydro_veggies',
+      mint: 'hydro_veggies',
+      aloe: 'vitamin_pack',
+    };
+
+    let harvested = 0;
+    let watered = 0;
+    const rewards: string[] = [];
+
+    for (const slot of this.state.rooftopConservatory) {
+      if (slot.stage === 'ready') {
+        const rewardItemId = speciesRewardMap[slot.species];
+        this.depositItem(rewardItemId, 1, true, true);
+        this.state.estatePantry.greenhouseFresh += 1;
+        rewards.push(`${slot.icon}${ITEM_MAP[rewardItemId]?.name ?? rewardItemId}×1`);
+        slot.stage = 'growing';
+        slot.wateredToday = true;
+        harvested += 1;
+      } else if (!slot.wateredToday) {
+        slot.wateredToday = true;
+        watered += 1;
+      }
+    }
+
+    if (harvested === 0 && watered === 0) {
+      return {
+        ok: false,
+        harvested: 0,
+        watered: 0,
+        rewards: [],
+        message: '🪴 天台玻璃盆栽室的 4 盆高山植物今天都已照料浇透啦，明天换日就能迎来新一轮丰收！',
+      };
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + 4);
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'conservatory' });
+
+    const parts: string[] = [];
+    if (harvested > 0) {
+      parts.push(`采摘 ${harvested} 盆成熟花果（${rewards.join('、')} · 庄园温室食材 +${harvested}）`);
+    }
+    if (watered > 0) {
+      parts.push(`浇灌 ${watered} 盆成长中高山植物`);
+    }
+    return {
+      ok: true,
+      harvested,
+      watered,
+      rewards,
+      message: `🪴 天台玻璃盆栽室打理完毕！${parts.join('，并')}（天台温馨度提升 · 幸福度 +4%）！`,
+    };
+  }
+
+  public claimRooftopAmmoCrate(): { ok: boolean; message: string; added: number } {
+    if (this.state.rooftopAmmoCrateClaimedToday) {
+      return {
+        ok: false,
+        added: 0,
+        message: '📦 今日已在天台弹药箱领取过免费狙击补给啦，明天换日将自动补满！',
+      };
+    }
+
+    const added = 10;
+    this.state.rooftopAmmoCrateClaimedToday = true;
+    this.state.sniperReserveAmmo += added;
+    this.state.mood = Math.min(100, this.state.mood + 2);
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'ammo' });
+
+    return {
+      ok: true,
+      added,
+      message: `📦 打开天台战术弹药箱！免费补给狙击备弹 +${added} 发（当前备弹 ${this.state.sniperReserveAmmo} 发 · 幸福度 +2%）！`,
+    };
+  }
+
+  public buyOrEquipSniperRifle(
+    rifleId: SniperRifleId,
+    mode: 'cash' | 'barter' = 'cash'
+  ): { ok: boolean; message: string } {
+    const def = SNIPER_RIFLE_MAP[rifleId];
+    if (!def) {
+      return { ok: false, message: '未找到该狙击步枪配置' };
+    }
+
+    if (this.state.ownedSniperRifles.includes(rifleId)) {
+      if (this.state.sniperRifleId === rifleId) {
+        return {
+          ok: true,
+          message: `当前已装备【${def.name}】（弹匣 ${this.state.sniperMag}/${def.magSize} · 备弹 ${this.state.sniperReserveAmmo}）`,
+        };
+      }
+      if (this.state.sniperMag > def.magSize) {
+        this.state.sniperReserveAmmo += this.state.sniperMag - def.magSize;
+        this.state.sniperMag = def.magSize;
+      }
+      this.state.sniperRifleId = rifleId;
+      this.emit();
+      gameEvents.emit('rooftop-changed', { action: 'rifle' });
+      return {
+        ok: true,
+        message: `🎯 已切换天台狙击步枪为【${def.name}】（弹匣 ${this.state.sniperMag}/${def.magSize} · 爆头伤害 ${def.headDamage}）！`,
+      };
+    }
+
+    let payNote = '';
+    if (def.cashCost > 0 || def.barterCost > 0) {
+      if (mode === 'barter') {
+        const res = this.consumeBarterUnits(def.barterCost);
+        if (!res.ok) {
+          return {
+            ok: false,
+            message: `以物易物库存不足！需要 ${def.barterCost} 份【泡面 / 可乐 / 卷纸】（当前 ${this.getBarterPoolCount()} 份）`,
+          };
+        }
+        payNote = `以 ${res.paidLabel} 换得`;
+      } else {
+        if (this.state.cash < def.cashCost) {
+          return {
+            ok: false,
+            message: `资金不足！购置【${def.name}】需要 ¥${def.cashCost.toLocaleString('zh-CN')}（可改用以物易物或天台狙击赚赏金）`,
+          };
+        }
+        this.state.cash -= def.cashCost;
+        payNote = `花费 ¥${def.cashCost.toLocaleString('zh-CN')} 购得`;
+      }
+    }
+
+    this.state.ownedSniperRifles.push(rifleId);
+    this.state.sniperRifleId = rifleId;
+    this.state.sniperMag = def.magSize;
+    this.state.mood = Math.min(100, this.state.mood + 5);
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'rifle' });
+
+    return {
+      ok: true,
+      message: `🎯 ${payNote || '解锁'}并装备【${def.name}】！已装满 ${def.magSize} 发新弹匣（爆头伤害 ${def.headDamage} · 幸福度 +5%）！`,
+    };
+  }
+
+  public buySniperAmmoPack(): { ok: boolean; message: string } {
+    if (this.state.cash < SNIPER_AMMO_PACK_COST) {
+      return {
+        ok: false,
+        message: `资金不足！购买【狙击弹匣 ×${SNIPER_AMMO_PACK_COUNT}】需要 ¥${SNIPER_AMMO_PACK_COST}（天台弹药箱每日可免费领 10 发）`,
+      };
+    }
+
+    this.state.cash -= SNIPER_AMMO_PACK_COST;
+    this.state.sniperReserveAmmo += SNIPER_AMMO_PACK_COUNT;
+    this.emit();
+    gameEvents.emit('rooftop-changed', { action: 'ammo' });
+
+    return {
+      ok: true,
+      message: `🎯 花费 ¥${SNIPER_AMMO_PACK_COST} 购入【狙击弹匣 ×${SNIPER_AMMO_PACK_COUNT}】，当前狙击备弹 ${this.state.sniperReserveAmmo} 发！`,
+    };
+  }
+
+  public consumeSniperRound(): { ok: boolean; mag: number; reserve: number; needsReload: boolean } {
+    if (this.state.sniperMag <= 0) {
+      return {
+        ok: false,
+        mag: 0,
+        reserve: this.state.sniperReserveAmmo,
+        needsReload: true,
+      };
+    }
+
+    this.state.sniperMag -= 1;
+    this.emit();
+    return {
+      ok: true,
+      mag: this.state.sniperMag,
+      reserve: this.state.sniperReserveAmmo,
+      needsReload: this.state.sniperMag <= 0,
+    };
+  }
+
+  public reloadSniperMag(): { loaded: number; mag: number; reserve: number } {
+    const rifleDef = SNIPER_RIFLE_MAP[this.state.sniperRifleId] ?? SNIPER_RIFLE_MAP.air_hunter;
+    const need = Math.max(0, rifleDef.magSize - this.state.sniperMag);
+    const loaded = Math.min(need, this.state.sniperReserveAmmo);
+
+    if (loaded > 0) {
+      this.state.sniperMag += loaded;
+      this.state.sniperReserveAmmo -= loaded;
+      this.emit();
+    }
+
+    return {
+      loaded,
+      mag: this.state.sniperMag,
+      reserve: this.state.sniperReserveAmmo,
+    };
+  }
+
+  public recordSniperKill(
+    kind: SniperEnemyKind,
+    headshot: boolean
+  ): { cash: number; lootId?: ItemId; lootName?: string; message: string } {
+    const cash =
+      kind === 'raider_elite'
+        ? 180 + (headshot ? 70 : 0)
+        : kind === 'raider'
+          ? 95 + (headshot ? 45 : 0)
+          : 45 + (headshot ? 25 : 0);
+
+    this.state.cash += cash;
+    this.state.sniperKillsTotal += 1;
+    if (headshot) {
+      this.state.sniperHeadshotsTotal += 1;
+    }
+    if (kind === 'raider' || kind === 'raider_elite') {
+      this.state.sniperRaidersRepelledTotal += 1;
+    }
+
+    const rareLootPool: ItemId[] = ['decor_materials', 'medkit', 'battery_pack', 'hotpot_base'];
+    let lootId: ItemId | undefined;
+    let lootName: string | undefined;
+    let bonusAmmo = 0;
+
+    if (kind === 'raider_elite') {
+      lootId = rareLootPool[Math.floor(Math.random() * rareLootPool.length)];
+      this.depositItem(lootId, 1, true, true);
+      lootName = ITEM_MAP[lootId]?.name ?? lootId;
+      bonusAmmo = 2;
+      this.state.sniperReserveAmmo += bonusAmmo;
+    } else if (kind === 'raider') {
+      if (Math.random() < 0.75) {
+        lootId = rareLootPool[Math.floor(Math.random() * rareLootPool.length)];
+        this.depositItem(lootId, 1, true, true);
+        lootName = ITEM_MAP[lootId]?.name ?? lootId;
+      } else {
+        bonusAmmo = 2;
+        this.state.sniperReserveAmmo += bonusAmmo;
+        lootName = '狙击备弹 ×2';
+      }
+    } else if (headshot) {
+      const roll = Math.random();
+      if (roll < 0.35) {
+        lootId = rareLootPool[Math.floor(Math.random() * rareLootPool.length)];
+        this.depositItem(lootId, 1, true, true);
+        lootName = ITEM_MAP[lootId]?.name ?? lootId;
+      } else if (roll < 0.75) {
+        bonusAmmo = 2;
+        this.state.sniperReserveAmmo += bonusAmmo;
+        lootName = '狙击备弹 ×2';
+      }
+    }
+
+    this.state.mood = Math.min(100, this.state.mood + 2);
+    this.emit();
+    gameEvents.emit('sniper-kill', { kind, headshot, cash, lootName });
+
+    const targetLabel =
+      kind === 'raider_elite' ? '重装掠夺者精英' : kind === 'raider' ? '武装掠夺者' : '山坡游荡丧尸';
+    const shotPrefix = headshot ? '🎯 精准爆头击倒' : '💥 远距狙倒';
+    const lootBits: string[] = [];
+    if (lootId) lootBits.push(`缴获【${ITEM_MAP[lootId].name} ×1】`);
+    if (bonusAmmo > 0) lootBits.push(`备弹 +${bonusAmmo}`);
+    const lootSuffix = lootBits.length > 0 ? ` · ${lootBits.join(' + ')}` : '';
+    const message = `${shotPrefix}${targetLabel}！+¥${cash}${lootSuffix}（幸福度 +2%）`;
+
+    return { cash, lootId, lootName, message };
+  }
+
+  public damageDoorByRaider(amount: number): { doorIntegrity: number } {
+    const dmg = Math.max(0, Math.round(Number.isFinite(amount) ? amount : 0));
+    if (dmg > 0 && this.state.phase === 'apocalypse' && this.state.doorIntegrity > 15) {
+      this.state.doorIntegrity = Math.max(15, this.state.doorIntegrity - dmg);
+      this.emit();
+    }
+    return { doorIntegrity: this.state.doorIntegrity };
+  }
+
   private finalizeSpringCycleForDawn(prevSpring: SpringWaterStatus, springFilledJugs: number): string {
     this.state.springSluiceMaintainedToday = false;
     this.state.b1FilterFlushedToday = false;
@@ -4616,6 +5222,13 @@ class GameStore {
           : '后院池面漂来山泉漂流瓶可打捞'
       );
     }
+    const rooftop = this.getRooftopStatus();
+    if (rooftop.rainBufferJugs > 0) {
+      parts.push(`天台雨水塔已蓄 ${rooftop.rainBufferJugs} 桶净水`);
+    }
+    if (rooftop.conservatoryReadyCount > 0) {
+      parts.push(`天台盆栽室 ${rooftop.conservatoryReadyCount} 盆已成熟可摘`);
+    }
     return parts.length > 0 ? ` 🌿 庄园晨报：${parts.join('，')}！` : '';
   }
 
@@ -4623,6 +5236,7 @@ class GameStore {
     const prevWeather = this.getWeatherVisualMode();
     const dogGuardActive = this.state.dogFedToday;
     const prevSpring = this.getSpringWaterStatus();
+    const prevRainCoverClosed = this.state.rooftopRainCoverClosed;
 
     if (this.state.day < -1) {
       this.state.day += 1;
@@ -4655,7 +5269,29 @@ class GameStore {
     this.state.pondFishesCaughtToday = 0;
     this.state.radioClueScannedToday = false;
     this.state.watchtowerClueScannedToday = false;
+    this.state.rooftopSolarCleanedToday = false;
+    this.state.rooftopRainHarvestedToday = false;
+    this.state.rooftopAmmoCrateClaimedToday = false;
     this.decorInteractedToday.clear();
+
+    // Rooftop Rainwater Cistern overnight accumulation (0..3 jugs)
+    const rooftopRainGain =
+      prevWeather === 'rain_calm' || prevWeather === 'blizzard'
+        ? 2
+        : prevWeather === 'acid_rain'
+          ? prevRainCoverClosed
+            ? 1
+            : 0
+          : 1;
+    this.state.rooftopRainBufferJugs = Math.min(3, this.state.rooftopRainBufferJugs + rooftopRainGain);
+
+    // Rooftop Conservatory overnight pot progression
+    for (const slot of this.state.rooftopConservatory) {
+      if (slot.stage === 'growing' && (slot.wateredToday || prevWeather === 'rain_calm')) {
+        slot.stage = 'ready';
+      }
+      slot.wateredToday = false;
+    }
 
     // Mountain Spring overnight auto-fill into B1 water_1 (+1 jug if open, +2 if maintained) when space permits
     let springFilledJugs = 0;

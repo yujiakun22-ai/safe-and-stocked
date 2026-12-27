@@ -219,6 +219,9 @@ export class DecorationRenderer {
     if (floor === 'basement') {
       return slot.floor === 'basement';
     }
+    if (zone === 'rooftop') {
+      return false;
+    }
     return zone === 'yard' ? slot.floor === 'ground' && Boolean(slot.outdoor) : slot.floor === 'ground' && !slot.outdoor;
   }
 
@@ -498,10 +501,10 @@ export class DecorationRenderer {
     const resolvedWeather: WeatherVisualMode = weatherMode ?? gameStore.getWeatherVisualMode();
 
     for (const rec of this.slots.values()) {
-      // Animate outdoor models whenever ground estate is active (yard, overview & looking out from interior);
-      // animate indoor/basement models whenever their floor/zone is visible!
+      // Animate outdoor models whenever ground estate is active (yard, rooftop, overview & looking out from interior);
+      // animate indoor ground models ONLY when resolvedZone === 'interior' (strictly culled on yard & rooftop)!
       if (rec.slot.floor !== activeFloor) continue;
-      if (activeFloor === 'ground' && !rec.slot.outdoor && resolvedZone === 'yard') continue;
+      if (activeFloor === 'ground' && !rec.slot.outdoor && resolvedZone !== 'interior') continue;
 
       // 1. Pulsing glowing rings in Decor Mode
       if (this.decorMode && rec.markerGroup.visible) {

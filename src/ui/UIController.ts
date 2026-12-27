@@ -25,11 +25,19 @@ import { CLUE_STASH_MAP, SHOP_BUILDINGS, SHOP_MAP, type DistrictLocationId } fro
 import {
   getRoomsByFloor,
   isOutdoorRoom,
+  isRooftopRoom,
   ROOM_MAP,
   type RoomId,
   type SafeHouseFloor,
   type SafeHouseZone,
 } from '../data/rooms';
+import {
+  SNIPER_AMMO_PACK_COST,
+  SNIPER_AMMO_PACK_COUNT,
+  SNIPER_RIFLE_MAP,
+  SNIPER_RIFLES,
+  type SniperEnemyKind,
+} from '../data/rooftop';
 import {
   FARM_CROPS,
   FARM_CROP_MAP,
@@ -207,6 +215,11 @@ export class UIController {
   private currentQuality: GraphicsQuality = 'balanced';
   private perfHudVisible = false;
 
+  private sniperMode = false;
+  private lastPointerX = Math.round(window.innerWidth * 0.5);
+  private lastPointerY = Math.round(window.innerHeight * 0.5);
+  private sniperHitTimer: number | null = null;
+
   private lastSafeDays = -1;
   private lastCozyScore = -1;
   private sweepComboCount = 0;
@@ -302,6 +315,8 @@ export class UIController {
   private elGearLocationBar = document.getElementById('gear-location-bar')!;
   private elGearWeaponsGrid = document.getElementById('gear-weapons-grid')!;
   private elGearArmorsGrid = document.getElementById('gear-armors-grid')!;
+  private elGearSniperGrid = document.getElementById('gear-sniper-grid')!;
+  private elGearSniperAmmoBar = document.getElementById('gear-sniper-ammo-bar')!;
   private elGearModalFooter = document.getElementById('gear-modal-footer')!;
   private elFarmModal = document.getElementById('farm-modal')!;
   private elFarmStatusLine = document.getElementById('farm-status-line')!;
@@ -337,6 +352,21 @@ export class UIController {
   private elBtnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 
   private elPerfOverlay = document.getElementById('perf-overlay')!;
+  private elSniperHud = document.getElementById('sniper-hud')!;
+  private elSniperReticle = document.getElementById('sniper-reticle')!;
+  private elSniperHitMarker = document.getElementById('sniper-hit-marker')!;
+  private elSniperRifleName = document.getElementById('sniper-rifle-name')!;
+  private elSniperZoomBadge = document.getElementById('sniper-zoom-badge')!;
+  private elSniperBreathBadge = document.getElementById('sniper-breath-badge')!;
+  private elSniperThreats = document.getElementById('sniper-threats')!;
+  private elSniperKills = document.getElementById('sniper-kills')!;
+  private elSniperAmmoPill = document.getElementById('sniper-ammo-pill')!;
+  private elSniperAmmoReadout = document.getElementById('sniper-ammo-readout')!;
+  private elSniperReloadTag = document.getElementById('sniper-reload-tag')!;
+  private elSniperControlsBar = document.getElementById('sniper-controls-bar')!;
+  private elBtnSniperWave = document.getElementById('btn-sniper-wave') as HTMLButtonElement;
+  private elBtnSniperReload = document.getElementById('btn-sniper-reload') as HTMLButtonElement;
+  private elBtnSniperExit = document.getElementById('btn-sniper-exit') as HTMLButtonElement;
   private elToastStack = document.getElementById('toast-stack')!;
   private elTransitionCurtain = document.getElementById('scene-transition-curtain')!;
   private elTransitionIcon = document.getElementById('transition-icon')!;
@@ -583,6 +613,9 @@ export class UIController {
     });
 
     gameEvents.on('game-reset', () => {
+      if (this.sniperMode) {
+        this.setSniperModeUI(false);
+      }
       this.sweepComboCount = 0;
       this.sweepComboFever = false;
       this.sweepComboBonusText = '';
@@ -591,10 +624,46 @@ export class UIController {
         el.classList.remove('has-clue');
       });
       this.updateDistrictPillHighlights();
+      this.updateRooftopNavPill();
       this.renderSynergyStrip();
       if (this.activeRoomEventSource === 'radio') {
         this.syncRoomEventRadioClueButton();
       }
+    });
+
+    gameEvents.on('rooftop-changed', () => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      this.updateRooftopNavPill();
+      this.lastSynergyKey = '';
+      this.renderSynergyStrip();
+      if (this.sniperMode) {
+        this.syncSniperHudFromStore();
+      }
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+      if (!this.elGearModal.classList.contains('hidden')) {
+        this.renderGearModal();
+      }
+      if (!this.elPhoneModal.classList.contains('hidden')) {
+        this.renderPhoneModal();
+      }
+      if (!this.elWeatherModal.classList.contains('hidden')) {
+        this.renderWeatherModal();
+      }
+    });
+
+    gameEvents.on('sniper-mode-change', (active) => {
+      this.setSniperModeUI(active);
+    });
+
+    gameEvents.on('sniper-state-update', (payload) => {
+      this.renderSniperHudState(payload);
+    });
+
+    gameEvents.on('sniper-kill', (payload) => {
+      this.handleSniperKill(payload);
     });
 
     gameEvents.on('combat-hud-state', (hudState) => {
@@ -614,6 +683,10 @@ export class UIController {
     });
 
     gameEvents.on('enter-safehouse-zone', ({ zone, entry }) => {
+      if (zone === 'rooftop' && this.decorMode) {
+        gameEvents.emit('toggle-decor-mode', false);
+        return;
+      }
       if (!this.decorMode) return;
       this.slotAutoSelectedOnZoneSwitch = true;
       if (zone === 'yard' && entry) {
@@ -637,11 +710,13 @@ export class UIController {
       if (roomId !== 'overview') {
         const roomDef = ROOM_MAP[roomId];
         if (roomDef) {
-          const nextZone: SafeHouseZone = roomDef.outdoor
-            ? 'yard'
-            : roomDef.floor === 'ground'
-              ? 'interior'
-              : this.activeZone;
+          const nextZone: SafeHouseZone = isRooftopRoom(roomDef.id)
+            ? 'rooftop'
+            : isOutdoorRoom(roomDef.id)
+              ? 'yard'
+              : roomDef.floor === 'ground'
+                ? 'interior'
+                : this.activeZone;
           if (
             roomDef.floor !== this.activeFloor ||
             (roomDef.floor === 'ground' && nextZone !== this.activeZone)
@@ -903,8 +978,14 @@ export class UIController {
     });
 
     this.elBtnDecor.addEventListener('click', () => {
-      if (gameStore.getState().currentScene !== 'SafeHouseScene') {
+      const st = gameStore.getState();
+      if (st.currentScene !== 'SafeHouseScene') {
         this.showToast('请先返回山顶安全屋，再开启装扮工坊布置房间！');
+        return;
+      }
+      if (!this.decorMode && st.safeHouseFloor === 'ground' && st.safeHouseZone === 'rooftop') {
+        sfx.playPop(2);
+        this.showToast('🏔️ 装扮工坊支持前/后院与室内 1F/2F/B1，已为你保留当前天台视角');
         return;
       }
       sfx.playOpenFridge();
@@ -1038,6 +1119,52 @@ export class UIController {
       });
     });
 
+    // Smooth cursor tracking for matte sniper scope reticle (zero layout reflow via translate3d)
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        if (this.sniperMode) {
+          this.elSniperReticle.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+        }
+      },
+      { passive: true }
+    );
+
+    const stopSniperCanvasFire = (e: Event): void => {
+      e.stopPropagation();
+    };
+    this.elSniperControlsBar.addEventListener('pointerdown', stopSniperCanvasFire);
+    this.elSniperControlsBar.addEventListener('mousedown', stopSniperCanvasFire);
+    this.elSniperControlsBar.addEventListener('click', stopSniperCanvasFire);
+    this.elSniperControlsBar.addEventListener('pointerenter', () => {
+      this.elSniperReticle.classList.add('is-over-controls');
+    });
+    this.elSniperControlsBar.addEventListener('pointerleave', () => {
+      this.elSniperReticle.classList.remove('is-over-controls');
+    });
+
+    this.elBtnSniperWave.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.elBtnSniperWave.blur();
+      sfx.playPop(4);
+      gameEvents.emit('sniper-trigger-wave');
+    });
+
+    this.elBtnSniperReload.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.elBtnSniperReload.blur();
+      gameEvents.emit('sniper-reload-request');
+    });
+
+    this.elBtnSniperExit.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.elBtnSniperExit.blur();
+      sfx.playOpenFridge();
+      gameEvents.emit('sniper-mode-change', false);
+    });
+
     // Global keyboard shortcuts (P = Phone, Tab = Codex, Esc/Space/Enter for blocking overlays)
     window.addEventListener('keydown', (e) => {
       const target = e.target as HTMLElement | null;
@@ -1063,6 +1190,17 @@ export class UIController {
         } else if (e.key === 'p' || e.key === 'P' || e.key === 'g' || e.key === 'G' || e.key === 'Tab') {
           e.preventDefault();
           e.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      if (this.sniperMode) {
+        if (e.key === 'p' || e.key === 'P' || e.key === 'g' || e.key === 'G' || e.key === 'Tab') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        } else if (e.key === 'Escape' && !this.isModalBlockingInput()) {
+          e.preventDefault();
+          gameEvents.emit('sniper-mode-change', false);
         }
         return;
       }
@@ -1148,6 +1286,10 @@ export class UIController {
     if (inHome) {
       if (this.activeFloor === 'basement') {
         this.elSceneBadge.textContent = '🛡️ B1 山腹战备库（恒温冷库·大宗仓）';
+        return;
+      }
+      if (this.activeZone === 'rooftop') {
+        this.elSceneBadge.textContent = '🏔️ 山顶安全屋 · 露天战术天台（太阳能·雨水·盆栽·狙击点）';
         return;
       }
       if (this.activeZone === 'yard') {
@@ -1266,14 +1408,21 @@ export class UIController {
     this.lastSafeDays = metrics.comfortableDays;
 
     this.elStatPower.textContent = `${metrics.powerDays.toFixed(1)}天`;
+    const rooftopStatus = gameStore.getRooftopStatus();
+    if (this.elStatPower.parentElement) {
+      this.elStatPower.parentElement.title = `双门冰柜保鲜供电储备（含天台太阳能 +${rooftopStatus.solarBonusPowerDays.toFixed(1)} 天${
+        rooftopStatus.solarSnowBlocked ? '·暴雪积雪待清理' : rooftopStatus.solarCleanedToday ? '·追光满载' : ''
+      }）`;
+    }
     this.elStatWater.textContent = `${metrics.waterDays.toFixed(1)}天`;
     const springStatus = gameStore.getSpringWaterStatus();
     if (this.elStatWater.parentElement) {
+      const rainNote = ` · 天台雨水塔 +${rooftopStatus.rainBonusWaterDays.toFixed(1)} 天`;
       this.elStatWater.parentElement.title = springStatus.sluiceOpen
         ? `安全屋净水与饮品储备（含山泉活水循环 +${springStatus.bonusWaterDays.toFixed(1)} 天${
             springStatus.maintainedToday ? '·满压' : ''
-          }）`
-        : '安全屋净水与饮品储备（山泉闸门已关闭，可前往后院开闸恢复活水加持）';
+          }${rainNote}）`
+        : `安全屋净水与饮品储备（山泉闸门已关闭${rainNote}）`;
     }
     this.elStatMood.textContent = `${state.mood}%`;
 
@@ -1374,6 +1523,7 @@ export class UIController {
     this.updateSceneBadge(state);
     this.updateYardFarmNavPill();
     this.updateYardGardenNavPill();
+    this.updateRooftopNavPill();
     this.renderSynergyStrip();
     this.elBtnTravel.textContent = inHome
       ? isApoc
@@ -1381,6 +1531,10 @@ export class UIController {
         : '🏘️ 下山进镇'
       : '⛰️ 返回山顶安全屋';
     this.elRoomNavBar.classList.remove('hidden');
+
+    if (!inHome && this.sniperMode) {
+      this.setSniperModeUI(false);
+    }
 
     if (!inHome && this.decorMode) {
       gameEvents.emit('toggle-decor-mode', false);
@@ -1508,7 +1662,28 @@ export class UIController {
       gameEvents.emit('switch-floor', 'basement');
     });
 
-    floorGroup.append(frontYardBtn, interiorBtn, backYardBtn, basementBtn);
+    const rooftopBtn = document.createElement('button');
+    rooftopBtn.type = 'button';
+    rooftopBtn.className = 'room-nav-pill floor-pill zone-pill';
+    rooftopBtn.dataset.zone = 'rooftop';
+    rooftopBtn.title = '攀上山顶露天战术天台：太阳能板 · 高空雨水塔 · 玻璃盆栽室 · 西侧高空狙击点 (快捷键 3)';
+    rooftopBtn.innerHTML = '<span>🏔️ 天台</span><kbd>3</kbd>';
+    rooftopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const st = gameStore.getState();
+      if (st.safeHouseFloor === 'ground' && st.safeHouseZone === 'rooftop') {
+        if (this.activeRoomFocus !== 'overview') {
+          this.setActiveRoomPill('overview');
+          gameEvents.emit('camera-mode', 'follow');
+        }
+        return;
+      }
+      sfx.playElevatorHum();
+      this.setActiveRoomPill('overview');
+      gameEvents.emit('enter-safehouse-zone', { zone: 'rooftop', entry: 'front' });
+    });
+
+    floorGroup.append(frontYardBtn, interiorBtn, backYardBtn, basementBtn, rooftopBtn);
 
     const div1 = document.createElement('span');
     div1.className = 'nav-divider';
@@ -1716,6 +1891,67 @@ export class UIController {
       return;
     }
 
+    if (floor === 'ground' && zone === 'rooftop') {
+      this.elNavRoomsGroup.classList.remove('hidden');
+      this.elNavRoomsDivider?.classList.remove('hidden');
+      const rooftopStations: {
+        target: 'rooftop_solar' | 'rooftop_rain' | 'rooftop_conservatory' | 'rooftop_sniper';
+        label: string;
+        glowHex: string;
+        title: string;
+        popStep: number;
+      }[] = [
+        {
+          target: 'rooftop_solar',
+          label: '☀️ 光伏',
+          glowHex: '#e6b340',
+          title: '聚焦天台太阳能光伏阵列：清理除尘/铲雪校准，最高 +3.0 天全屋电力',
+          popStep: 2,
+        },
+        {
+          target: 'rooftop_rain',
+          label: '🌧️ 雨水',
+          glowHex: '#5aaed6',
+          title: '聚焦高空雨水收集塔：收水入库 B1 与切换防酸雨过滤顶盖',
+          popStep: 3,
+        },
+        {
+          target: 'rooftop_conservatory',
+          label: '🪴 盆栽',
+          glowHex: '#5bbd7a',
+          title: '聚焦东南露台玻璃盆栽室：照料采摘高山香草浆果 (+温馨度 & 温室鲜果)',
+          popStep: 4,
+        },
+        {
+          target: 'rooftop_sniper',
+          label: '🎯 狙击',
+          glowHex: '#e87a5e',
+          title: '聚焦西侧天台狙击阵地：靠近按 E 开镜狙杀山下巡逻丧尸与武装入侵者！',
+          popStep: 5,
+        },
+      ];
+      for (const st of rooftopStations) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'room-nav-pill';
+        btn.style.setProperty('--room-glow', st.glowHex);
+        btn.title = st.title;
+        const dot = document.createElement('span');
+        dot.className = 'room-glow-dot';
+        dot.style.background = st.glowHex;
+        const label = document.createElement('span');
+        label.textContent = st.label;
+        btn.append(dot, label);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          sfx.playPop(st.popStep);
+          gameEvents.emit('focus-hilltop-target', st.target);
+        });
+        this.elNavRoomsGroup.appendChild(btn);
+      }
+      return;
+    }
+
     this.elNavRoomsGroup.classList.remove('hidden');
     this.elNavRoomsDivider?.classList.remove('hidden');
 
@@ -1750,11 +1986,21 @@ export class UIController {
     this.updateRoomPillHighlights();
   }
 
+  private isRoomValidForFloorZone(roomId: RoomId, floor: SafeHouseFloor, zone: SafeHouseZone): boolean {
+    const def = ROOM_MAP[roomId];
+    if (!def || def.floor !== floor) return false;
+    if (floor === 'basement') return true;
+    if (zone === 'rooftop') return isRooftopRoom(def.id);
+    if (zone === 'yard') return isOutdoorRoom(def.id);
+    return !isOutdoorRoom(def.id) && !isRooftopRoom(def.id);
+  }
+
   private updateZoneFloorHighlights(): void {
     if (this.navSceneMode !== 'SafeHouseScene') return;
     const isBasement = this.activeFloor === 'basement';
     const isYard = this.activeFloor === 'ground' && this.activeZone === 'yard';
     const isInterior = this.activeFloor === 'ground' && this.activeZone === 'interior';
+    const isRooftop = this.activeFloor === 'ground' && this.activeZone === 'rooftop';
     const inBackYard = isYard && this.currentPlayerRoom === 'back_yard';
     const inFrontYard = isYard && !inBackYard;
 
@@ -1769,6 +2015,8 @@ export class UIController {
         active = inBackYard;
       } else if (zoneAttr === 'interior') {
         active = isInterior;
+      } else if (zoneAttr === 'rooftop') {
+        active = isRooftop;
       } else if (floorAttr === 'basement') {
         active = isBasement;
       }
@@ -1793,41 +2041,40 @@ export class UIController {
 
     if (floorChanged || zoneChanged || forceRebuild) {
       if (this.activeRoomFocus !== 'overview') {
-        const focusDef = ROOM_MAP[this.activeRoomFocus];
-        const validFocus =
-          focusDef &&
-          focusDef.floor === floor &&
-          (floor === 'basement' || (zone === 'yard' ? isOutdoorRoom(focusDef.id) : !isOutdoorRoom(focusDef.id)));
-        if (!validFocus) {
+        if (!this.isRoomValidForFloorZone(this.activeRoomFocus, floor, zone)) {
           this.activeRoomFocus = 'overview';
         }
       }
       if (this.currentPlayerRoom) {
-        const curDef = ROOM_MAP[this.currentPlayerRoom];
-        const validCurrent =
-          curDef &&
-          curDef.floor === floor &&
-          (floor === 'basement' || (zone === 'yard' ? isOutdoorRoom(curDef.id) : !isOutdoorRoom(curDef.id)));
-        if (!validCurrent) {
+        if (!this.isRoomValidForFloorZone(this.currentPlayerRoom, floor, zone)) {
           this.currentPlayerRoom = null;
         }
       }
       this.renderFloorRoomPills(floor, zone);
 
       if (this.decorMode) {
-        const prevSlotId = this.selectedDecorSlotId;
-        const nextSlotId = this.ensureValidSelectedSlot();
-        if (nextSlotId !== prevSlotId && (floorChanged || zoneChanged)) {
-          this.slotAutoSelectedOnZoneSwitch = true;
+        if (floor === 'ground' && zone === 'rooftop') {
+          this.decorMode = false;
+          this.slotAutoSelectedOnZoneSwitch = false;
+          this.elDecorPanel.classList.add('hidden');
+          this.elBtnDecor.classList.remove('active');
+          decorRefreshed = true;
+        } else {
+          const prevSlotId = this.selectedDecorSlotId;
+          const nextSlotId = this.ensureValidSelectedSlot();
+          if (nextSlotId !== prevSlotId && (floorChanged || zoneChanged)) {
+            this.slotAutoSelectedOnZoneSwitch = true;
+          }
+          this.renderDecorPanel();
+          decorRefreshed = true;
         }
-        this.renderDecorPanel();
-        decorRefreshed = true;
       }
     }
 
     this.updateZoneFloorHighlights();
     this.updateYardFarmNavPill();
     this.updateYardGardenNavPill();
+    this.updateRooftopNavPill();
     this.updateSceneBadge(gameStore.getState());
     return decorRefreshed;
   }
@@ -1924,6 +2171,17 @@ export class UIController {
   private applyDecorModeUI(nextActive: boolean): void {
     const state = gameStore.getState();
     const inHome = state.currentScene === 'SafeHouseScene';
+    if (inHome && nextActive && state.safeHouseFloor === 'ground' && state.safeHouseZone === 'rooftop') {
+      if (this.decorMode) {
+        this.decorMode = false;
+        this.slotAutoSelectedOnZoneSwitch = false;
+        this.elDecorPanel.classList.add('hidden');
+      }
+      this.elBtnDecor.classList.remove('active');
+      this.showToast('🏔️ 装扮工坊支持前/后院与室内 1F/2F/B1，已为你保留当前天台视角');
+      gameEvents.emit('toggle-decor-mode', false);
+      return;
+    }
     const target = inHome ? nextActive : false;
 
     if (inHome && (state.safeHouseFloor !== this.activeFloor || state.safeHouseZone !== this.activeZone)) {
@@ -1979,6 +2237,9 @@ export class UIController {
     if (this.activeFloor !== 'ground') {
       return floorSlots;
     }
+    if (this.activeZone === 'rooftop') {
+      return [];
+    }
     const wantOutdoor = this.activeZone === 'yard';
     const preferred = floorSlots.filter((s) => Boolean(s.outdoor) === wantOutdoor);
     return preferred.length > 0 ? preferred : floorSlots;
@@ -1988,6 +2249,9 @@ export class UIController {
     const floorSlots = DECOR_SLOTS.filter((s) => s.floor === this.activeFloor);
     if (this.activeFloor !== 'ground') {
       return floorSlots;
+    }
+    if (this.activeZone === 'rooftop') {
+      return [];
     }
     const outdoorSlots = floorSlots.filter((s) => Boolean(s.outdoor));
     const indoorSlots = floorSlots.filter((s) => !s.outdoor);
@@ -2001,6 +2265,10 @@ export class UIController {
       return null;
     }
     const preferredSlots = this.getPreferredSlotsForCurrentView();
+    if (preferredSlots.length === 0) {
+      this.selectedDecorSlotId = null;
+      return null;
+    }
     if (this.selectedDecorSlotId && preferredSlots.some((s) => s.id === this.selectedDecorSlotId)) {
       return this.selectedDecorSlotId;
     }
@@ -2483,6 +2751,33 @@ export class UIController {
     this.elPhoneContent.innerHTML = '';
 
     if (this.activePhoneTab === 'shop') {
+      // Convenient instant Sniper Ammo Pack restock card (works both pre-apocalypse & with bounty cash in apocalypse!)
+      const rooftop = gameStore.getRooftopStatus();
+      const canBuyAmmo = state.cash >= SNIPER_AMMO_PACK_COST;
+      const ammoCard = document.createElement('div');
+      ammoCard.className = 'shop-card shop-card-ammo';
+      ammoCard.innerHTML = `
+        <div class="shop-ammo-icon" aria-hidden="true">🎯</div>
+        <div class="shop-card-info">
+          <div class="shop-card-name">📦 狙击弹匣 ×${SNIPER_AMMO_PACK_COUNT}</div>
+          <div class="shop-card-desc">天台狙击即时直充备弹 · 当前备弹 ${rooftop.sniperReserveAmmo} 发</div>
+          <div class="shop-card-price">¥${SNIPER_AMMO_PACK_COST}</div>
+        </div>
+        <button type="button" class="px-btn px-btn-gold px-btn-sm${canBuyAmmo ? '' : ' unaffordable'}" ${canBuyAmmo ? '' : 'disabled'}>
+          📦 狙击弹匣 ×${SNIPER_AMMO_PACK_COUNT} (¥${SNIPER_AMMO_PACK_COST})
+        </button>
+      `;
+      ammoCard.querySelector('button')!.addEventListener('click', () => {
+        const res = gameStore.buySniperAmmoPack();
+        if (res.ok) {
+          sfx.playBuy();
+        } else {
+          sfx.playBonk();
+        }
+        this.showToast(res.message);
+      });
+      this.elPhoneContent.appendChild(ammoCard);
+
       const featured: ItemId[] = [
         'iced_cola',
         'beef_rolls',
@@ -2738,12 +3033,18 @@ export class UIController {
     const plateCount = gameStore.getTotalItemCount('armor_plate');
     const equippedArmorDef = ARMOR_MAP[state.equippedArmor];
 
-    this.elGearStatusLine.textContent = `严禁热兵器 · DIY 物理/电击防身器具护航零元购 · 累计击倒丧尸：${state.zombiesDefeatedTotal} 只`;
+    const rooftop = gameStore.getRooftopStatus();
+    const sniperKillNote =
+      rooftop.totalSnipeKills > 0
+        ? ` · 天台狙击：${rooftop.totalSnipeKills} 杀（爆头 ${rooftop.totalHeadshots}）`
+        : '';
+
+    this.elGearStatusLine.textContent = `商业街近战防暴护航 · 天台高空狙击步枪与弹药补给 · 累计击倒丧尸：${state.zombiesDefeatedTotal} 只${sniperKillNote}`;
 
     this.elGearLocationBar.classList.toggle('is-home-notice', !inDistrict);
     if (!inDistrict) {
       this.elGearLocationBar.innerHTML = `
-        <span>📍 当前在山顶安全屋：可查看属性、切换已拥有装备或维修护盾；购买新装备请前往商业街【🔧 铁匠铺五金建材】！</span>
+        <span>📍 当前在山顶安全屋：可查看/换装装备、维修护盾，并可直接购置<strong>天台狙击步枪与弹药</strong>；购买近战/防暴护甲请前往商业街五金铺！</span>
         <button id="btn-gear-goto-hardware" type="button" class="px-btn px-btn-gold px-btn-sm">
           🏘️ 下山前往五金装备铺
         </button>
@@ -2905,6 +3206,100 @@ export class UIController {
       this.elGearArmorsGrid.appendChild(card);
     }
 
+    // 2.5 Rooftop Sniper Rifles & Ammo Pack Section
+    this.elGearSniperGrid.innerHTML = '';
+    const rifleAccents: Record<string, string> = {
+      air_hunter: '#67cba5',
+      bolt_precision: '#78bce4',
+      rail_sniper: '#a994dc',
+    };
+    const rifleTags: Record<string, string> = {
+      air_hunter: '天台标配',
+      bolt_precision: '高倍栓动',
+      rail_sniper: '太阳能电磁',
+    };
+    for (const rifle of SNIPER_RIFLES) {
+      const owned = rooftop.ownedSniperRifles.includes(rifle.id);
+      const equipped = rooftop.sniperRifleId === rifle.id;
+      const card = document.createElement('div');
+      card.className = `gear-card${equipped ? ' is-equipped' : ''}`;
+      card.style.setProperty('--gear-accent', rifleAccents[rifle.id] ?? '#78bce4');
+
+      const displayName = rifle.name.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').trim() || rifle.name;
+      let actionsHtml = '';
+      if (equipped) {
+        actionsHtml = `<button type="button" class="px-btn shop-btn-owned" disabled>✓ 天台装备中 (${rooftop.sniperMag}/${rifle.magSize})</button>`;
+      } else if (owned) {
+        actionsHtml = `<button type="button" class="px-btn px-btn-gold" data-sniper-act="equip">🎯 立即装备</button>`;
+      } else {
+        const canCash = state.cash >= rifle.cashCost;
+        const canBarter = barterPool >= rifle.barterCost;
+        actionsHtml = `
+          <button type="button" class="px-btn px-btn-gold${canCash ? '' : ' unaffordable'}" data-sniper-act="cash" title="花费 ¥${rifle.cashCost} 购买并立即装备至天台狙击点">¥${rifle.cashCost}</button>
+          <button type="button" class="px-btn px-btn-warm${canBarter ? '' : ' unaffordable'}" data-sniper-act="barter" title="消耗 ${rifle.barterCost} 份泡面/可乐/卷纸易物兑换（当前可用 ×${barterPool}）">🤝 易物×${rifle.barterCost}</button>
+        `;
+      }
+
+      card.innerHTML = `
+        <div class="gear-card-top">
+          <span class="gear-card-icon">${rifle.icon}</span>
+          <span class="gear-card-tag">${equipped ? '✓ 装备中' : owned ? '已拥有' : rifleTags[rifle.id] ?? '天台狙击'}</span>
+        </div>
+        <div class="gear-card-name">${displayName}</div>
+        <div class="gear-stats-row">
+          <span class="gear-stat-chip">躯干 ${rifle.bodyDamage}</span>
+          <span class="gear-stat-chip is-perk">爆头 ${rifle.headDamage}</span>
+          <span class="gear-stat-chip">弹匣 ${rifle.magSize}发</span>
+          <span class="gear-stat-chip">射速 ${rifle.fireCooldown.toFixed(2)}s</span>
+        </div>
+        <p class="gear-card-desc">${rifle.desc}</p>
+        <div class="gear-card-actions">${actionsHtml}</div>
+      `;
+
+      card.querySelectorAll<HTMLButtonElement>('button[data-sniper-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const act = btn.dataset.sniperAct;
+          const mode = act === 'barter' ? 'barter' : 'cash';
+          const res = gameStore.buyOrEquipSniperRifle(rifle.id, mode);
+          if (res.ok) {
+            sfx.playFullChime();
+            gameEvents.emit('rooftop-changed', { action: 'rifle' });
+          } else {
+            sfx.playBonk();
+          }
+          this.showToast(res.message);
+        });
+      });
+
+      this.elGearSniperGrid.appendChild(card);
+    }
+
+    const canBuySniperAmmo = state.cash >= SNIPER_AMMO_PACK_COST;
+    this.elGearSniperAmmoBar.innerHTML = `
+      <div class="gear-ammo-meta">
+        <span class="gear-ammo-pill">🎯 弹匣 ${rooftop.sniperMag}/${rooftop.sniperMagMax} · 备弹 ${rooftop.sniperReserveAmmo} 发</span>
+        <span class="gear-ammo-note">${
+          rooftop.ammoCrateClaimedToday
+            ? '今日天台免费弹药箱已领取 · 明日换日自动补满'
+            : '💡 天台狙击点旁弹药箱每日可免费领取 +10 发！'
+        }</span>
+      </div>
+      <button id="btn-buy-sniper-ammo" type="button" class="px-btn px-btn-gold px-btn-sm${
+        canBuySniperAmmo ? '' : ' unaffordable'
+      }">
+        📦 狙击弹匣 ×${SNIPER_AMMO_PACK_COUNT} (¥${SNIPER_AMMO_PACK_COST})
+      </button>
+    `;
+    this.elGearSniperAmmoBar.querySelector('#btn-buy-sniper-ammo')?.addEventListener('click', () => {
+      const res = gameStore.buySniperAmmoPack();
+      if (res.ok) {
+        sfx.playBuy();
+      } else {
+        sfx.playBonk();
+      }
+      this.showToast(res.message);
+    });
+
     // 3. Footer: Shield Repair, Unequip Armor & Alarm 3-Pack
     const needsRepair = equippedArmorDef.maxShield > 0 && state.armorShield < equippedArmorDef.maxShield;
     let repairHtml = '';
@@ -2987,13 +3382,35 @@ export class UIController {
     }
   }
 
+  private updateRooftopNavPill(): void {
+    if (this.navSceneMode !== 'SafeHouseScene') return;
+    const rooftop = gameStore.getRooftopStatus();
+    const weather = gameStore.getWeatherVisualMode();
+    const needsAcidCover = weather === 'acid_rain' && !rooftop.rainCoverClosed;
+    const hasAlert = rooftop.solarSnowBlocked || needsAcidCover;
+
+    const roofPill = this.elRoomNavBar.querySelector<HTMLButtonElement>('.zone-pill[data-zone="rooftop"]');
+    if (roofPill) {
+      roofPill.classList.toggle('has-rooftop-alert', hasAlert);
+      const alertText = rooftop.solarSnowBlocked
+        ? '❄️ 暴雪积雪覆盖太阳能板，快上天台清雪！'
+        : needsAcidCover
+          ? '☣️ 酸雨天请上天台关闭雨水塔防酸雨顶盖！'
+          : `☀️ 光伏 +${rooftop.solarBonusPowerDays.toFixed(1)}天 · 🌧️ 雨水蓄 ${rooftop.rainBufferJugs}桶 · 🪴 盆栽 ${rooftop.conservatoryReadyCount}熟 · 🎯 狙击 ${rooftop.totalSnipeKills}杀`;
+      roofPill.title = `🏔️ 露天战术天台 (快捷键 3) — ${alertText}`;
+    }
+  }
+
   private renderSynergyStrip(forceComboPop = false): void {
     const state = gameStore.getState();
     const inHome = state.currentScene === 'SafeHouseScene';
+    const onRooftop = inHome && this.activeFloor === 'ground' && this.activeZone === 'rooftop';
+    const weather = gameStore.getWeatherVisualMode();
     const spring = gameStore.getSpringWaterStatus();
     const cw = gameStore.getCablewayStatus();
     const activeClues = gameStore.getActiveTreasureClues();
     const estateFeast = gameStore.getEstatePantryStatus();
+    const rooftop = gameStore.getRooftopStatus();
     const { pantry, uniqueTypes, buff } = estateFeast;
 
     const showSpring = spring.sluiceOpen;
@@ -3003,17 +3420,41 @@ export class UIController {
     const showFeastReady = !showBuff && inHome && uniqueTypes >= 2;
     const showCombo = !inHome && this.sweepComboCount >= 2;
 
+    const needsAcidCover = weather === 'acid_rain' && !rooftop.rainCoverClosed;
+    const showRoofSolar = inHome && (rooftop.solarSnowBlocked || onRooftop);
+    const showRoofRain =
+      inHome &&
+      (needsAcidCover ||
+        (rooftop.rainBufferJugs > 0 && !rooftop.rainHarvestedToday) ||
+        (onRooftop && rooftop.rainBufferJugs > 0));
+    const showRoofPot = onRooftop && rooftop.conservatoryReadyCount > 0;
+    const showRoofSniper = rooftop.totalSnipeKills > 0;
+
     const clueIdsKey = activeClues.map((c) => c.def.id).join(',');
     const synergyKey = [
-      inHome ? 'H' : 'D',
+      inHome ? (onRooftop ? 'R' : 'H') : 'D',
       showSpring ? `S:${spring.bonusWaterDays.toFixed(1)}:${spring.autoWaterPlots}:${spring.maintainedToday ? 1 : 0}` : 'S:0',
       showCableway ? `C:${cw.boxesCount}:${cw.totalItems}:${cw.maxBoxes}` : 'C:0',
       showClues ? `L:${activeClues.length}:${clueIdsKey}` : 'L:0',
       showBuff && buff ? `B:${buff.tier}:${buff.expiresAfterDay}` : showFeastReady ? `F:${uniqueTypes}:${pantry.yardVeggies}/${pantry.greenhouseFresh}/${pantry.pondFish}` : 'F:0',
       showCombo ? `K:${this.sweepComboCount}:${this.sweepComboFever ? 1 : 0}` : 'K:0',
+      showRoofSolar ? `RS:${rooftop.solarBonusPowerDays.toFixed(1)}:${rooftop.solarSnowBlocked ? 1 : 0}` : 'RS:0',
+      showRoofRain ? `RR:${rooftop.rainBufferJugs}:${needsAcidCover ? 1 : 0}` : 'RR:0',
+      showRoofPot ? `RP:${rooftop.conservatoryReadyCount}` : 'RP:0',
+      showRoofSniper ? `RK:${rooftop.totalSnipeKills}:${rooftop.totalHeadshots}` : 'RK:0',
     ].join('|');
 
-    const hasAny = showSpring || showCableway || showClues || showBuff || showFeastReady || showCombo;
+    const hasAny =
+      showSpring ||
+      showCableway ||
+      showClues ||
+      showBuff ||
+      showFeastReady ||
+      showCombo ||
+      showRoofSolar ||
+      showRoofRain ||
+      showRoofPot ||
+      showRoofSniper;
     if (!hasAny) {
       this.lastSynergyKey = '';
       this.elSynergyStrip.innerHTML = '';
@@ -3182,6 +3623,84 @@ export class UIController {
         e.stopPropagation();
         sfx.playPop(6);
         this.showToast(btn.title);
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    // 6. Rooftop Compact Status Pills (only when actionable or on rooftop, keeping strip zero-overlap)
+    if (showRoofSolar) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `synergy-pill ${rooftop.solarSnowBlocked ? 'is-solar-snow' : 'is-solar'}`;
+      btn.dataset.synergy = 'rooftop_solar';
+      btn.textContent = rooftop.solarSnowBlocked
+        ? '❄️ 光伏积雪'
+        : `☀️ 天台发电 +${rooftop.solarBonusPowerDays.toFixed(1)}天`;
+      btn.title = rooftop.solarSnowBlocked
+        ? '暴雪积雪覆盖天台太阳能阵列（出力降至 +0.5 天）· 点击聚焦天台光伏板铲雪恢复 +2.5 天！'
+        : `天台太阳能光伏发电加成 +${rooftop.solarBonusPowerDays.toFixed(1)} 天${
+            rooftop.solarCleanedToday ? '（今日已除尘追光满载）' : '（点击聚焦除尘追光升至 +3.0 天）'
+          }`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(4);
+        gameEvents.emit('focus-hilltop-target', 'rooftop_solar');
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    if (showRoofRain) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `synergy-pill ${needsAcidCover ? 'is-rain-alert' : 'is-rain'}`;
+      btn.dataset.synergy = 'rooftop_rain';
+      btn.textContent = needsAcidCover ? '☣️ 关防酸雨盖' : '🌧️ 雨水待收';
+      btn.title = needsAcidCover
+        ? '当前正值酸雨且天台雨水塔顶盖敞开！点击聚焦雨水塔关闭防酸雨过滤盖'
+        : `天台雨水收集塔已蓄 ${rooftop.rainBufferJugs} 桶净水待导流至 B1 水电机房 · 点击聚焦雨水塔`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(3);
+        gameEvents.emit('focus-hilltop-target', 'rooftop_rain');
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    if (showRoofPot) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-rooftop-pot';
+      btn.dataset.synergy = 'rooftop_conservatory';
+      btn.textContent = `🪴 盆栽可摘 ×${rooftop.conservatoryReadyCount}`;
+      btn.title = `天台玻璃盆栽室有 ${rooftop.conservatoryReadyCount} 盆高山植物成熟可摘 · 点击聚焦盆栽室`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(4);
+        gameEvents.emit('focus-hilltop-target', 'rooftop_conservatory');
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    if (showRoofSniper) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-sniper';
+      btn.dataset.synergy = 'rooftop_sniper';
+      btn.textContent = `🎯 狙击击杀 ${rooftop.totalSnipeKills}`;
+      btn.title = `天台高空狙击战绩：累计击杀 ${rooftop.totalSnipeKills}（精准爆头 ${rooftop.totalHeadshots} · 击退入侵者 ${rooftop.totalRaidersRepelled}）${
+        inHome ? ' · 点击聚焦天台狙击点' : ''
+      }`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (gameStore.getState().currentScene === 'SafeHouseScene') {
+          sfx.playPop(5);
+          gameEvents.emit('focus-hilltop-target', 'rooftop_sniper');
+        } else {
+          sfx.playPop(3);
+          this.showToast(
+            `🎯 天台狙击累计击杀 ${rooftop.totalSnipeKills}（精准爆头 ${rooftop.totalHeadshots} · 击退入侵者 ${rooftop.totalRaidersRepelled}）！`
+          );
+        }
       });
       this.elSynergyStrip.appendChild(btn);
     }
@@ -4351,6 +4870,10 @@ export class UIController {
     this.clearSceneTransitionUI();
     this.elDayBanner.classList.add('hidden');
     this.closeRoomEventModal();
+    if (this.sniperMode) {
+      this.setSniperModeUI(false);
+      gameEvents.emit('sniper-mode-change', false);
+    }
     if (this.decorMode) {
       gameEvents.emit('toggle-decor-mode', false);
     }
@@ -4777,6 +5300,8 @@ export class UIController {
     const cw = gameStore.getCablewayStatus();
     const activeClues = gameStore.getActiveTreasureClues();
     const estateFeast = gameStore.getEstatePantryStatus();
+    const rooftop = gameStore.getRooftopStatus();
+    const equippedRifle = SNIPER_RIFLE_MAP[rooftop.sniperRifleId] ?? SNIPER_RIFLES[0];
     const inHome = state.currentScene === 'SafeHouseScene';
     const outdoorSlots = DECOR_SLOTS.filter((s) => Boolean(s.outdoor));
     const outdoorPlaced = outdoorSlots.filter((s) => Boolean(state.placedDecorations[s.id])).length;
@@ -4847,6 +5372,34 @@ export class UIController {
       inHome && uniqueTypes >= 2 && !feastBuff?.active
         ? `<button id="btn-codex-goto-hotpot" type="button" class="px-btn px-btn-gold px-btn-sm codex-feast-go-btn">🔥 去1F火锅开席</button>`
         : '';
+
+    const rifleShortName =
+      equippedRifle.name.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').trim() || equippedRifle.name;
+    const rooftopGoBtnHtml = inHome
+      ? `<button id="btn-codex-goto-rooftop" type="button" class="px-btn px-btn-sm codex-rooftop-go-btn">🏔️ 上天台</button>`
+      : '';
+    const rooftopStripHtml = `
+      <div class="codex-rooftop-strip" title="山顶露天战术天台总览：太阳能光伏发电 · 高空雨水收集塔 · 玻璃盆栽室 · 西侧狙击阵地">
+        <div class="codex-rooftop-left">
+          <span class="codex-rooftop-title">🏔️ 露天战术天台</span>
+          <div class="codex-rooftop-chips">
+            <span class="codex-rooftop-chip${rooftop.solarSnowBlocked ? ' is-warn' : rooftop.solarCleanedToday ? ' is-highlight' : ''}">
+              ☀️ 光伏 +${rooftop.solarBonusPowerDays.toFixed(1)}天${rooftop.solarSnowBlocked ? ' (积雪)' : ''}
+            </span>
+            <span class="codex-rooftop-chip${rooftop.rainBufferJugs > 0 ? ' is-highlight' : ''}">
+              🌧️ 雨水 ${rooftop.rainBufferJugs}桶 · ${rooftop.rainCoverClosed ? '防酸雨盖已闭' : '集水开启'}
+            </span>
+            <span class="codex-rooftop-chip${rooftop.conservatoryReadyCount > 0 ? ' is-highlight' : ''}">
+              🪴 盆栽 ${rooftop.conservatoryReadyCount}熟 (+${rooftop.conservatoryCozyBonus}温馨)
+            </span>
+            <span class="codex-rooftop-chip">
+              🎯 ${this.escapeHtml(rifleShortName)} · 击杀 ${rooftop.totalSnipeKills} (爆头 ${rooftop.totalHeadshots})
+            </span>
+          </div>
+        </div>
+        ${rooftopGoBtnHtml}
+      </div>
+    `;
 
     const clueListHtml =
       activeClues.length > 0
@@ -4933,6 +5486,7 @@ export class UIController {
           ${feastGoBtnHtml}
         </div>
       </div>
+      ${rooftopStripHtml}
       <div class="codex-m2-grid">
         <div class="codex-m2-card codex-cableway-card${cw.boxesCount > 0 || cw.powerBoostActive ? ' is-active' : ''}">
           <div class="codex-m2-head">
@@ -4961,6 +5515,12 @@ export class UIController {
       sfx.playPop(4);
       this.closeCodexModal();
       gameEvents.emit('focus-hilltop-target', 'hotpot');
+    });
+
+    estateBanner.querySelector('#btn-codex-goto-rooftop')?.addEventListener('click', () => {
+      sfx.playElevatorHum();
+      this.closeCodexModal();
+      gameEvents.emit('enter-safehouse-zone', { zone: 'rooftop', entry: 'front' });
     });
 
     estateBanner.querySelector('#btn-codex-unbox-cableway')?.addEventListener('click', () => {
@@ -5108,5 +5668,148 @@ export class UIController {
     }
     this.elDayBanner.classList.remove('hidden');
     this.syncModalLockState();
+  }
+
+  // ==================== Nintendo Matte-Tactical Rooftop Sniper Scope HUD ====================
+
+  private syncSniperHudFromStore(): void {
+    const rooftop = gameStore.getRooftopStatus();
+    const rifle = SNIPER_RIFLE_MAP[rooftop.sniperRifleId] ?? SNIPER_RIFLES[0];
+    this.elSniperRifleName.textContent = rifle.name;
+    this.elSniperKills.textContent = `🏆 击杀 ${rooftop.totalSnipeKills} (爆头 ${rooftop.totalHeadshots})`;
+    this.elSniperAmmoReadout.textContent = `弹匣 ${rooftop.sniperMag}/${rooftop.sniperMagMax} · 备弹 ${rooftop.sniperReserveAmmo}`;
+    this.elSniperAmmoPill.classList.toggle('is-empty', rooftop.sniperMag <= 0);
+    this.elBtnSniperReload.disabled =
+      rooftop.sniperMag >= rooftop.sniperMagMax || rooftop.sniperReserveAmmo <= 0;
+  }
+
+  private setSniperModeUI(active: boolean): void {
+    if (active) {
+      // Close any open drawers/modals so the optical scope has a clean viewport
+      if (this.activeContainerId) {
+        this.closeInspector();
+      }
+      if (this.decorMode) {
+        gameEvents.emit('toggle-decor-mode', false);
+      }
+      this.elPhoneModal.classList.add('hidden');
+      this.elCodexModal.classList.add('hidden');
+      this.elWeatherModal.classList.add('hidden');
+      this.elGearModal.classList.add('hidden');
+      this.elFarmModal.classList.add('hidden');
+      this.elGardenModal.classList.add('hidden');
+      this.elResetConfirmModal.classList.add('hidden');
+      this.closeRoomEventModal();
+      this.syncModalLockState();
+
+      this.sniperMode = true;
+      document.body.classList.add('is-sniper-mode');
+      this.elSniperHud.classList.remove('hidden', 'is-zoom-high', 'is-breath-held');
+      this.elSniperReticle.classList.remove('is-over-controls');
+      this.elSniperReticle.style.transform = `translate3d(${this.lastPointerX}px, ${this.lastPointerY}px, 0)`;
+      this.elSniperZoomBadge.textContent = '1.8×';
+      this.elSniperBreathBadge.classList.add('hidden');
+      this.elSniperReloadTag.classList.add('hidden');
+      this.elSniperAmmoPill.classList.remove('is-reloading');
+      this.syncSniperHudFromStore();
+    } else {
+      this.sniperMode = false;
+      document.body.classList.remove('is-sniper-mode');
+      this.elSniperHud.classList.add('hidden');
+      this.elSniperHud.classList.remove('is-zoom-high', 'is-breath-held');
+      this.elSniperReticle.classList.remove('is-over-controls');
+      this.elSniperHitMarker.classList.remove('hit-body', 'hit-head', 'hit-kill');
+      if (this.sniperHitTimer !== null) {
+        window.clearTimeout(this.sniperHitTimer);
+        this.sniperHitTimer = null;
+      }
+    }
+  }
+
+  private renderSniperHudState(payload: {
+    active: boolean;
+    zoomLevel: 1 | 2;
+    rifleName: string;
+    mag: number;
+    magMax: number;
+    reserve: number;
+    reloading: boolean;
+    breathHeld: boolean;
+    aliveZombies: number;
+    aliveRaiders: number;
+    totalKills: number;
+    totalHeadshots: number;
+    hitMarker?: 'body' | 'head' | 'kill' | null;
+  }): void {
+    if (payload.active !== this.sniperMode) {
+      this.setSniperModeUI(payload.active);
+    }
+    if (!payload.active) return;
+
+    this.elSniperRifleName.textContent = payload.rifleName;
+    const isHighZoom = payload.zoomLevel === 2;
+    this.elSniperZoomBadge.textContent = isHighZoom ? '3.2×' : '1.8×';
+    this.elSniperHud.classList.toggle('is-zoom-high', isHighZoom);
+    this.elSniperHud.classList.toggle('is-breath-held', payload.breathHeld);
+    this.elSniperBreathBadge.classList.toggle('hidden', !payload.breathHeld);
+
+    this.elSniperThreats.textContent = `🧟 丧尸 ${payload.aliveZombies} · 🏴 入侵者 ${payload.aliveRaiders}`;
+    this.elSniperKills.textContent = `🏆 击杀 ${payload.totalKills} (爆头 ${payload.totalHeadshots})`;
+
+    this.elSniperAmmoReadout.textContent = `弹匣 ${payload.mag}/${payload.magMax} · 备弹 ${payload.reserve}`;
+    this.elSniperAmmoPill.classList.toggle('is-empty', !payload.reloading && payload.mag <= 0);
+    this.elSniperAmmoPill.classList.toggle('is-reloading', payload.reloading);
+    this.elSniperReloadTag.classList.toggle('hidden', !payload.reloading);
+    this.elBtnSniperReload.disabled =
+      payload.reloading || payload.mag >= payload.magMax || payload.reserve <= 0;
+
+    if (payload.hitMarker) {
+      this.triggerSniperHitMarker(payload.hitMarker);
+    }
+  }
+
+  private triggerSniperHitMarker(kind: 'body' | 'head' | 'kill'): void {
+    if (this.sniperHitTimer !== null) {
+      window.clearTimeout(this.sniperHitTimer);
+      this.sniperHitTimer = null;
+    }
+    this.elSniperHitMarker.classList.remove('hit-body', 'hit-head', 'hit-kill');
+    // Force reflow so rapid consecutive hits restart the crisp marker pop cleanly
+    void this.elSniperHitMarker.getBoundingClientRect();
+    const cls = kind === 'head' ? 'hit-head' : kind === 'kill' ? 'hit-kill' : 'hit-body';
+    this.elSniperHitMarker.classList.add(cls);
+    this.sniperHitTimer = window.setTimeout(() => {
+      this.sniperHitTimer = null;
+      this.elSniperHitMarker.classList.remove('hit-body', 'hit-head', 'hit-kill');
+    }, 340);
+  }
+
+  private handleSniperKill(payload: {
+    kind: SniperEnemyKind;
+    headshot: boolean;
+    cash: number;
+    lootName?: string;
+  }): void {
+    this.triggerSniperHitMarker(payload.headshot ? 'head' : 'kill');
+    const enemyLabel =
+      payload.kind === 'raider_elite'
+        ? '精英入侵者'
+        : payload.kind === 'raider'
+          ? '末日入侵者'
+          : '游荡丧尸';
+    const prefix = payload.headshot ? '🎯 精准爆头！击倒' : '🎯 狙杀';
+    const lootSuffix = payload.lootName ? ` · 缴获【${payload.lootName}】` : '';
+    this.showToast(`${prefix}${enemyLabel} +¥${payload.cash}${lootSuffix}`);
+
+    const state = gameStore.getState();
+    this.renderHUD(state, gameStore.getMetrics());
+    this.lastSynergyKey = '';
+    this.renderSynergyStrip();
+    if (!this.elCodexModal.classList.contains('hidden')) {
+      this.renderCodexModal();
+    }
+    if (!this.elGearModal.classList.contains('hidden')) {
+      this.renderGearModal();
+    }
   }
 }

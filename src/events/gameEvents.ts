@@ -1,6 +1,7 @@
 import type { DecorationId } from '../data/decorations';
 import type { DisasterId, DisasterSettlement, WeatherVisualMode } from '../data/disasters';
 import type { ClueSource, DistrictLocationId } from '../data/locations';
+import type { SniperEnemyKind } from '../data/rooftop';
 import type { RoomId, SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
 
@@ -92,7 +93,35 @@ type EventMap = {
   'clue-claimed': { stashId: string; title: string; rewardSummary: string };
   'estate-feast': { tier: 1 | 2; label: string; moodGain: number };
   'sweep-combo': { count: number; fever: boolean; bonusText?: string };
-  'focus-hilltop-target': 'spring_sluice' | 'cableway_landing' | 'b1_utility' | 'hotpot';
+  'focus-hilltop-target':
+    | 'spring_sluice'
+    | 'cableway_landing'
+    | 'b1_utility'
+    | 'hotpot'
+    | 'rooftop_solar'
+    | 'rooftop_rain'
+    | 'rooftop_conservatory'
+    | 'rooftop_sniper';
+  'rooftop-changed': { action: 'solar' | 'rain_collect' | 'rain_valve' | 'conservatory' | 'ammo' | 'rifle' };
+  'sniper-mode-change': boolean;
+  'sniper-state-update': {
+    active: boolean;
+    zoomLevel: 1 | 2;
+    rifleName: string;
+    mag: number;
+    magMax: number;
+    reserve: number;
+    reloading: boolean;
+    breathHeld: boolean;
+    aliveZombies: number;
+    aliveRaiders: number;
+    totalKills: number;
+    totalHeadshots: number;
+    hitMarker?: 'body' | 'head' | 'kill' | null;
+  };
+  'sniper-trigger-wave': void;
+  'sniper-reload-request': void;
+  'sniper-kill': { kind: SniperEnemyKind; headshot: boolean; cash: number; lootName?: string };
 };
 
 type Handler<T> = (payload: T) => void;

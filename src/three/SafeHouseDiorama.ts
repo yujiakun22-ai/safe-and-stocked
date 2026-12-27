@@ -15,6 +15,11 @@ import {
   type SafeHouseZone,
 } from '../data/rooms';
 import {
+  ROOFTOP_BOUNDS,
+  type SniperEnemyKind,
+  type SniperRifleDef,
+} from '../data/rooftop';
+import {
   FARM_CROP_MAP,
   FARM_PLOT_DEFS,
   FARM_PLOT_MAP,
@@ -35,6 +40,7 @@ import {
   createSecurityMonitor,
   createSpaBathtubSet,
   createToyOrangeCat,
+  createToyRaider,
   createToyShibaDog,
   createToyShoppingCart,
   createToySurvivor,
@@ -55,6 +61,7 @@ import {
   getWoodFloorTexture,
 } from './materials';
 import { createSafeHouseExterior, type SafeHouseExteriorController } from './safeHouseExterior';
+import { createSafeHouseRooftop, type SafeHouseRooftopController } from './safeHouseRooftop';
 import { createSafeHouseYards, type SafeHouseYardsController } from './safeHouseYards';
 import { WeatherController } from './WeatherController';
 
@@ -94,7 +101,14 @@ export interface InteractiveTarget {
     | 'workbench'
     | 'radio'
     | 'bath'
-    | 'elevator';
+    | 'elevator'
+    | 'rooftop_ladder'
+    | 'rooftop_hatch'
+    | 'rooftop_solar'
+    | 'rooftop_rain'
+    | 'rooftop_conservatory'
+    | 'rooftop_sniper'
+    | 'rooftop_ammo';
   id: string;
   object: THREE.Object3D;
 }
@@ -154,15 +168,63 @@ interface SteamPuff {
   baseOpacity: number;
 }
 
-interface StreetZombie3D {
+interface RaiderAnimRefs {
+  head?: THREE.Object3D;
+  arm_l?: THREE.Object3D;
+  arm_r?: THREE.Object3D;
+  leg_l?: THREE.Object3D;
+  leg_r?: THREE.Object3D;
+}
+
+interface SniperTarget3D {
+  id: string;
+  kind: SniperEnemyKind;
   group: THREE.Group;
+  headHitbox: THREE.Mesh;
+  bodyHitbox: THREE.Mesh;
   baseX: number;
   baseZ: number;
   dir: number;
   speed: number;
   range: number;
-  hordeOnly: boolean;
+  tier: 'always' | 'apoc' | 'blood_moon';
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  tumbleTimer: number;
+  tumbleDirX: number;
+  tumbleDirZ: number;
+  respawnTimer: number;
+  hitFlashTimer: number;
+  raiderAttackClock: number;
+  forcedWave: boolean;
+  phaseOffset: number;
+  animRefs?: RaiderAnimRefs;
 }
+
+interface SniperVfxItem {
+  object: THREE.Object3D;
+  materials: THREE.Material[];
+  life: number;
+  maxLife: number;
+  kind: 'muzzle' | 'tracer' | 'spark';
+  sparkMeshes?: THREE.Mesh[];
+  sparkVel?: THREE.Vector3[];
+}
+
+const ROOFTOP_MODULE_COLLIDERS: ReadonlyArray<{
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}> = [
+  { minX: -4.6, maxX: 1.25, minZ: -3.3, maxZ: 1.35 },    // Solar Array
+  { minX: -8.75, maxX: -6.65, minZ: -3.65, maxZ: -1.65 }, // Rainwater Collector
+  { minX: 5.55, maxX: 9.25, minZ: 0.45, maxZ: 3.85 },    // Potting Conservatory
+  { minX: -7.55, maxX: -6.05, minZ: 1.85, maxZ: 3.35 },  // Chimney
+  { minX: -5.45, maxX: -4.35, minZ: -4.9, maxZ: -3.8 },  // Comms Mast
+  { minX: -9.65, maxX: -8.85, minZ: 0.45, maxZ: 2.25 },  // Sniper Sandbags
+];
 
 function makeRoomFloorTexture(
   w: number,
@@ -263,6 +325,7 @@ export class SafeHouseDiorama {
   private readonly indoorGroundGroup = new THREE.Group();
   private readonly basementFloorGroup = new THREE.Group();
   private yardInteractiveMeshes: THREE.Object3D[] = [];
+  private rooftopInteractiveMeshes: THREE.Object3D[] = [];
   private groundInteractiveMeshes: THREE.Object3D[] = [];
   private basementInteractiveMeshes: THREE.Object3D[] = [];
   private readonly interactiveMeshesCache: THREE.Object3D[] = [];
@@ -335,12 +398,23 @@ export class SafeHouseDiorama {
   private porchGroup = new THREE.Group();
   private porchBoxIds: string[] = [];
 
-  private streetZombies: StreetZombie3D[] = [];
+  private sniperTargets: SniperTarget3D[] = [];
+  private readonly sniperTargetMeshesScratch: THREE.Object3D[] = [];
+  private sniperVfx: SniperVfxItem[] = [];
+  private readonly sniperHeadHitGeo = markShared(new THREE.SphereGeometry(0.38, 8, 6));
+  private readonly sniperBodyHitGeo = markShared(new THREE.BoxGeometry(0.58, 0.68, 0.42));
+  private readonly sniperHitboxMat = markShared(
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+  );
+  private readonly sniperMuzzleGeo = markShared(new THREE.OctahedronGeometry(0.18, 1));
+  private readonly sniperTracerGeo = markShared(new THREE.CylinderGeometry(0.022, 0.026, 1, 5, 1));
+  private readonly sniperSparkGeo = markShared(new THREE.OctahedronGeometry(0.075, 0));
   private streetPuddles: THREE.Mesh[] = [];
   private overturnedCart!: THREE.Group;
   private weatherCtrl!: WeatherController;
   private hilltopEnv!: HilltopEnvironment;
   private exteriorCtrl!: SafeHouseExteriorController;
+  private rooftopCtrl!: SafeHouseRooftopController;
   private yardsCtrl!: SafeHouseYardsController;
   private lastHilltopPower = true;
   private streetLight!: THREE.PointLight;
@@ -364,6 +438,12 @@ export class SafeHouseDiorama {
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpCatTreePos = new THREE.Vector3();
   private readonly tmpCatDesiredPos = new THREE.Vector3();
+  private readonly tmpMuzzlePos = new THREE.Vector3();
+  private readonly tmpShotDir = new THREE.Vector3();
+  private readonly tmpShotMid = new THREE.Vector3();
+  private readonly tmpShotUp = new THREE.Vector3(0, 1, 0);
+  private readonly tmpShotQuat = new THREE.Quaternion();
+  private readonly tmpRoofPos = { x: 0, z: 0 };
   private hotpotSteamTimer = 0;
   private bathSteamTimer = 0;
   private hotpotBounce = 0;
@@ -385,6 +465,11 @@ export class SafeHouseDiorama {
   };
   private savedYardPose = {
     player: new THREE.Vector3(ESTATE_BOUNDS.frontYardSpawn.x, 0.04, ESTATE_BOUNDS.frontYardSpawn.z),
+    cart: new THREE.Vector3(ESTATE_BOUNDS.frontYardSpawn.x - 0.9, 0.04, ESTATE_BOUNDS.frontYardSpawn.z),
+    yaw: Math.PI / 2,
+  };
+  private savedRooftopPose = {
+    player: new THREE.Vector3(ROOFTOP_BOUNDS.ladderRoofSpawn.x, ROOFTOP_BOUNDS.playerY, ROOFTOP_BOUNDS.ladderRoofSpawn.z),
     cart: new THREE.Vector3(ESTATE_BOUNDS.frontYardSpawn.x - 0.9, 0.04, ESTATE_BOUNDS.frontYardSpawn.z),
     yaw: Math.PI / 2,
   };
@@ -479,11 +564,14 @@ export class SafeHouseDiorama {
         ? this.savedFloorPos.basement
         : this.activeZone === 'yard'
           ? this.savedYardPose
-          : this.savedIndoorGroundPose;
+          : this.activeZone === 'rooftop'
+            ? this.savedRooftopPose
+            : this.savedIndoorGroundPose;
     this.playerGroup.position.copy(initialPose.player);
     this.playerGroup.rotation.y = initialPose.yaw;
     this.cartCtrl.group.position.copy(initialPose.cart);
     this.cartCtrl.group.rotation.y = initialPose.yaw - Math.PI / 2;
+    this.cartCtrl.group.visible = this.activeFloor !== 'ground' || this.activeZone !== 'rooftop';
 
     this.eventUnsubscribers.push(
       gameEvents.on('farm-changed', (payload) => this.handleFarmChangedEvent(payload)),
@@ -491,6 +579,7 @@ export class SafeHouseDiorama {
       gameEvents.on('dog-fish-dig', (payload) => this.handleDogFishDigEvent(payload)),
       gameEvents.on('garden-changed', (payload) => this.handleGardenChangedEvent(payload)),
       gameEvents.on('spring-water-changed', (payload) => this.handleSpringWaterChangedEvent(payload)),
+      gameEvents.on('rooftop-changed', () => this.syncRooftopVisuals()),
       gameEvents.on('cableway-dispatched', () => this.syncCablewayVisuals()),
       gameEvents.on('cableway-unboxed', () => this.syncWithStore()),
       gameEvents.on('trigger-pond-cast', () => this.handlePondFishingAction(true)),
@@ -548,6 +637,11 @@ export class SafeHouseDiorama {
       for (let i = 0; i < this.basementInteractiveMeshes.length; i++) {
         out.push(this.basementInteractiveMeshes[i]);
       }
+    } else if (this.activeZone === 'rooftop') {
+      // Dedicated rooftop hitboxes ONLY (never houseClickProxy or yard/interior meshes!)
+      for (let i = 0; i < this.rooftopInteractiveMeshes.length; i++) {
+        out.push(this.rooftopInteractiveMeshes[i]);
+      }
     } else if (this.activeZone === 'yard') {
       if (this.pondDriftActive && this.yardsCtrl?.pondDriftHitbox) {
         out.push(this.yardsCtrl.pondDriftHitbox);
@@ -571,9 +665,11 @@ export class SafeHouseDiorama {
       }
     }
 
-    const decorMeshes = this.decorRenderer.interactiveMeshes;
-    for (let i = 0; i < decorMeshes.length; i++) {
-      out.push(decorMeshes[i]);
+    if (this.activeFloor === 'basement' || this.activeZone !== 'rooftop') {
+      const decorMeshes = this.decorRenderer.interactiveMeshes;
+      for (let i = 0; i < decorMeshes.length; i++) {
+        out.push(decorMeshes[i]);
+      }
     }
 
     this.interactiveMeshesDirty = false;
@@ -627,6 +723,8 @@ export class SafeHouseDiorama {
       };
       if (prevZone === 'interior') {
         this.savedIndoorGroundPose = snap;
+      } else if (prevZone === 'rooftop') {
+        this.savedRooftopPose = snap;
       } else {
         this.savedYardPose = snap;
       }
@@ -634,7 +732,7 @@ export class SafeHouseDiorama {
 
     this.activeZone = zone;
 
-    // Place player & trailing cart cleanly at the doorway or remembered zone pose
+    // Place player & trailing cart cleanly at the doorway, roof landing, or remembered zone pose
     if (zone === 'interior') {
       if (entry === 'front') {
         this.playerGroup.position.set(ESTATE_BOUNDS.indoorFrontSpawn.x, 0.04, ESTATE_BOUNDS.indoorFrontSpawn.z);
@@ -655,6 +753,35 @@ export class SafeHouseDiorama {
       this.savedIndoorGroundPose = {
         player: this.playerGroup.position.clone(),
         cart: this.cartCtrl.group.position.clone(),
+        yaw: this.playerGroup.rotation.y,
+      };
+    } else if (zone === 'rooftop') {
+      const fromInterior = prevZone === 'interior' && !floorChanged;
+      if (fromInterior || entry === 'back') {
+        const clamped = this.clampRooftopPosition(
+          ROOFTOP_BOUNDS.hatchRoofPos.x,
+          ROOFTOP_BOUNDS.hatchRoofPos.z + 0.65,
+          ROOFTOP_BOUNDS.hatchRoofPos.x,
+          ROOFTOP_BOUNDS.hatchRoofPos.z + 0.65
+        );
+        this.playerGroup.position.set(clamped.x, ROOFTOP_BOUNDS.playerY, clamped.z);
+        this.playerGroup.rotation.y = Math.PI;
+      } else if (entry === 'front' || zoneChanged || floorChanged) {
+        const clamped = this.clampRooftopPosition(
+          ROOFTOP_BOUNDS.ladderRoofSpawn.x,
+          ROOFTOP_BOUNDS.ladderRoofSpawn.z,
+          ROOFTOP_BOUNDS.ladderRoofSpawn.x + 0.15,
+          ROOFTOP_BOUNDS.ladderRoofSpawn.z
+        );
+        this.playerGroup.position.set(clamped.x, ROOFTOP_BOUNDS.playerY, clamped.z);
+        this.playerGroup.rotation.y = Math.PI / 2;
+      } else {
+        this.playerGroup.position.copy(this.savedRooftopPose.player);
+        this.playerGroup.rotation.y = this.savedRooftopPose.yaw;
+      }
+      this.savedRooftopPose = {
+        player: this.playerGroup.position.clone(),
+        cart: this.savedRooftopPose.cart.clone(),
         yaw: this.playerGroup.rotation.y,
       };
     } else {
@@ -692,7 +819,9 @@ export class SafeHouseDiorama {
       yaw: this.playerGroup.rotation.y,
     };
 
-    const snapNow = silent || !zoneChanged;
+    // Only animate exterior roof lift/drop when crossing between 'interior' and 'yard' | 'rooftop'!
+    const crossedShellBoundary = (prevZone !== 'interior') !== (zone !== 'interior');
+    const snapNow = silent || !zoneChanged || !crossedShellBoundary;
     this.applyZoneVisibility(snapNow);
     this.syncOrangeCatZone(gameStore.getWeatherVisualMode());
     this.applyZoneLighting(performance.now() * 0.0025);
@@ -702,6 +831,12 @@ export class SafeHouseDiorama {
       if (zone === 'interior') {
         const msgPos = entry === 'back' ? this.backDoorAnchorPos.clone() : this.doorAnchorPos.clone();
         this.onFloatMsg(msgPos.add(new THREE.Vector3(0, 2.4, 0)), '🏠 进入山顶安全屋！', '#ffe699');
+      } else if (zone === 'rooftop') {
+        this.onFloatMsg(
+          this.playerGroup.position.clone().add(new THREE.Vector3(0, 2.1, 0)),
+          '🏔️ 登上安全屋天台！',
+          '#9ce8ff'
+        );
       } else {
         const msgPos = entry === 'back' ? this.backDoorAnchorPos.clone() : this.doorAnchorPos.clone();
         this.onFloatMsg(
@@ -779,6 +914,7 @@ export class SafeHouseDiorama {
       this.savedFloorPos[this.activeFloor] = snap;
       if (this.activeFloor === 'ground') {
         if (this.activeZone === 'interior') this.savedIndoorGroundPose = snap;
+        else if (this.activeZone === 'rooftop') this.savedRooftopPose = snap;
         else this.savedYardPose = snap;
       }
       this.activeFloor = floor;
@@ -829,7 +965,9 @@ export class SafeHouseDiorama {
           ? this.savedFloorPos.basement
           : this.activeZone === 'yard'
             ? this.savedYardPose
-            : this.savedIndoorGroundPose;
+            : this.activeZone === 'rooftop'
+              ? this.savedRooftopPose
+              : this.savedIndoorGroundPose;
       this.playerGroup.position.copy(pose.player);
       this.playerGroup.rotation.y = pose.yaw;
       this.cartCtrl.group.position.copy(pose.cart);
@@ -875,6 +1013,24 @@ export class SafeHouseDiorama {
       cart: new THREE.Vector3(ESTATE_BOUNDS.frontYardSpawn.x - 0.9, 0.04, ESTATE_BOUNDS.frontYardSpawn.z),
       yaw: Math.PI / 2,
     };
+    this.savedRooftopPose = {
+      player: new THREE.Vector3(ROOFTOP_BOUNDS.ladderRoofSpawn.x, ROOFTOP_BOUNDS.playerY, ROOFTOP_BOUNDS.ladderRoofSpawn.z),
+      cart: new THREE.Vector3(ESTATE_BOUNDS.frontYardSpawn.x - 0.9, 0.04, ESTATE_BOUNDS.frontYardSpawn.z),
+      yaw: Math.PI / 2,
+    };
+    this.clearSniperVfx();
+    for (const target of this.sniperTargets) {
+      target.forcedWave = false;
+      target.alive = true;
+      target.hp = target.maxHp;
+      target.tumbleTimer = 0;
+      target.respawnTimer = 0;
+      target.hitFlashTimer = 0;
+      target.raiderAttackClock = 0;
+      target.group.position.set(target.baseX, -0.04, target.baseZ);
+      target.group.rotation.set(0, Math.PI * 0.45, 0);
+      this.setTargetHitFlash(target, false);
+    }
     this.savedFloorPos.ground = {
       player: this.savedYardPose.player.clone(),
       cart: this.savedYardPose.cart.clone(),
@@ -915,11 +1071,17 @@ export class SafeHouseDiorama {
     this.applyZoneVisibility(true);
     this.applyZoneLighting(0);
 
-    const startPose = this.activeZone === 'yard' ? this.savedYardPose : this.savedIndoorGroundPose;
+    const startPose =
+      this.activeZone === 'yard'
+        ? this.savedYardPose
+        : this.activeZone === 'rooftop'
+          ? this.savedRooftopPose
+          : this.savedIndoorGroundPose;
     this.playerGroup.position.copy(startPose.player);
     this.playerGroup.rotation.y = startPose.yaw;
     this.cartCtrl.group.position.copy(startPose.cart);
     this.cartCtrl.group.rotation.y = startPose.yaw - Math.PI / 2;
+    this.cartCtrl.group.visible = this.activeZone !== 'rooftop';
     this.setDecorMode(false);
     this.syncWithStore();
     gameEvents.emit('safehouse-zone-changed', this.activeZone);
@@ -984,7 +1146,7 @@ export class SafeHouseDiorama {
       this.spaBounce = 0;
       this.spaGroup?.scale.set(1, 1, 1);
     }
-    if (this.elevatorBounce > 0 && (this.activeFloor !== 'ground' || this.activeZone === 'yard')) {
+    if (this.elevatorBounce > 0 && (this.activeFloor !== 'ground' || this.activeZone !== 'interior')) {
       this.groundElevatorGroup?.scale.set(1, 1, 1);
     }
   }
@@ -1005,6 +1167,9 @@ export class SafeHouseDiorama {
     const isGround = this.activeFloor === 'ground';
     this.groundFloorGroup.visible = isGround;
     this.basementFloorGroup.visible = !isGround;
+    if (this.cartCtrl) {
+      this.cartCtrl.group.visible = !isGround || this.activeZone !== 'rooftop';
+    }
     if (!isGround) {
       this.resetHiddenIndoorAnimations();
     } else {
@@ -1013,10 +1178,13 @@ export class SafeHouseDiorama {
   }
 
   private applyZoneVisibility(immediate: boolean): void {
-    const isYard = this.activeZone === 'yard';
-    this.indoorGroundGroup.visible = !isYard;
-    if (isYard) {
+    const showExterior = this.activeZone !== 'interior';
+    this.indoorGroundGroup.visible = !showExterior;
+    if (showExterior) {
       this.resetHiddenIndoorAnimations();
+    }
+    if (this.cartCtrl) {
+      this.cartCtrl.group.visible = this.activeFloor !== 'ground' || this.activeZone !== 'rooftop';
     }
 
     if (immediate) {
@@ -1024,8 +1192,8 @@ export class SafeHouseDiorama {
       this.shellAnimProgress = 1;
       this.exteriorShellGroup.position.y = 0;
       this.exteriorShellGroup.scale.set(1, 1, 1);
-      this.exteriorShellGroup.visible = isYard;
-    } else if (isYard) {
+      this.exteriorShellGroup.visible = showExterior;
+    } else if (showExterior) {
       this.shellAnimState = 'closing';
       this.shellAnimProgress = 0;
       this.exteriorShellGroup.visible = true;
@@ -1042,14 +1210,14 @@ export class SafeHouseDiorama {
 
   private applyZoneLighting(t: number, weatherMode?: WeatherVisualMode, powerDays?: number): void {
     const isGround = this.activeFloor === 'ground';
-    const isYard = this.activeZone === 'yard';
+    const isExterior = this.activeZone !== 'interior';
     const resolvedWeather = weatherMode ?? gameStore.getWeatherVisualMode();
     const resolvedPowerDays = powerDays ?? this.cachedPowerDays;
     const hasPower = resolvedPowerDays > 0;
     const blackoutSelfPowered = resolvedWeather === 'blackout' && resolvedPowerDays >= 4;
 
-    if (!isGround || isYard) {
-      // Strictly cull all 5 indoor ground PointLights when outside in the yards or in basement!
+    if (!isGround || isExterior) {
+      // Strictly cull all 5 indoor ground PointLights when outside in the yards, on rooftop, or in basement!
       if (this.loungeLight) this.loungeLight.intensity = 0;
       if (this.airlockLight) this.airlockLight.intensity = 0;
       if (this.medbayLight) this.medbayLight.intensity = 0;
@@ -1108,7 +1276,7 @@ export class SafeHouseDiorama {
   }
 
   private registerInteractive(
-    floor: SafeHouseFloor | 'yard' | 'both_ground',
+    floor: SafeHouseFloor | 'yard' | 'rooftop' | 'both_ground',
     obj: THREE.Object3D,
     target: InteractiveTarget
   ): void {
@@ -1116,6 +1284,8 @@ export class SafeHouseDiorama {
       if (child instanceof THREE.Mesh) {
         if (floor === 'yard') {
           this.yardInteractiveMeshes.push(child);
+        } else if (floor === 'rooftop') {
+          this.rooftopInteractiveMeshes.push(child);
         } else if (floor === 'both_ground') {
           this.yardInteractiveMeshes.push(child);
           this.groundInteractiveMeshes.push(child);
@@ -3113,7 +3283,7 @@ export class SafeHouseDiorama {
   private buildStreetOutside(): void {
     const root = this.estateAlwaysGroup;
 
-    // 1. Fortified Safe House Exterior Shell & Cutaway Roof (visible when activeZone === 'yard')
+    // 1. Fortified Safe House Exterior Shell & Cutaway Roof (visible when activeZone !== 'interior')
     this.exteriorCtrl = createSafeHouseExterior();
     this.exteriorShellGroup.add(this.exteriorCtrl.root);
     const houseTarget: InteractiveTarget = {
@@ -3124,6 +3294,45 @@ export class SafeHouseDiorama {
     for (const obj of this.exteriorCtrl.interactiveMeshes) {
       this.registerInteractive('yard', obj, houseTarget);
     }
+
+    // 1B. Walkable Tactical Rooftop Modules mounted cleanly inside exteriorShellGroup (ZERO PointLights!)
+    this.rooftopCtrl = createSafeHouseRooftop();
+    this.exteriorShellGroup.add(this.rooftopCtrl.root);
+    this.registerInteractive('yard', this.rooftopCtrl.ladderHitbox, {
+      type: 'rooftop_ladder',
+      id: 'rooftop_ladder',
+      object: this.rooftopCtrl.ladderHitbox,
+    });
+    this.registerInteractive('rooftop', this.rooftopCtrl.hatchHitbox, {
+      type: 'rooftop_hatch',
+      id: 'rooftop_hatch',
+      object: this.rooftopCtrl.hatchHitbox,
+    });
+    this.registerInteractive('rooftop', this.rooftopCtrl.solarHitbox, {
+      type: 'rooftop_solar',
+      id: 'rooftop_solar',
+      object: this.rooftopCtrl.solarHitbox,
+    });
+    this.registerInteractive('rooftop', this.rooftopCtrl.rainHitbox, {
+      type: 'rooftop_rain',
+      id: 'rooftop_rain',
+      object: this.rooftopCtrl.rainHitbox,
+    });
+    this.registerInteractive('rooftop', this.rooftopCtrl.conservatoryHitbox, {
+      type: 'rooftop_conservatory',
+      id: 'rooftop_conservatory',
+      object: this.rooftopCtrl.conservatoryHitbox,
+    });
+    this.registerInteractive('rooftop', this.rooftopCtrl.sniperPerchHitbox, {
+      type: 'rooftop_sniper',
+      id: 'rooftop_sniper',
+      object: this.rooftopCtrl.sniperPerchHitbox,
+    });
+    this.registerInteractive('rooftop', this.rooftopCtrl.ammoCrateHitbox, {
+      type: 'rooftop_ammo',
+      id: 'rooftop_ammo',
+      object: this.rooftopCtrl.ammoCrateHitbox,
+    });
 
     // 2. Scenic Walkable Front Yard, South Garden Path & Back Yard (always visible on ground floor!)
     this.yardsCtrl = createSafeHouseYards();
@@ -3259,30 +3468,89 @@ export class SafeHouseDiorama {
     this.streetLight.position.set(-19.5, 4.2, 0.8);
     root.add(this.streetLight);
 
-    // 3 regular apocalypse zombies + 3 extra Blood Moon horde zombies strictly OUTSIDE the west electric fence (x ∈ [-20.8, -18.5], clear of watchtower!)
-    const zConfigs = [
-      { x: -18.85, z: 2.85, dir: 1, speed: 0.46, range: 1.35, hordeOnly: false },
-      { x: -19.85, z: -0.35, dir: -1, speed: 0.52, range: 1.25, hordeOnly: false },
-      { x: -20.15, z: -3.75, dir: 1, speed: 0.42, range: 1.1, hordeOnly: false },
-      { x: -18.65, z: 2.25, dir: -1, speed: 0.56, range: 1.05, hordeOnly: true },
-      { x: -18.75, z: 3.65, dir: 1, speed: 0.5, range: 1.05, hordeOnly: true },
-      { x: -20.35, z: 1.35, dir: -1, speed: 0.54, range: 1.45, hordeOnly: true },
+    // Unified Exterior Threat Roster (Zombies + Raiders + Elite Raider) patrolling outer west road & upper switchback!
+    // 3 immediate targets on Day -3 (2 zombies + 1 raider), escalating to 6 in Apocalypse and 8 in Blood Moon (incl. 1 elite raider)!
+    const targetConfigs: Array<{
+      id: string;
+      kind: SniperEnemyKind;
+      x: number;
+      z: number;
+      dir: number;
+      speed: number;
+      range: number;
+      tier: 'always' | 'apoc' | 'blood_moon';
+      maxHp: number;
+    }> = [
+      { id: 'sniper_z1', kind: 'zombie', x: -19.15, z: 2.85, dir: 1, speed: 0.48, range: 1.75, tier: 'always', maxHp: 100 },
+      { id: 'sniper_z2', kind: 'zombie', x: -20.55, z: -0.95, dir: -1, speed: 0.52, range: 1.85, tier: 'always', maxHp: 100 },
+      { id: 'sniper_r1', kind: 'raider', x: -21.85, z: 4.25, dir: -1, speed: 0.72, range: 2.15, tier: 'always', maxHp: 140 },
+      { id: 'sniper_z3', kind: 'zombie', x: -20.15, z: -3.65, dir: 1, speed: 0.46, range: 1.45, tier: 'apoc', maxHp: 110 },
+      { id: 'sniper_z4', kind: 'zombie', x: -22.8, z: 1.45, dir: -1, speed: 0.54, range: 2.1, tier: 'apoc', maxHp: 110 },
+      { id: 'sniper_r2', kind: 'raider', x: -23.1, z: -2.35, dir: 1, speed: 0.76, range: 2.35, tier: 'apoc', maxHp: 150 },
+      { id: 'sniper_z5', kind: 'zombie', x: -19.0, z: 5.15, dir: -1, speed: 0.6, range: 1.55, tier: 'blood_moon', maxHp: 120 },
+      { id: 'sniper_e1', kind: 'raider_elite', x: -23.45, z: 3.1, dir: 1, speed: 0.8, range: 2.4, tier: 'blood_moon', maxHp: 220 },
     ];
-    for (const cfg of zConfigs) {
-      const zGroup = createToyZombie();
-      zGroup.position.set(cfg.x, -0.04, cfg.z);
-      zGroup.rotation.y = Math.PI * 0.45;
-      root.add(zGroup);
-      this.streetZombies.push({
-        group: zGroup,
+    targetConfigs.forEach((cfg, idx) => {
+      const tGroup =
+        cfg.kind === 'zombie'
+          ? createToyZombie()
+          : createToyRaider(cfg.kind === 'raider_elite');
+      tGroup.position.set(cfg.x, -0.04, cfg.z);
+      tGroup.rotation.y = Math.PI * 0.45;
+
+      // 2 lightweight invisible child hitboxes for crisp <0.05ms sniper raycasting
+      const headHitbox = new THREE.Mesh(this.sniperHeadHitGeo, this.sniperHitboxMat);
+      headHitbox.position.set(0, 0.96, 0);
+      headHitbox.castShadow = false;
+      headHitbox.receiveShadow = false;
+      headHitbox.userData = { targetId: cfg.id, zone: 'head' };
+
+      const bodyHitbox = new THREE.Mesh(this.sniperBodyHitGeo, this.sniperHitboxMat);
+      bodyHitbox.position.set(0, 0.42, 0);
+      bodyHitbox.castShadow = false;
+      bodyHitbox.receiveShadow = false;
+      bodyHitbox.userData = { targetId: cfg.id, zone: 'body' };
+
+      tGroup.add(headHitbox, bodyHitbox);
+      root.add(tGroup);
+
+      const animRefs: RaiderAnimRefs | undefined =
+        cfg.kind === 'zombie'
+          ? undefined
+          : {
+              head: tGroup.getObjectByName('head') ?? undefined,
+              arm_l: tGroup.getObjectByName('arm_l') ?? undefined,
+              arm_r: tGroup.getObjectByName('arm_r') ?? undefined,
+              leg_l: tGroup.getObjectByName('leg_l') ?? undefined,
+              leg_r: tGroup.getObjectByName('leg_r') ?? undefined,
+            };
+
+      this.sniperTargets.push({
+        id: cfg.id,
+        kind: cfg.kind,
+        group: tGroup,
+        headHitbox,
+        bodyHitbox,
         baseX: cfg.x,
         baseZ: cfg.z,
         dir: cfg.dir,
         speed: cfg.speed,
         range: cfg.range,
-        hordeOnly: cfg.hordeOnly,
+        tier: cfg.tier,
+        hp: cfg.maxHp,
+        maxHp: cfg.maxHp,
+        alive: true,
+        tumbleTimer: 0,
+        tumbleDirX: -1,
+        tumbleDirZ: 0,
+        respawnTimer: 0,
+        hitFlashTimer: 0,
+        raiderAttackClock: 0,
+        forcedWave: false,
+        phaseOffset: idx * 1.37,
+        animRefs,
       });
-    }
+    });
 
     // 4. Hilltop Granite Summit + Expanded 360° Electric Fence + Fortified Mountain Gate + Searchlight Watchtower + Miniature Valley Town Below!
     this.hilltopEnv = new HilltopEnvironment();
@@ -3530,9 +3798,7 @@ export class SafeHouseDiorama {
       this.lastBlackoutSelfPowered = blackoutSelfPowered;
 
       this.overturnedCart.visible = isApoc;
-      for (const z of this.streetZombies) {
-        z.group.visible = z.hordeOnly ? isBloodMoon : isApoc;
-      }
+      this.syncTargetRosterVisibility(isApoc, isBloodMoon);
 
       this.weatherCtrl.setMode(weatherMode);
       this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
@@ -3544,15 +3810,475 @@ export class SafeHouseDiorama {
       this.applyZoneLighting(performance.now() * 0.0025, weatherMode, powerDays);
     }
 
-    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden, Mountain Spring Water-Cycle, Supply Cableway & Outdoor Orange Cat Sync
+    // 5. Sync Live Front Yard 3D Crops, Back Yard 6-Slot Bonsai Garden, Mountain Spring Water-Cycle, Supply Cableway, Rooftop & Outdoor Orange Cat Sync
     this.yardsCtrl.syncFarmPlots(state.farmPlots, state.farmCanopyClosed);
     this.yardsCtrl.syncGardenSlots(state.gardenSlots, weatherMode);
     this.syncSpringVisuals(gameStore.getSpringWaterStatus());
     this.syncCablewayVisuals();
+    this.syncRooftopVisuals();
     this.syncOrangeCatZone(weatherMode);
 
     // 6. Sync 3D decorations for active floor & zone
     this.decorRenderer.syncWithStore(this.activeFloor, this.activeZone);
+  }
+
+  private clampRooftopPosition(nextX: number, nextZ: number, curX: number, curZ: number): { x: number; z: number } {
+    let x = THREE.MathUtils.clamp(nextX, ROOFTOP_BOUNDS.southWing.minX, ROOFTOP_BOUNDS.southWing.maxX);
+    let z = THREE.MathUtils.clamp(nextZ, ROOFTOP_BOUNDS.westNorthWing.minZ, ROOFTOP_BOUNDS.southWing.maxZ);
+
+    // Protect 2F Glass Dome (excluded NE region: x > 2.10 && z < -0.05)
+    if (x > ROOFTOP_BOUNDS.westNorthWing.maxX && z < ROOFTOP_BOUNDS.southWing.minZ) {
+      if (curX <= ROOFTOP_BOUNDS.westNorthWing.maxX) {
+        x = ROOFTOP_BOUNDS.westNorthWing.maxX;
+      } else if (curZ >= ROOFTOP_BOUNDS.southWing.minZ) {
+        z = ROOFTOP_BOUNDS.southWing.minZ;
+      } else {
+        const penX = x - ROOFTOP_BOUNDS.westNorthWing.maxX;
+        const penZ = ROOFTOP_BOUNDS.southWing.minZ - z;
+        if (penX < penZ) x = ROOFTOP_BOUNDS.westNorthWing.maxX;
+        else z = ROOFTOP_BOUNDS.southWing.minZ;
+      }
+    }
+
+    // Push cleanly out of all 6 rooftop equipment AABBs (Solar, Rain, Conservatory, Chimney, Comms Mast, Sniper Sandbags)
+    for (let i = 0; i < ROOFTOP_MODULE_COLLIDERS.length; i++) {
+      const b = ROOFTOP_MODULE_COLLIDERS[i];
+      if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) {
+        if (curX <= b.minX) {
+          x = b.minX;
+        } else if (curX >= b.maxX) {
+          x = b.maxX;
+        } else if (curZ <= b.minZ) {
+          z = b.minZ;
+        } else if (curZ >= b.maxZ) {
+          z = b.maxZ;
+        } else {
+          const dLeft = x - b.minX;
+          const dRight = b.maxX - x;
+          const dTop = z - b.minZ;
+          const dBot = b.maxZ - z;
+          const m = Math.min(dLeft, dRight, dTop, dBot);
+          if (m === dLeft) x = b.minX;
+          else if (m === dRight) x = b.maxX;
+          else if (m === dTop) z = b.minZ;
+          else z = b.maxZ;
+        }
+      }
+    }
+
+    // Final outer & 2F dome clamp guard
+    x = THREE.MathUtils.clamp(x, ROOFTOP_BOUNDS.southWing.minX, ROOFTOP_BOUNDS.southWing.maxX);
+    z = THREE.MathUtils.clamp(z, ROOFTOP_BOUNDS.westNorthWing.minZ, ROOFTOP_BOUNDS.southWing.maxZ);
+    if (x > ROOFTOP_BOUNDS.westNorthWing.maxX && z < ROOFTOP_BOUNDS.southWing.minZ) {
+      x = ROOFTOP_BOUNDS.westNorthWing.maxX;
+    }
+
+    this.tmpRoofPos.x = x;
+    this.tmpRoofPos.z = z;
+    return this.tmpRoofPos;
+  }
+
+  private syncRooftopVisuals(): void {
+    if (!this.rooftopCtrl) return;
+    const rt = gameStore.getRooftopStatus();
+    const weatherMode = gameStore.getWeatherVisualMode();
+    const hasPower = this.cachedPowerDays > 0;
+    this.rooftopCtrl.syncVisualState({
+      solarCleanedToday: rt.solarCleanedToday,
+      solarSnowBlocked: rt.solarSnowBlocked,
+      rainCoverClosed: rt.rainCoverClosed,
+      rainBufferJugs: rt.rainBufferJugs,
+      conservatorySlots: rt.conservatorySlots.map((slot) => ({
+        species: slot.species,
+        stage: slot.stage,
+        wateredToday: slot.wateredToday,
+      })),
+      sniperRifleId: rt.sniperRifleId,
+      ammoCrateClaimedToday: rt.ammoCrateClaimedToday,
+      weatherMode,
+      hasPower,
+    });
+  }
+
+  private interactWithRooftopSolar(): void {
+    const res = gameStore.maintainRooftopSolar();
+    sfx.playRooftopMaintain();
+    this.onFloatMsg(
+      new THREE.Vector3(ROOFTOP_BOUNDS.solarPos.x, ROOFTOP_BOUNDS.deckY + 1.85, ROOFTOP_BOUNDS.solarPos.z),
+      res.ok ? `☀️ 太阳能满载输出 (+${res.powerBonus}天电力)` : '☀️ 今日太阳能已校准',
+      res.ok ? '#ffe985' : '#cfe6f2'
+    );
+    gameStore.notifyToast(res.message);
+    this.syncRooftopVisuals();
+  }
+
+  private interactWithRooftopRain(): void {
+    const rt = gameStore.getRooftopStatus();
+    const weatherMode = gameStore.getWeatherVisualMode();
+    const floatPos = new THREE.Vector3(ROOFTOP_BOUNDS.rainPos.x, ROOFTOP_BOUNDS.deckY + 2.85, ROOFTOP_BOUNDS.rainPos.z);
+
+    if (weatherMode === 'acid_rain' && !rt.rainCoverClosed) {
+      const res = gameStore.toggleRooftopRainCover();
+      sfx.playRooftopMaintain();
+      this.onFloatMsg(floatPos, '🛡️ 已关闭防酸雨顶盖！', '#9ef5d4');
+      gameStore.notifyToast(res.message);
+    } else if (rt.rainBufferJugs > 0 && !rt.rainHarvestedToday) {
+      const res = gameStore.harvestRooftopRain();
+      sfx.playWaterSluice(true);
+      this.onFloatMsg(
+        floatPos,
+        res.ok ? `💧 收集高空雨水 +${res.addedJugs} 桶净水！` : '💧 雨水塔暂无可放净水',
+        res.ok ? '#7be8ff' : '#d6e8f2'
+      );
+      gameStore.notifyToast(res.message);
+    } else {
+      const res = gameStore.toggleRooftopRainCover();
+      sfx.playRooftopMaintain();
+      this.onFloatMsg(
+        floatPos,
+        res.closed ? '🛡️ 防酸雨过滤顶盖已合上' : '🌧️ 雨水收集漏斗已开启',
+        res.closed ? '#9ef5d4' : '#8ae4ff'
+      );
+      gameStore.notifyToast(res.message);
+    }
+    this.syncRooftopVisuals();
+  }
+
+  private interactWithRooftopConservatory(): void {
+    const res = gameStore.tendRooftopConservatory();
+    if (res.harvested > 0) {
+      sfx.playTrimFlower();
+    } else {
+      sfx.playPlantSeed();
+    }
+    const floatPos = new THREE.Vector3(7.1, ROOFTOP_BOUNDS.deckY + 2.45, 2.1);
+    if (res.ok) {
+      const msg =
+        res.harvested > 0
+          ? `🌿 采摘天台花果 ×${res.harvested}（庄园鲜材+）！`
+          : `💧 照料浇灌天台盆栽 ×${res.watered}！`;
+      this.onFloatMsg(floatPos, msg, '#a8f7b8');
+    } else {
+      this.onFloatMsg(floatPos, '🪴 天台盆栽今日已照料完毕', '#d4e8d8');
+    }
+    gameStore.notifyToast(res.message);
+    this.syncRooftopVisuals();
+  }
+
+  private interactWithRooftopAmmo(): void {
+    const res = gameStore.claimRooftopAmmoCrate();
+    sfx.playPickup();
+    this.onFloatMsg(
+      new THREE.Vector3(ROOFTOP_BOUNDS.ammoCratePos.x, ROOFTOP_BOUNDS.deckY + 1.45, ROOFTOP_BOUNDS.ammoCratePos.z),
+      res.ok ? `📦 领取今日弹药 +${res.added} 发！` : '📦 今日天台弹药已领取',
+      res.ok ? '#ffe57a' : '#cfd8dc'
+    );
+    gameStore.notifyToast(res.message);
+    this.syncRooftopVisuals();
+  }
+
+  private interactWithRooftopSniper(): void {
+    sfx.playOpenFridge();
+    gameEvents.emit('sniper-mode-change', true);
+  }
+
+  private isTargetEligible(target: SniperTarget3D, isApoc: boolean, isBloodMoon: boolean): boolean {
+    if (target.forcedWave) return true;
+    if (target.tier === 'always') return true;
+    if (target.tier === 'apoc') return isApoc;
+    return isBloodMoon;
+  }
+
+  private syncTargetRosterVisibility(isApoc: boolean, isBloodMoon: boolean): void {
+    for (let i = 0; i < this.sniperTargets.length; i++) {
+      const target = this.sniperTargets[i];
+      const eligible = this.isTargetEligible(target, isApoc, isBloodMoon);
+      target.group.visible = eligible && (target.alive || target.tumbleTimer > 0);
+    }
+  }
+
+  private setTargetHitFlash(target: SniperTarget3D, active: boolean): void {
+    target.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj === target.headHitbox || obj === target.bodyHitbox) return;
+      const mat = obj.material;
+      if (mat instanceof THREE.MeshLambertMaterial || mat instanceof THREE.MeshStandardMaterial) {
+        if (mat.userData.__origEmissiveHex === undefined) {
+          mat.userData.__origEmissiveHex = mat.emissive.getHex();
+          mat.userData.__origEmissiveIntensity = mat.emissiveIntensity;
+        }
+        if (active) {
+          mat.emissive.setHex(0xff7d66);
+          mat.emissiveIntensity = 0.78;
+        } else {
+          mat.emissive.setHex(mat.userData.__origEmissiveHex as number);
+          mat.emissiveIntensity = mat.userData.__origEmissiveIntensity as number;
+        }
+      }
+    });
+  }
+
+  private clearSniperVfx(): void {
+    for (let i = 0; i < this.sniperVfx.length; i++) {
+      const item = this.sniperVfx[i];
+      item.object.parent?.remove(item.object);
+      for (let m = 0; m < item.materials.length; m++) {
+        item.materials[m].dispose();
+      }
+    }
+    this.sniperVfx.length = 0;
+  }
+
+  private updateSniperVfx(dt: number): void {
+    for (let i = this.sniperVfx.length - 1; i >= 0; i--) {
+      const item = this.sniperVfx[i];
+      item.life += dt;
+      const u = Math.min(1, item.life / item.maxLife);
+      if (item.kind === 'muzzle') {
+        const s = 1.25 - u * 0.9;
+        item.object.scale.setScalar(Math.max(0.05, s));
+        (item.materials[0] as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - u);
+      } else if (item.kind === 'tracer') {
+        (item.materials[0] as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - u) * 0.92);
+      } else if (item.kind === 'spark' && item.sparkMeshes && item.sparkVel) {
+        const opacity = Math.max(0, 1 - u);
+        (item.materials[0] as THREE.MeshBasicMaterial).opacity = opacity;
+        const scale = Math.max(0.12, 1 - u * 0.78);
+        for (let k = 0; k < item.sparkMeshes.length; k++) {
+          const sm = item.sparkMeshes[k];
+          const vel = item.sparkVel[k];
+          vel.y -= 9.5 * dt;
+          sm.position.addScaledVector(vel, dt);
+          sm.scale.setScalar(scale);
+        }
+      }
+      if (item.life >= item.maxLife) {
+        item.object.parent?.remove(item.object);
+        for (let m = 0; m < item.materials.length; m++) {
+          item.materials[m].dispose();
+        }
+        this.sniperVfx.splice(i, 1);
+      }
+    }
+  }
+
+  public spawnSniperPatrolWave(): void {
+    const isApoc = gameStore.getState().phase === 'apocalypse';
+    const waveIds = isApoc
+      ? new Set(['sniper_z1', 'sniper_z2', 'sniper_z3', 'sniper_r1', 'sniper_r2', 'sniper_e1'])
+      : new Set(['sniper_z1', 'sniper_z2', 'sniper_r1', 'sniper_r2']);
+    const spawnPositions: Array<[number, number]> = [
+      [-21.2, 3.6],
+      [-22.0, -0.8],
+      [-23.2, 4.8],
+      [-23.5, -2.5],
+      [-22.6, 1.8],
+      [-23.9, 2.7],
+    ];
+    let slotIdx = 0;
+    for (let i = 0; i < this.sniperTargets.length; i++) {
+      const t = this.sniperTargets[i];
+      if (!waveIds.has(t.id)) continue;
+      const [sx, sz] = spawnPositions[slotIdx % spawnPositions.length];
+      slotIdx++;
+      t.forcedWave = true;
+      t.alive = true;
+      t.hp = t.maxHp;
+      t.tumbleTimer = 0;
+      t.respawnTimer = 0;
+      t.hitFlashTimer = 0;
+      t.raiderAttackClock = 0;
+      t.group.position.set(sx, -0.04, sz);
+      t.group.rotation.set(0, Math.PI * 0.45, 0);
+      this.setTargetHitFlash(t, false);
+      t.group.visible = true;
+    }
+    this.onFloatMsg(new THREE.Vector3(-20.4, 2.35, 1.45), '🚨 敌方巡逻波次逼近山坡西门！', '#ff9c8a');
+  }
+
+  public getSniperTargetMeshes(): THREE.Object3D[] {
+    const out = this.sniperTargetMeshesScratch;
+    out.length = 0;
+    for (let i = 0; i < this.sniperTargets.length; i++) {
+      const t = this.sniperTargets[i];
+      if (t.alive && t.group.visible) {
+        out.push(t.headHitbox, t.bodyHitbox);
+      }
+    }
+    return out;
+  }
+
+  public getSniperThreatCounts(): { zombies: number; raiders: number } {
+    let zombies = 0;
+    let raiders = 0;
+    for (let i = 0; i < this.sniperTargets.length; i++) {
+      const t = this.sniperTargets[i];
+      if (!t.alive || !t.group.visible) continue;
+      if (t.kind === 'zombie') zombies++;
+      else raiders++;
+    }
+    return { zombies, raiders };
+  }
+
+  public setSniperAimPoint(worldPt: THREE.Vector3 | null): void {
+    this.rooftopCtrl?.setSniperAimPoint(worldPt);
+  }
+
+  public handleSniperShot(
+    hitObj: THREE.Object3D | null,
+    impactWorldPos: THREE.Vector3,
+    rifleDef: SniperRifleDef
+  ): { hitZone: 'head' | 'body' | 'miss'; killed: boolean; kind?: SniperEnemyKind; cash?: number; lootName?: string } {
+    // 1. Spawn short-lived 3D Muzzle Flash (0.08s), 3D Tracer Beam (0.18s) & Impact Spark Burst (0.28s) — ZERO PointLights!
+    this.rooftopCtrl.root.updateMatrixWorld(true);
+    this.rooftopCtrl.muzzleWorldAnchor.getWorldPosition(this.tmpMuzzlePos);
+
+    const muzzleMat = new THREE.MeshBasicMaterial({
+      color: rifleDef.tracerHex,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    const muzzleMesh = new THREE.Mesh(this.sniperMuzzleGeo, muzzleMat);
+    muzzleMesh.position.copy(this.tmpMuzzlePos);
+    muzzleMesh.castShadow = false;
+    muzzleMesh.receiveShadow = false;
+    this.estateAlwaysGroup.add(muzzleMesh);
+    this.sniperVfx.push({
+      object: muzzleMesh,
+      materials: [muzzleMat],
+      life: 0,
+      maxLife: 0.08,
+      kind: 'muzzle',
+    });
+
+    this.tmpShotDir.subVectors(impactWorldPos, this.tmpMuzzlePos);
+    const beamLen = Math.max(0.25, this.tmpShotDir.length());
+    this.tmpShotMid.addVectors(this.tmpMuzzlePos, impactWorldPos).multiplyScalar(0.5);
+    this.tmpShotDir.divideScalar(beamLen);
+    this.tmpShotQuat.setFromUnitVectors(this.tmpShotUp, this.tmpShotDir);
+
+    const tracerMat = new THREE.MeshBasicMaterial({
+      color: rifleDef.tracerHex,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const tracerMesh = new THREE.Mesh(this.sniperTracerGeo, tracerMat);
+    tracerMesh.position.copy(this.tmpShotMid);
+    tracerMesh.quaternion.copy(this.tmpShotQuat);
+    tracerMesh.scale.set(1, beamLen, 1);
+    tracerMesh.castShadow = false;
+    tracerMesh.receiveShadow = false;
+    this.estateAlwaysGroup.add(tracerMesh);
+    this.sniperVfx.push({
+      object: tracerMesh,
+      materials: [tracerMat],
+      life: 0,
+      maxLife: 0.18,
+      kind: 'tracer',
+    });
+
+    const isDirectHit = Boolean(hitObj?.userData?.targetId);
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: isDirectHit ? 0xff7b5c : 0xffe9a3,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    const sparkGroup = new THREE.Group();
+    sparkGroup.position.copy(impactWorldPos);
+    const sparkMeshes: THREE.Mesh[] = [];
+    const sparkVel: THREE.Vector3[] = [];
+    for (let s = 0; s < 5; s++) {
+      const ang = (s / 5) * Math.PI * 2 + Math.random() * 0.5;
+      const spd = 2.2 + Math.random() * 2.4;
+      const sm = new THREE.Mesh(this.sniperSparkGeo, sparkMat);
+      sm.castShadow = false;
+      sm.receiveShadow = false;
+      sparkGroup.add(sm);
+      sparkMeshes.push(sm);
+      sparkVel.push(new THREE.Vector3(Math.cos(ang) * spd, 2.0 + Math.random() * 2.2, Math.sin(ang) * spd));
+    }
+    this.estateAlwaysGroup.add(sparkGroup);
+    this.sniperVfx.push({
+      object: sparkGroup,
+      materials: [sparkMat],
+      life: 0,
+      maxLife: 0.28,
+      kind: 'spark',
+      sparkMeshes,
+      sparkVel,
+    });
+
+    // 2. Resolve Hitbox Damage, Knockback, Headshot Ding & Ragdoll Kill
+    const targetId = hitObj?.userData?.targetId as string | undefined;
+    if (!targetId) {
+      return { hitZone: 'miss', killed: false };
+    }
+
+    const target = this.sniperTargets.find((t) => t.id === targetId && t.alive);
+    if (!target) {
+      return { hitZone: 'miss', killed: false };
+    }
+
+    const hitZone: 'head' | 'body' = hitObj?.userData?.zone === 'head' ? 'head' : 'body';
+    const isHead = hitZone === 'head';
+    const dmg = isHead ? rifleDef.headDamage : rifleDef.bodyDamage;
+    target.hp -= dmg;
+    target.hitFlashTimer = 0.14;
+    this.setTargetHitFlash(target, true);
+
+    // Crisp knockback push away from hilltop
+    target.group.position.x = Math.max(-24.2, target.group.position.x - (isHead ? 0.52 : 0.3));
+
+    if (target.hp <= 0) {
+      target.alive = false;
+      target.tumbleTimer = 0.85;
+      target.tumbleDirX = -1;
+      target.tumbleDirZ = (Math.random() - 0.5) * 0.45;
+      target.respawnTimer = 11.0 + Math.random() * 2.5;
+      target.raiderAttackClock = 0;
+
+      const rec = gameStore.recordSniperKill(target.kind, isHead);
+      if (isHead) {
+        sfx.playHeadshotDing();
+      } else {
+        sfx.playZombieKO();
+      }
+
+      const kindLabel =
+        target.kind === 'raider_elite' ? '重装掠夺者' : target.kind === 'raider' ? '掠夺者' : '丧尸';
+      const lootBit = rec.lootName ? ` · ${rec.lootName}` : '';
+      const floatText = isHead
+        ? `🎯 爆头击杀${kindLabel}！+¥${rec.cash}${lootBit}`
+        : `💥 击杀${kindLabel}！+¥${rec.cash}${lootBit}`;
+      this.onFloatMsg(
+        impactWorldPos.clone().add(new THREE.Vector3(0, 0.95, 0)),
+        floatText,
+        isHead ? '#ffe96b' : '#9cf7c2'
+      );
+
+      return {
+        hitZone,
+        killed: true,
+        kind: target.kind,
+        cash: rec.cash,
+        lootName: rec.lootName,
+      };
+    }
+
+    sfx.playZombieHit(rifleDef.id === 'rail_sniper');
+    this.onFloatMsg(
+      impactWorldPos.clone().add(new THREE.Vector3(0, 0.78, 0)),
+      isHead ? `🎯 暴击 -${dmg}` : `-${dmg}`,
+      isHead ? '#ffca6b' : '#ffd8b0'
+    );
+    return {
+      hitZone,
+      killed: false,
+      kind: target.kind,
+    };
   }
 
   private interactWithFarmPlot(plotId: string): void {
@@ -3929,7 +4655,7 @@ export class SafeHouseDiorama {
   private shouldCatBeOutdoors(weatherMode: WeatherVisualMode): boolean {
     return (
       this.activeFloor === 'ground' &&
-      this.activeZone === 'yard' &&
+      this.activeZone !== 'interior' &&
       (weatherMode === 'clear_pre' || weatherMode === 'drought')
     );
   }
@@ -4249,6 +4975,27 @@ export class SafeHouseDiorama {
       case 'elevator':
         this.triggerElevator();
         break;
+      case 'rooftop_ladder':
+        this.setZone('rooftop', 'front');
+        break;
+      case 'rooftop_hatch':
+        this.setZone('interior', 'front');
+        break;
+      case 'rooftop_solar':
+        this.interactWithRooftopSolar();
+        break;
+      case 'rooftop_rain':
+        this.interactWithRooftopRain();
+        break;
+      case 'rooftop_conservatory':
+        this.interactWithRooftopConservatory();
+        break;
+      case 'rooftop_sniper':
+        this.interactWithRooftopSniper();
+        break;
+      case 'rooftop_ammo':
+        this.interactWithRooftopAmmo();
+        break;
     }
   }
 
@@ -4487,19 +5234,21 @@ export class SafeHouseDiorama {
     const maxPerTransfer = transfers.length > 12 ? 1 : transfers.length > 6 ? 2 : 3;
 
     const launchFloor = this.activeFloor;
-    const launchInYard = launchFloor === 'ground' && this.activeZone === 'yard';
+    const launchInExterior = launchFloor === 'ground' && this.activeZone !== 'interior';
     const hostGroup =
       launchFloor === 'basement'
         ? this.basementFloorGroup
-        : launchInYard
+        : launchInExterior
           ? this.estateAlwaysGroup
           : this.indoorGroundGroup;
     const elevatorShaftPos =
       launchFloor === 'ground' ? new THREE.Vector3(-1.55, 1.15, -3.45) : new THREE.Vector3(-6.8, 1.15, 2.8);
-    const yardDoorTargetPos =
-      this.playerGroup.position.x > 0
-        ? new THREE.Vector3(ESTATE_BOUNDS.backDoorX, 1.45, ESTATE_BOUNDS.backDoorZ)
-        : new THREE.Vector3(ESTATE_BOUNDS.frontDoorX, 1.55, ESTATE_BOUNDS.frontDoorZ);
+    const exteriorEntryTargetPos =
+      this.activeZone === 'rooftop'
+        ? new THREE.Vector3(ROOFTOP_BOUNDS.hatchRoofPos.x, ROOFTOP_BOUNDS.deckY + 0.45, ROOFTOP_BOUNDS.hatchRoofPos.z)
+        : this.playerGroup.position.x > 0
+          ? new THREE.Vector3(ESTATE_BOUNDS.backDoorX, 1.45, ESTATE_BOUNDS.backDoorZ)
+          : new THREE.Vector3(ESTATE_BOUNDS.frontDoorX, 1.55, ESTATE_BOUNDS.frontDoorZ);
 
     transfers.forEach((tr, idx) => {
       const target = this.containers3D.get(tr.targetContainerId);
@@ -4509,8 +5258,8 @@ export class SafeHouseDiorama {
       const transferOrigin = options?.originsPerTransfer?.[idx] ?? origin;
       const targetFloor = ROOM_MAP[containerDef.roomId]?.floor ?? target.floor;
       const isSameFloor = targetFloor === launchFloor;
-      const end = launchInYard
-        ? yardDoorTargetPos.clone()
+      const end = launchInExterior
+        ? exteriorEntryTargetPos.clone()
         : isSameFloor
           ? target.basePos.clone().add(new THREE.Vector3(0, 1.35, 0))
           : elevatorShaftPos.clone();
@@ -4557,18 +5306,18 @@ export class SafeHouseDiorama {
         this.pendingTimers.delete(timerId);
         if (this.activeFloor !== launchFloor) return;
         const item = ITEM_MAP[tr.itemId];
-        if (launchInYard) {
+        if (launchInExterior) {
           if (!crossFloorBannerShown) {
             crossFloorBannerShown = true;
             this.onFloatMsg(
-              yardDoorTargetPos.clone().add(new THREE.Vector3(0, 1.5, 0)),
+              exteriorEntryTargetPos.clone().add(new THREE.Vector3(0, 1.5, 0)),
               '🏠 物资自动飞入安全屋归位！',
               '#ffe699'
             );
           }
           if (idx < 6) {
             this.onFloatMsg(
-              yardDoorTargetPos.clone().add(new THREE.Vector3(0, 0.95 + (idx % 3) * 0.28, 0)),
+              exteriorEntryTargetPos.clone().add(new THREE.Vector3(0, 0.95 + (idx % 3) * 0.28, 0)),
               `+${tr.count} ${item.name}`,
               '#ffea94'
             );
@@ -4577,7 +5326,7 @@ export class SafeHouseDiorama {
             chimePlayed = true;
             sfx.playFullChime();
             this.onFloatMsg(
-              yardDoorTargetPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
+              exteriorEntryTargetPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
               `★ ${containerDef.shortName}满溢爆仓！`,
               '#8effb2'
             );
@@ -4813,6 +5562,9 @@ export class SafeHouseDiorama {
   }
 
   private getGroundElevation(x: number, z: number): number {
+    if (this.activeZone === 'rooftop') {
+      return ROOFTOP_BOUNDS.deckY;
+    }
     if (this.activeZone === 'yard') {
       if (x >= 11.68 && x <= 13.05 && z >= -2.75 && z <= -1.25) {
         return 0.08;
@@ -4923,6 +5675,27 @@ export class SafeHouseDiorama {
         case 'elevator_basement':
           this.triggerElevator();
           return true;
+        case 'rooftop_ladder':
+          this.setZone('rooftop', 'front');
+          return true;
+        case 'rooftop_hatch':
+          this.setZone('interior', 'front');
+          return true;
+        case 'rooftop_solar':
+          this.interactWithRooftopSolar();
+          return true;
+        case 'rooftop_rain':
+          this.interactWithRooftopRain();
+          return true;
+        case 'rooftop_conservatory':
+          this.interactWithRooftopConservatory();
+          return true;
+        case 'rooftop_sniper':
+          this.interactWithRooftopSniper();
+          return true;
+        case 'rooftop_ammo':
+          this.interactWithRooftopAmmo();
+          return true;
       }
     }
 
@@ -5017,6 +5790,18 @@ export class SafeHouseDiorama {
           className: 'chip-door',
           clickable: true,
           priority: 86,
+        });
+      }
+
+      if (state.cameraMode === 'follow' && p.x < 1.5) {
+        labels.push({
+          id: 'lbl_rooftop_ladder',
+          position: new THREE.Vector3(-10.45, 2.75, 0.55),
+          text: '🪜 登顶天台 [E]',
+          compactText: '🪜 上天台',
+          className: 'chip-ice',
+          clickable: true,
+          priority: 74,
         });
       }
 
@@ -5165,6 +5950,103 @@ export class SafeHouseDiorama {
         className: gardenChipClass,
         clickable: true,
         priority: gardenSum.dryCount > 0 ? 66 : gardenSum.bloomingCount > 0 ? 54 : 44,
+      });
+
+      return labels;
+    }
+
+    // Walkable Rooftop Mode: crisp prioritized chips ONLY for the 6 tactical rooftop stations!
+    if (this.activeFloor === 'ground' && this.activeZone === 'rooftop') {
+      const rt = gameStore.getRooftopStatus();
+      const weatherMode = gameStore.getWeatherVisualMode();
+
+      labels.push({
+        id: 'lbl_rooftop_sniper',
+        position: new THREE.Vector3(-8.95, ROOFTOP_BOUNDS.deckY + 1.65, 1.35),
+        text: '🎯 进入狙击阵地 [E]',
+        compactText: '🎯 狙击阵地',
+        className: state.phase === 'apocalypse' ? 'chip-apoc' : 'chip-door',
+        clickable: true,
+        priority: 92,
+      });
+
+      labels.push({
+        id: 'lbl_rooftop_ammo',
+        position: new THREE.Vector3(ROOFTOP_BOUNDS.ammoCratePos.x, ROOFTOP_BOUNDS.deckY + 1.28, ROOFTOP_BOUNDS.ammoCratePos.z),
+        text: !rt.ammoCrateClaimedToday ? '📦 领今日弹药 (+10)' : '📦 弹药箱 (今日已领)',
+        compactText: !rt.ammoCrateClaimedToday ? '📦 领弹药+10' : '📦 弹药箱',
+        className: !rt.ammoCrateClaimedToday ? 'chip-door' : undefined,
+        clickable: true,
+        priority: !rt.ammoCrateClaimedToday ? 84 : 42,
+      });
+
+      labels.push({
+        id: 'lbl_rooftop_solar',
+        position: new THREE.Vector3(ROOFTOP_BOUNDS.solarPos.x, ROOFTOP_BOUNDS.deckY + 1.48, ROOFTOP_BOUNDS.solarPos.z),
+        text: rt.solarSnowBlocked
+          ? '❄️ 铲雪恢复太阳能 [E]'
+          : !rt.solarCleanedToday
+            ? '☀️ 清理太阳能 [E]'
+            : `☀️ 太阳能 (+${rt.solarBonusPowerDays}天电力)`,
+        compactText: rt.solarSnowBlocked ? '❄️ 太阳能铲雪' : !rt.solarCleanedToday ? '☀️ 清理太阳能' : '☀️ 太阳能',
+        className: rt.solarSnowBlocked ? 'chip-apoc' : !rt.solarCleanedToday ? 'chip-door' : 'chip-full',
+        clickable: true,
+        priority: rt.solarSnowBlocked ? 90 : !rt.solarCleanedToday ? 80 : 48,
+      });
+
+      const acidRainAlert = weatherMode === 'acid_rain' && !rt.rainCoverClosed;
+      const canCollectRain = rt.rainBufferJugs > 0 && !rt.rainHarvestedToday;
+      labels.push({
+        id: 'lbl_rooftop_rain',
+        position: new THREE.Vector3(ROOFTOP_BOUNDS.rainPos.x, ROOFTOP_BOUNDS.deckY + 2.68, ROOFTOP_BOUNDS.rainPos.z),
+        text: acidRainAlert
+          ? '☣️ 关闭防酸雨盖 [E]'
+          : canCollectRain
+            ? `🌧️ 收集雨水 (${rt.rainBufferJugs}桶) [E]`
+            : rt.rainCoverClosed
+              ? '🛡️ 雨水盖已关 [切换]'
+              : '🌧️ 雨水塔蓄水中 [盖阀]',
+        compactText: acidRainAlert
+          ? '☣️ 关酸雨盖'
+          : canCollectRain
+            ? '🌧️ 收集雨水'
+            : rt.rainCoverClosed
+              ? '🛡️ 雨水盖(关)'
+              : '🌧️ 雨水塔',
+        className: acidRainAlert ? 'chip-apoc' : 'chip-ice',
+        clickable: true,
+        priority: acidRainAlert ? 94 : canCollectRain ? 80 : 50,
+      });
+
+      const hasDryPot = rt.conservatorySlots.some((s) => s.stage === 'growing' && !s.wateredToday);
+      labels.push({
+        id: 'lbl_rooftop_conservatory',
+        position: new THREE.Vector3(7.1, ROOFTOP_BOUNDS.deckY + 2.55, 2.1),
+        text:
+          rt.conservatoryReadyCount > 0
+            ? `🌿 采摘天台盆栽 (${rt.conservatoryReadyCount}熟) [E]`
+            : hasDryPot
+              ? '🌿 照料天台盆栽 [E]'
+              : `🪴 天台盆栽 (+${rt.conservatoryCozyBonus}温馨)`,
+        compactText:
+          rt.conservatoryReadyCount > 0
+            ? '🌿 采摘盆栽'
+            : hasDryPot
+              ? '🌿 照料盆栽'
+              : '🪴 天台花房',
+        className: rt.conservatoryReadyCount > 0 || hasDryPot ? 'chip-full' : undefined,
+        clickable: true,
+        priority: rt.conservatoryReadyCount > 0 ? 86 : hasDryPot ? 80 : 46,
+      });
+
+      labels.push({
+        id: 'lbl_rooftop_hatch',
+        position: new THREE.Vector3(ROOFTOP_BOUNDS.hatchRoofPos.x, ROOFTOP_BOUNDS.deckY + 1.38, ROOFTOP_BOUNDS.hatchRoofPos.z),
+        text: '⬇ 下楼返回室内 [E]',
+        compactText: '⬇ 返回室内',
+        className: 'chip-ice',
+        clickable: true,
+        priority: 68,
       });
 
       return labels;
@@ -5519,48 +6401,178 @@ export class SafeHouseDiorama {
   }
 
   private updateYardElectricDefense(dt: number, t: number, weatherMode: WeatherVisualMode, hasPower: boolean): void {
-    // Exterior Apocalypse shambling zombies, High-Voltage Electric Fence Zaps & Blood Moon Horde drama!
-    if (gameStore.getState().phase === 'apocalypse') {
-      const isBloodMoon = weatherMode === 'blood_moon';
-      const speedMult = isBloodMoon ? 1.4 : 1.0;
+    const isApoc = gameStore.getState().phase === 'apocalypse';
+    const isBloodMoon = weatherMode === 'blood_moon';
+    const speedMult = isBloodMoon ? 1.38 : isApoc ? 1.12 : 1.0;
 
-      for (const z of this.streetZombies) {
-        if (!z.group.visible) continue;
-        z.group.position.z += z.dir * z.speed * speedMult * dt;
-        if (z.group.position.z > z.baseZ + z.range) z.dir = -1;
-        if (z.group.position.z < z.baseZ - z.range) z.dir = 1;
-        z.group.position.x = THREE.MathUtils.clamp(
-          THREE.MathUtils.lerp(z.group.position.x, z.baseX, Math.min(1, dt * 0.65)),
-          -20.8,
-          -18.5
-        );
-        z.group.position.y =
-          -0.04 + Math.abs(Math.sin(t * (isBloodMoon ? 4.4 : 3.0) + z.baseZ)) * (isBloodMoon ? 0.08 : 0.06);
-        z.group.rotation.y = z.dir > 0 ? 0.25 : Math.PI - 0.25;
+    // 1. Unified Exterior Threat Roster (Day -3 prowlers + Apocalypse raiders + Blood Moon horde & elite!)
+    for (let i = 0; i < this.sniperTargets.length; i++) {
+      const target = this.sniperTargets[i];
+      const eligible = this.isTargetEligible(target, isApoc, isBloodMoon);
+
+      // Hit-flash tint decay
+      if (target.hitFlashTimer > 0) {
+        target.hitFlashTimer = Math.max(0, target.hitFlashTimer - dt);
+        if (target.hitFlashTimer === 0) {
+          this.setTargetHitFlash(target, false);
+        }
       }
 
-      // High-Voltage Electric Fence Zap when a zombie brushes too close to the relocated west perimeter fence (x = -18.08)!
+      // Ragdoll backward tumble after sniper kill (0.85s)
+      if (!target.alive) {
+        if (target.tumbleTimer > 0) {
+          target.tumbleTimer = Math.max(0, target.tumbleTimer - dt);
+          const progress = 1 - target.tumbleTimer / 0.85;
+          target.group.rotation.z = progress * Math.PI * 0.48;
+          target.group.position.x = Math.max(-24.4, target.group.position.x + target.tumbleDirX * dt * 1.15);
+          target.group.position.z = THREE.MathUtils.clamp(
+            target.group.position.z + target.tumbleDirZ * dt * 0.9,
+            -5.6,
+            7.4
+          );
+          target.group.position.y = THREE.MathUtils.lerp(-0.04, -0.18, progress);
+          target.group.visible = true;
+          if (target.tumbleTimer === 0) {
+            target.group.visible = false;
+          }
+        } else {
+          target.group.visible = false;
+          if (eligible) {
+            target.respawnTimer -= dt;
+            if (target.respawnTimer <= 0) {
+              target.alive = true;
+              target.hp = target.maxHp;
+              target.raiderAttackClock = 0;
+              target.group.position.set(Math.max(-24.0, target.baseX - 1.2), -0.04, target.baseZ);
+              target.group.rotation.set(0, Math.PI * 0.45, 0);
+              this.setTargetHitFlash(target, false);
+              target.group.visible = true;
+            }
+          }
+        }
+        continue;
+      }
+
+      target.group.visible = eligible;
+      if (!eligible) continue;
+
+      const isRaider = target.kind === 'raider' || target.kind === 'raider_elite';
+      const shouldPressGate = isRaider && (isApoc || target.forcedWave);
+
+      if (shouldPressGate) {
+        // Raiders actively advance toward West Mountain Gate (-18.35, 2.9) and pry door if left unsniped!
+        const gateX = -18.42;
+        const gateZ = 2.9 + Math.sin(target.phaseOffset) * 0.45;
+        const dx = gateX - target.group.position.x;
+        const dz = gateZ - target.group.position.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist > 0.42) {
+          const step = Math.min(dist, target.speed * speedMult * dt);
+          target.group.position.x = THREE.MathUtils.clamp(target.group.position.x + (dx / dist) * step, -24.2, -18.35);
+          target.group.position.z = THREE.MathUtils.clamp(target.group.position.z + (dz / dist) * step, -5.4, 7.2);
+          target.group.position.y = -0.04 + Math.abs(Math.sin(t * 5.2 + target.phaseOffset)) * 0.065;
+          target.group.rotation.y = Math.atan2(dx, dz);
+          if (target.animRefs) {
+            const stride = Math.sin(t * 7.5 + target.phaseOffset) * 0.42;
+            if (target.animRefs.leg_l) target.animRefs.leg_l.rotation.x = stride;
+            if (target.animRefs.leg_r) target.animRefs.leg_r.rotation.x = -stride;
+            if (target.animRefs.arm_l) target.animRefs.arm_l.rotation.x = -stride * 0.6;
+            if (target.animRefs.arm_r) target.animRefs.arm_r.rotation.x = stride * 0.5;
+          }
+        } else {
+          // At the West Gate: animate crowbar pry swing & periodically zap or chip door integrity in Apocalypse!
+          target.group.rotation.y = Math.PI * 0.5;
+          target.group.position.y = -0.04;
+          if (target.animRefs?.arm_r) {
+            target.animRefs.arm_r.rotation.x = -0.35 + Math.sin(t * 8.5 + target.phaseOffset) * 0.52;
+          }
+          if (isApoc) {
+            target.raiderAttackClock += dt;
+            const pryInterval = isBloodMoon ? 4.2 : 5.8;
+            if (target.raiderAttackClock >= pryInterval) {
+              target.raiderAttackClock = 0;
+              if (hasPower && Math.random() < 0.45) {
+                this.tmpVec.set(-18.08, 1.15, THREE.MathUtils.clamp(target.group.position.z, -5.4, 5.6));
+                this.hilltopEnv.triggerFenceZap(this.tmpVec);
+                sfx.playElectricZap();
+                target.group.position.x = Math.max(-23.2, target.group.position.x - 1.8);
+                this.onFloatMsg(
+                  this.tmpVec.clone().add(new THREE.Vector3(0, 0.9, 0)),
+                  '⚡ 高压电网击退入侵掠夺者！',
+                  '#78f6ff'
+                );
+              } else {
+                gameStore.damageDoorByRaider(3);
+                sfx.playDoorThud();
+                this.doorShakeTimer = 0.25;
+                this.onFloatMsg(
+                  new THREE.Vector3(-18.1, 2.55, 2.9),
+                  '⚠️ 入侵者正在撬门！上天台狙击！',
+                  '#ff8b8b'
+                );
+              }
+            }
+          }
+        }
+      } else {
+        // Patrol smoothly along the outer west road & upper switchback (x ∈ [-24.2, -18.35], z ∈ [-5.4, +7.2])
+        target.group.position.z += target.dir * target.speed * speedMult * dt;
+        const minZ = Math.max(-5.4, target.baseZ - target.range);
+        const maxZ = Math.min(7.2, target.baseZ + target.range);
+        if (target.group.position.z >= maxZ) {
+          target.group.position.z = maxZ;
+          target.dir = -1;
+        } else if (target.group.position.z <= minZ) {
+          target.group.position.z = minZ;
+          target.dir = 1;
+        }
+        target.group.position.x = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(target.group.position.x, target.baseX, Math.min(1, dt * 0.65)),
+          -24.2,
+          -18.35
+        );
+        target.group.position.y =
+          -0.04 + Math.abs(Math.sin(t * (isBloodMoon ? 4.4 : 3.2) + target.phaseOffset)) * (isBloodMoon ? 0.08 : 0.06);
+        target.group.rotation.y = target.dir > 0 ? 0.25 : Math.PI - 0.25;
+        if (target.animRefs) {
+          const stride = Math.sin(t * 6.0 + target.phaseOffset) * 0.36;
+          if (target.animRefs.leg_l) target.animRefs.leg_l.rotation.x = stride;
+          if (target.animRefs.leg_r) target.animRefs.leg_r.rotation.x = -stride;
+          if (target.animRefs.arm_l) target.animRefs.arm_l.rotation.x = -stride * 0.45;
+          if (target.animRefs.arm_r) target.animRefs.arm_r.rotation.x = stride * 0.45;
+        }
+      }
+    }
+
+    // 2. Apocalypse High-Voltage Electric Fence Zaps & Blood Moon Gate Drama
+    if (isApoc) {
       if (hasPower) {
         this.fenceZapClock += dt;
         const zapInterval = isBloodMoon ? 3.2 : 6.8;
         if (this.fenceZapClock >= zapInterval) {
           this.fenceZapClock = 0;
-          const visibleZombies = this.streetZombies.filter((z) => z.group.visible);
-          if (visibleZombies.length > 0) {
-            visibleZombies.sort((a, b) => b.group.position.x - a.group.position.x);
-            const candidateCount = Math.min(3, visibleZombies.length);
-            const victim = visibleZombies[Math.floor(Math.random() * candidateCount)];
+          let closestVictim: SniperTarget3D | null = null;
+          let maxX = -999;
+          for (let i = 0; i < this.sniperTargets.length; i++) {
+            const cand = this.sniperTargets[i];
+            if (cand.alive && cand.group.visible && cand.group.position.x > maxX) {
+              maxX = cand.group.position.x;
+              closestVictim = cand;
+            }
+          }
+          if (closestVictim && maxX > -21.2) {
             const zapPos = new THREE.Vector3(
               -18.08,
               1.15,
-              THREE.MathUtils.clamp(victim.group.position.z, -5.6, 5.6)
+              THREE.MathUtils.clamp(closestVictim.group.position.z, -5.6, 5.6)
             );
             this.hilltopEnv.triggerFenceZap(zapPos);
             sfx.playElectricZap();
-            victim.group.position.x = Math.max(-20.8, victim.group.position.x - 0.45);
+            closestVictim.group.position.x = Math.max(-23.8, closestVictim.group.position.x - 0.65);
             this.onFloatMsg(
               zapPos.clone().add(new THREE.Vector3(0, 0.9, 0)),
-              '⚡ 高压电网击退丧尸！',
+              closestVictim.kind === 'zombie' ? '⚡ 高压电网击退丧尸！' : '⚡ 高压电网击退掠夺者！',
               '#78f6ff'
             );
           }
@@ -5802,6 +6814,11 @@ export class SafeHouseDiorama {
             nextZ = curZ;
           }
         }
+      } else if (this.activeFloor === 'ground' && this.activeZone === 'rooftop') {
+        // Walkable L-shaped Tactical Rooftop Deck (y = 4.12): South Terrace Wing ∪ West-North Utility Wing
+        const clamped = this.clampRooftopPosition(nextX, nextZ, curX, curZ);
+        nextX = clamped.x;
+        nextZ = clamped.z;
       } else if (this.activeFloor === 'ground') {
         nextX = THREE.MathUtils.clamp(nextX, -9.4, 9.3);
         nextZ = THREE.MathUtils.clamp(nextZ, -4.8, 4.85);
@@ -5907,53 +6924,56 @@ export class SafeHouseDiorama {
       this.walkClock += dt * 12;
       this.playerGroup.position.y = baseY + 0.04 + Math.abs(Math.sin(this.walkClock)) * 0.1;
 
-      // Rolling shopping cart follows behind survivor smoothly across Yards, 1F, stairs, 2F & B1!
-      const isYard = this.activeFloor === 'ground' && this.activeZone === 'yard';
-      const minBoundX = isYard ? ESTATE_BOUNDS.frontYardMinX + 0.1 : this.activeFloor === 'ground' ? -9.2 : -8.95;
-      const maxBoundX = isYard ? ESTATE_BOUNDS.backYardMaxX - 0.1 : this.activeFloor === 'ground' ? 9.2 : 8.85;
-      const minBoundZ = isYard ? ESTATE_BOUNDS.yardMinZ + 0.1 : this.activeFloor === 'ground' ? -4.7 : -4.15;
-      const maxBoundZ = isYard ? ESTATE_BOUNDS.yardMaxZ - 0.05 : this.activeFloor === 'ground' ? 4.75 : 4.3;
+      // Rolling shopping cart stays parked downstairs on rooftop (visible = false), follows across Yards, 1F, 2F & B1!
+      const isRooftop = this.activeFloor === 'ground' && this.activeZone === 'rooftop';
+      if (!isRooftop) {
+        const isYard = this.activeFloor === 'ground' && this.activeZone === 'yard';
+        const minBoundX = isYard ? ESTATE_BOUNDS.frontYardMinX + 0.1 : this.activeFloor === 'ground' ? -9.2 : -8.95;
+        const maxBoundX = isYard ? ESTATE_BOUNDS.backYardMaxX - 0.1 : this.activeFloor === 'ground' ? 9.2 : 8.85;
+        const minBoundZ = isYard ? ESTATE_BOUNDS.yardMinZ + 0.1 : this.activeFloor === 'ground' ? -4.7 : -4.15;
+        const maxBoundZ = isYard ? ESTATE_BOUNDS.yardMaxZ - 0.05 : this.activeFloor === 'ground' ? 4.75 : 4.3;
 
-      let desiredCartX = THREE.MathUtils.clamp(nextX - input.moveX * 0.92, minBoundX, maxBoundX);
-      let desiredCartZ = THREE.MathUtils.clamp(nextZ - input.moveZ * 0.92, minBoundZ, maxBoundZ);
-      if (isYard) {
-        if (
-          desiredCartX > ESTATE_BOUNDS.frontYardMaxX &&
-          desiredCartX < ESTATE_BOUNDS.backYardMinX &&
-          desiredCartZ < ESTATE_BOUNDS.southPathMinZ
-        ) {
-          if (nextX <= ESTATE_BOUNDS.frontYardMaxX) desiredCartX = ESTATE_BOUNDS.frontYardMaxX;
-          else if (nextX >= ESTATE_BOUNDS.backYardMinX) desiredCartX = ESTATE_BOUNDS.backYardMinX;
-          else desiredCartZ = ESTATE_BOUNDS.southPathMinZ;
+        let desiredCartX = THREE.MathUtils.clamp(nextX - input.moveX * 0.92, minBoundX, maxBoundX);
+        let desiredCartZ = THREE.MathUtils.clamp(nextZ - input.moveZ * 0.92, minBoundZ, maxBoundZ);
+        if (isYard) {
+          if (
+            desiredCartX > ESTATE_BOUNDS.frontYardMaxX &&
+            desiredCartX < ESTATE_BOUNDS.backYardMinX &&
+            desiredCartZ < ESTATE_BOUNDS.southPathMinZ
+          ) {
+            if (nextX <= ESTATE_BOUNDS.frontYardMaxX) desiredCartX = ESTATE_BOUNDS.frontYardMaxX;
+            else if (nextX >= ESTATE_BOUNDS.backYardMinX) desiredCartX = ESTATE_BOUNDS.backYardMinX;
+            else desiredCartZ = ESTATE_BOUNDS.southPathMinZ;
+          }
+          if (this.isInBackPondWater(desiredCartX, desiredCartZ)) {
+            desiredCartX = nextX;
+            desiredCartZ = nextZ;
+          }
+        } else if (this.activeFloor === 'ground' && baseY > 0.15 && baseY < this.loftElevation - 0.15) {
+          desiredCartZ = THREE.MathUtils.clamp(desiredCartZ, this.stairMinZ + 0.16, this.stairMaxZ - 0.16);
         }
-        if (this.isInBackPondWater(desiredCartX, desiredCartZ)) {
-          desiredCartX = nextX;
-          desiredCartZ = nextZ;
-        }
-      } else if (this.activeFloor === 'ground' && baseY > 0.15 && baseY < this.loftElevation - 0.15) {
-        desiredCartZ = THREE.MathUtils.clamp(desiredCartZ, this.stairMinZ + 0.16, this.stairMaxZ - 0.16);
+
+        this.cartCtrl.group.position.x = THREE.MathUtils.lerp(
+          this.cartCtrl.group.position.x,
+          desiredCartX,
+          Math.min(1, dt * 6.5)
+        );
+        this.cartCtrl.group.position.z = THREE.MathUtils.lerp(
+          this.cartCtrl.group.position.z,
+          desiredCartZ,
+          Math.min(1, dt * 6.5)
+        );
+        const cartBaseY =
+          this.activeFloor === 'ground'
+            ? this.getGroundElevation(this.cartCtrl.group.position.x, this.cartCtrl.group.position.z)
+            : 0;
+        this.cartCtrl.group.position.y = THREE.MathUtils.lerp(
+          this.cartCtrl.group.position.y,
+          cartBaseY + 0.04,
+          Math.min(1, dt * 10)
+        );
+        this.cartCtrl.group.rotation.y = targetYaw - Math.PI / 2;
       }
-
-      this.cartCtrl.group.position.x = THREE.MathUtils.lerp(
-        this.cartCtrl.group.position.x,
-        desiredCartX,
-        Math.min(1, dt * 6.5)
-      );
-      this.cartCtrl.group.position.z = THREE.MathUtils.lerp(
-        this.cartCtrl.group.position.z,
-        desiredCartZ,
-        Math.min(1, dt * 6.5)
-      );
-      const cartBaseY =
-        this.activeFloor === 'ground'
-          ? this.getGroundElevation(this.cartCtrl.group.position.x, this.cartCtrl.group.position.z)
-          : 0;
-      this.cartCtrl.group.position.y = THREE.MathUtils.lerp(
-        this.cartCtrl.group.position.y,
-        cartBaseY + 0.04,
-        Math.min(1, dt * 10)
-      );
-      this.cartCtrl.group.rotation.y = targetYaw - Math.PI / 2;
 
       this.emitCurrentRoomIfChanged();
     } else {
@@ -6021,6 +7041,7 @@ export class SafeHouseDiorama {
         this.hilltopEnv.setWeatherAndPower(weatherMode, hasPower);
         this.exteriorCtrl.setWeatherAndPower(weatherMode, hasPower);
         this.yardsCtrl.setWeatherAndPower(weatherMode, hasPower);
+        this.syncRooftopVisuals();
         if (modeChanged) {
           this.yardsCtrl.syncGardenSlots(gameStore.getState().gardenSlots, weatherMode);
         }
@@ -6030,11 +7051,13 @@ export class SafeHouseDiorama {
       this.yardsCtrl.update(dt, t);
       if (this.exteriorShellGroup.visible) {
         this.exteriorCtrl.update(dt, t);
+        this.rooftopCtrl.update(dt, t);
       }
 
       this.syncOrangeCatZone(weatherMode);
       this.updateGuardDog(dt, t, weatherMode);
       this.updateYardElectricDefense(dt, t, weatherMode, hasPower);
+      this.updateSniperVfx(dt);
 
       if (this.catOutdoors) {
         this.updateOutdoorOrangeCat(dt, t);
@@ -6296,6 +7319,14 @@ export class SafeHouseDiorama {
         };
       }
 
+      // 2B. West Exterior Steel Ladder (-10.55, 0.55) -> Climb up to Walkable Rooftop!
+      if (Math.hypot(p.x - ROOFTOP_BOUNDS.ladderYardPos.x, p.z - ROOFTOP_BOUNDS.ladderYardPos.z) < 1.85) {
+        return {
+          hint: '[E / 点击西侧钢梯] 攀登防滑爬梯登上安全屋天台（太阳能 / 雨水塔 / 盆栽室 / 3D 高空狙击阵地！）',
+          action: () => this.setZone('rooftop', 'front'),
+        };
+      }
+
       // 3. Back Garden Glass Sliding Door outside (10.0, 0.55) -> Enter 1F Spa/East Hall
       if (Math.hypot(p.x - this.backDoorAnchorPos.x, p.z - this.backDoorAnchorPos.z) < 2.15) {
         return {
@@ -6520,7 +7551,82 @@ export class SafeHouseDiorama {
         };
       }
       return {
-        hint: 'WASD 漫步山顶庄园（前院种菜 & 撸阿柴 / 后院山泉垂钓 & 园林盆栽 / 装甲正门或玻璃后门进屋） · [1] 进屋 · [2] 下 B1 · [V] 全景',
+        hint: 'WASD 漫步山顶庄园（前院种菜 & 撸阿柴 / 西侧爬梯上天台 / 后院山泉垂钓） · [1] 进屋 · [2] 下 B1 · [3] 上天台 · [V] 全景',
+      };
+    }
+
+    // Walkable Tactical Rooftop Mode proximity prompts ONLY
+    if (this.activeFloor === 'ground' && this.activeZone === 'rooftop') {
+      const rt = gameStore.getRooftopStatus();
+      const weatherMode = gameStore.getWeatherVisualMode();
+
+      if (Math.hypot(p.x - ROOFTOP_BOUNDS.sniperPerchPos.x, p.z - ROOFTOP_BOUNDS.sniperPerchPos.z) < 1.85) {
+        return {
+          hint: '[E / 点击狙击阵地] 架枪进入高空 3D 实时狙击模式（左键射击 / 右键或滚轮切倍镜 / R 换弹 / Shift 屏息）',
+          action: () => this.interactWithRooftopSniper(),
+        };
+      }
+
+      if (Math.hypot(p.x - ROOFTOP_BOUNDS.ammoCratePos.x, p.z - ROOFTOP_BOUNDS.ammoCratePos.z) < 1.55) {
+        return {
+          hint: rt.ammoCrateClaimedToday
+            ? '[E / 点击弹药箱] 今日天台免费狙击弹药 (+10 发) 已领取，换日自动补满！'
+            : '[E / 点击弹药箱] 打开天台战术弹药箱免费领取今日狙击备弹 +10 发！',
+          action: () => this.interactWithRooftopAmmo(),
+        };
+      }
+
+      if (Math.hypot(p.x - ROOFTOP_BOUNDS.hatchRoofPos.x, p.z - ROOFTOP_BOUNDS.hatchRoofPos.z) < 1.85) {
+        return {
+          hint: '[E / 点击天台舱口] 沿室内安全舱门下楼返回 1F 安全屋室内',
+          action: () => this.setZone('interior', 'front'),
+        };
+      }
+
+      if (
+        Math.hypot(p.x - ROOFTOP_BOUNDS.solarPos.x, p.z - ROOFTOP_BOUNDS.solarPos.z) < 2.1 ||
+        (p.x >= -4.85 && p.x <= 1.55 && p.z >= -3.55 && p.z <= 2.15)
+      ) {
+        return {
+          hint: rt.solarSnowBlocked
+            ? '[E / 点击太阳能阵列] 铲净暴雪积雪并校准光伏倾角（电力加成从 0.5 天恢复至 +2.5 天！）'
+            : !rt.solarCleanedToday
+              ? '[E / 点击太阳能阵列] 清理太阳能面板灰尘与追光校准（全屋电力天数升至 +3.0 天！）'
+              : `[E / 点击太阳能阵列] 今日已完成太阳能校准，正满载输出 +${rt.solarBonusPowerDays} 天电力！`,
+          action: () => this.interactWithRooftopSolar(),
+        };
+      }
+
+      if (Math.hypot(p.x - ROOFTOP_BOUNDS.rainPos.x, p.z - ROOFTOP_BOUNDS.rainPos.z) < 2.25) {
+        const rainHint =
+          weatherMode === 'acid_rain' && !rt.rainCoverClosed
+            ? '[E / 点击雨水收集塔] ☣️ 紧急关闭防酸雨过滤顶盖，隔绝酸雨保护蓄水洁净！'
+            : rt.rainBufferJugs > 0 && !rt.rainHarvestedToday
+              ? `[E / 点击雨水收集塔] 收集高空蓄水塔净水（+${rt.rainBufferJugs} 桶 5L 净水直灌 B1！）`
+              : rt.rainCoverClosed
+                ? '[E / 点击雨水收集塔] 切换开启雨水收集漏斗（当前防酸雨盖已关闭）'
+                : '[E / 点击雨水收集塔] 切换关闭防酸雨过滤顶盖（酸雨天气可防污染！）';
+        return {
+          hint: rainHint,
+          action: () => this.interactWithRooftopRain(),
+        };
+      }
+
+      if (
+        Math.hypot(p.x - ROOFTOP_BOUNDS.conservatoryPos.x, p.z - ROOFTOP_BOUNDS.conservatoryPos.z) < 2.05 ||
+        (p.x >= 4.55 && p.z >= 0.1 && p.z <= 4.15)
+      ) {
+        return {
+          hint:
+            rt.conservatoryReadyCount > 0
+              ? `[E / 点击天台盆栽室] 采摘 ${rt.conservatoryReadyCount} 盆成熟高山花果（+庄园鲜材 +温馨度！）`
+              : '[E / 点击天台盆栽室] 照料浇灌 4 盆高山香草与红浆果（提升天台温馨度与幸福度！）',
+          action: () => this.interactWithRooftopConservatory(),
+        };
+      }
+
+      return {
+        hint: 'WASD 漫步山顶安全屋天台（西侧高空狙击阵地 / 太阳能阵列 / 雨水收集塔 / 玻璃盆栽室） · [0] 前院 · [1] 进屋 · [2] B1',
       };
     }
 
@@ -6773,12 +7879,19 @@ export class SafeHouseDiorama {
 
     this.decorRenderer.dispose();
     this.clearSteamPuffs();
+    this.clearSniperVfx();
     this.catJoyTimer = 0;
     if (this.hotpotBounce > 0) {
       this.hotpotBounce = 0;
       this.hotpotGroup?.scale.set(1, 1, 1);
     }
     this.steamPuffGeo.dispose();
+    this.sniperHeadHitGeo.dispose();
+    this.sniperBodyHitGeo.dispose();
+    this.sniperHitboxMat.dispose();
+    this.sniperMuzzleGeo.dispose();
+    this.sniperTracerGeo.dispose();
+    this.sniperSparkGeo.dispose();
 
     for (const f of this.flyingItems) {
       f.hostGroup.remove(f.mesh);
@@ -6789,6 +7902,7 @@ export class SafeHouseDiorama {
     this.weatherCtrl?.dispose();
     this.hilltopEnv?.dispose();
     this.exteriorCtrl?.dispose();
+    this.rooftopCtrl?.dispose();
     this.yardsCtrl?.dispose();
 
     if (this.sunDir?.shadow.map) {
@@ -6800,13 +7914,15 @@ export class SafeHouseDiorama {
 
     this.targetMap.clear();
     this.yardInteractiveMeshes.length = 0;
+    this.rooftopInteractiveMeshes.length = 0;
     this.groundInteractiveMeshes.length = 0;
     this.basementInteractiveMeshes.length = 0;
     this.interactiveMeshesCache.length = 0;
     this.interactiveMeshesDirty = true;
     this.containers3D.clear();
     this.cutawayWalls.length = 0;
-    this.streetZombies.length = 0;
+    this.sniperTargets.length = 0;
+    this.sniperTargetMeshesScratch.length = 0;
     this.streetPuddles.length = 0;
     this.catMeshes.length = 0;
     this.dogPaws.length = 0;

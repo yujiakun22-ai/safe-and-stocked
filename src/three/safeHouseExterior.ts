@@ -181,7 +181,7 @@ function getHousePlaqueTexture(): THREE.CanvasTexture {
   });
 }
 
-function getRooftopSolarTexture(): THREE.CanvasTexture {
+export function getRooftopSolarTexture(): THREE.CanvasTexture {
   return makeCachedTex('ext_rooftop_solar', 256, 256, (ctx, w, h) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
     grad.addColorStop(0, '#102d63');
@@ -658,76 +658,8 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   addStaticBox(0.32, 0.34, 5.96, 10.1, 4.24, 2.58, concreteDarkMat, false, true, 0.02);
   addStaticBox(0.38, 0.08, 6.02, 10.1, 4.43, 2.58, steelDarkMat, false, true, 0.015);
 
-  // --- A. Rooftop Galvanized Water Tank (NW roof: x = -7.7, z = -2.65) ---
-  const tankGroup = new THREE.Group();
-  tankGroup.position.set(-7.7, 4.08, -2.65);
-  const tankMat = new THREE.MeshStandardMaterial({ color: 0xb6c3cf, roughness: 0.52, metalness: 0.3 });
-  const tankBandMat = new THREE.MeshLambertMaterial({ color: 0x5ea8dc });
-  for (const [lx, lz] of [
-    [-0.62, -0.62],
-    [0.62, -0.62],
-    [-0.62, 0.62],
-    [0.62, 0.62],
-  ]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.68, 6), steelDarkMat);
-    leg.position.set(lx, 0.34, lz);
-    tankGroup.add(leg);
-  }
-  const tankPlatform = new THREE.Mesh(optimizeRoundedBox(1.56, 0.1, 1.56, 1, 0.02), steelDarkMat);
-  tankPlatform.position.y = 0.68;
-  const tankBody = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.78, 1.38, 14), tankMat);
-  tankBody.position.y = 1.42;
-  const tankBand = new THREE.Mesh(new THREE.CylinderGeometry(0.785, 0.785, 0.16, 14), tankBandMat);
-  tankBand.position.y = 1.52;
-  const tankRoof = new THREE.Mesh(new THREE.ConeGeometry(0.82, 0.32, 14), steelMidMat);
-  tankRoof.position.y = 2.26;
-  const tankPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.2, 6), copperMat);
-  tankPipe.position.set(0.86, 0.6, 0.25);
-  tankGroup.add(tankPlatform, tankBody, tankBand, tankRoof, tankPipe);
-  staticGroup.add(tankGroup);
-
-  // --- B. Tilted Blue Photovoltaic Solar Array (Central Roof: x ∈ [-4.4, +1.1], z ∈ [-3.2, +1.8]) ---
-  const solarCellMat = new THREE.MeshLambertMaterial({
-    map: getRooftopSolarTexture(),
-    color: 0xffffff,
-    emissive: 0x1e4378,
-    emissiveIntensity: 0.12,
-  });
-  const aluMat = new THREE.MeshStandardMaterial({ color: 0xd6e0e8, roughness: 0.45, metalness: 0.35 });
-  const solarLedMat = registerWindowMat(
-    new THREE.MeshLambertMaterial({
-      color: 0xdffaf0,
-      emissive: 0x63cfa0,
-      emissiveIntensity: 0.35,
-    })
-  );
-
-  for (const rowZ of [-2.45, 0.55]) {
-    for (const colX of [-3.6, -1.65, 0.3]) {
-      const panelGroup = new THREE.Group();
-      panelGroup.position.set(colX, 4.08, rowZ);
-
-      for (const sx of [-0.54, 0.54]) {
-        const rearLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.76, 6), steelDarkMat);
-        rearLeg.position.set(sx, 0.38, -0.35);
-        const frontLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.32, 6), steelDarkMat);
-        frontLeg.position.set(sx, 0.16, 0.35);
-        panelGroup.add(rearLeg, frontLeg);
-      }
-
-      const tilt = new THREE.Group();
-      tilt.position.set(0, 0.56, 0);
-      tilt.rotation.x = 0.42;
-      const pFrame = new THREE.Mesh(optimizeRoundedBox(1.66, 0.07, 1.18, 1, 0.015), aluMat);
-      const pGlass = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.035, 1.08), solarCellMat);
-      pGlass.position.y = 0.032;
-      const pLed = new THREE.Mesh(new THREE.SphereGeometry(0.034, 6, 5), solarLedMat);
-      pLed.position.set(0.68, 0.055, 0.46);
-      tilt.add(pFrame, pGlass, pLed);
-      panelGroup.add(tilt);
-      staticGroup.add(panelGroup);
-    }
-  }
+  // Interactive Rooftop Rainwater Cistern, Solar Array, Hatch, Conservatory & Sniper Perch
+  // are mounted separately by `src/three/safeHouseRooftop.ts` on `y = 4.08` to avoid Z-fighting.
 
   // --- C. Cozy Insulated Chimney Flue Stack (x = -6.8, z = 2.6) ---
   const chimneyBase = new THREE.Mesh(optimizeRoundedBox(0.72, 0.42, 0.72, 1, 0.03), concreteDarkMat);
@@ -741,6 +673,7 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   staticGroup.add(chimneyBase, chimneyStack, chimneyCollar, chimneyCap);
 
   // --- D. Shortwave Comms Dish & Antenna Mast (x = -4.9, z = -4.35) ---
+  const aluMat = new THREE.MeshStandardMaterial({ color: 0xd6e0e8, roughness: 0.45, metalness: 0.35 });
   const antennaGroup = new THREE.Group();
   antennaGroup.position.set(-4.9, 4.08, -4.35);
   const mastBase = new THREE.Mesh(optimizeRoundedBox(0.68, 0.16, 0.68, 1, 0.02), steelDarkMat);
@@ -776,12 +709,13 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   antennaGroup.add(mastBase, mastPole, crossBar1, crossBar2, dish, feedHorn, beaconTip);
   staticGroup.add(antennaGroup);
 
-  // --- E. Southeast Roof HVAC Condenser & Access Hatch (above Spa: x = 6.2, z = 2.4) ---
-  addStaticBox(1.36, 0.68, 0.88, 7.2, 4.42, 2.8, steelMidMat, false, true, 0.03);
+  // --- E. Southeast Corner Roof HVAC Condenser (tucked cleanly at SE corner so terrace is roomy) ---
+  addStaticBox(1.36, 0.68, 0.88, 8.95, 4.42, 4.45, steelMidMat, false, true, 0.03);
   const fanGrill = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 12), steelDarkMat);
-  fanGrill.position.set(7.2, 4.78, 2.8);
+  fanGrill.position.set(8.95, 4.78, 4.45);
+  fanGrill.castShadow = false;
+  fanGrill.receiveShadow = true;
   staticGroup.add(fanGrill);
-  addStaticBox(1.26, 0.24, 1.26, 4.4, 4.2, 2.5, steelDarkMat, false, true, 0.02); // roof hatch
 
   // ==================== 7. 2F GLOWING GLASS CONSERVATORY DOME/ROOF (x ∈ [2.4, 9.85], z ∈ [-5.45, -0.4], y = 3.92..5.55) ====================
   const consMinX = 2.45;
@@ -871,12 +805,6 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   addSnowSlab(consW - 0.1, 0.075, 0.42, consCX, consRidgeY + 0.08, consCZ);
   addSnowSlab(consW - 0.2, 0.07, 0.48, consCX, eaveY + 0.09, consMaxZ - 0.22, 0, slopeAngle);
   addSnowSlab(consW - 0.2, 0.07, 0.48, consCX, eaveY + 0.09, consMinZ + 0.22, 0, -slopeAngle);
-  // Rooftop water tank snow cap
-  const tankSnow = new THREE.Mesh(new THREE.ConeGeometry(0.84, 0.22, 12), snowMat);
-  tankSnow.position.set(-7.7, 6.42, -2.65);
-  tankSnow.castShadow = false;
-  tankSnow.receiveShadow = true;
-  snowGroup.add(tankSnow);
 
   // ==================== 9. STATIC BATCHING & CLICKABLE HOUSE PROXY ====================
   mergeStaticSubtree(staticGroup, { convertToLambert: true });
@@ -884,12 +812,12 @@ export function createSafeHouseExterior(): SafeHouseExteriorController {
   snowGroup.visible = false;
   snowGroup.userData.noMerge = true;
 
-  // Generous invisible click proxy covering the enclosed house (excluding front & back doors so doors win raycast cleanly)
+  // Generous invisible click proxy covering the enclosed house (y = 0..4.0 so it NEVER steals rooftop clicks!)
   const houseClickProxy = new THREE.Mesh(
-    new THREE.BoxGeometry(19.6, 4.3, 10.7),
+    new THREE.BoxGeometry(19.6, 4.0, 10.7),
     new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
   );
-  houseClickProxy.position.set(-0.1, 2.15, 0);
+  houseClickProxy.position.set(-0.1, 2.0, 0);
   houseClickProxy.name = 'exterior_house_hitbox';
   houseClickProxy.castShadow = false;
   houseClickProxy.receiveShadow = false;

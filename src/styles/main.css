@@ -1021,6 +1021,24 @@ kbd {
   --room-glow: #5aaed6;
 }
 
+.zone-pill[data-zone="rooftop"] {
+  --room-glow: #5fa8d3;
+}
+
+.room-nav-pill.has-rooftop-alert {
+  border-color: #df9f32;
+  background: #fdecc0;
+  color: #462d06;
+  box-shadow: 0 2px 0 #c98b24;
+}
+
+.room-nav-pill.has-rooftop-alert.active {
+  background: var(--mint);
+  border-color: #4ba985;
+  color: #12362a;
+  box-shadow: 0 2px 0 #3f9977;
+}
+
 .yard-enter-pill {
   --room-glow: #e6a640;
   border-color: #e6c98e;
@@ -1266,6 +1284,60 @@ kbd {
   box-shadow:
     0 2px 0 #ad4a29,
     0 4px 10px rgba(42, 49, 60, 0.18);
+}
+
+.synergy-pill.is-solar {
+  background: #fdf3cc;
+  border-color: #dfb542;
+  color: #463008;
+  box-shadow:
+    0 2px 0 #c99d2a,
+    0 3px 8px rgba(42, 49, 60, 0.12);
+}
+
+.synergy-pill.is-solar-snow {
+  background: #dceff8;
+  border-color: #6baed1;
+  color: #12384f;
+  box-shadow:
+    0 2px 0 #5092b5,
+    0 3px 8px rgba(42, 49, 60, 0.13);
+}
+
+.synergy-pill.is-rain {
+  background: #e3f3fa;
+  border-color: #74b5d6;
+  color: #133c52;
+  box-shadow:
+    0 2px 0 #5898b9,
+    0 3px 8px rgba(42, 49, 60, 0.12);
+}
+
+.synergy-pill.is-rain-alert {
+  background: #edf5d8;
+  border-color: #95be58;
+  color: #253d0c;
+  box-shadow:
+    0 2px 0 #79a13e,
+    0 3px 8px rgba(42, 49, 60, 0.13);
+}
+
+.synergy-pill.is-rooftop-pot {
+  background: #e5f5ec;
+  border-color: #6ec498;
+  color: #133f2b;
+  box-shadow:
+    0 2px 0 #54aa7e,
+    0 3px 8px rgba(42, 49, 60, 0.12);
+}
+
+.synergy-pill.is-sniper {
+  background: #fbe6de;
+  border-color: #dd8c6f;
+  color: #4a1e10;
+  box-shadow:
+    0 2px 0 #c27053,
+    0 3px 8px rgba(42, 49, 60, 0.13);
 }
 
 .synergy-pill.synergy-pill-pop {
@@ -2779,6 +2851,8 @@ kbd {
 }
 
 .phone-content {
+  flex: 1;
+  min-height: 0;
   padding: 14px 16px;
   overflow-y: auto;
   display: grid;
@@ -2806,6 +2880,26 @@ kbd {
   border: 1.5px solid #e2dacb;
   border-radius: 15px;
   box-shadow: 0 2px 0 #d6cebe;
+}
+
+.shop-card.shop-card-ammo {
+  background: #fdf6e3;
+  border-color: #e4c47a;
+  box-shadow: 0 2px 0 #d1b063;
+}
+
+.shop-ammo-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: #f8e9be;
+  border: 1.5px solid #dfb655;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 0 #caa040;
 }
 
 .shop-card > button {
@@ -3088,6 +3182,73 @@ kbd {
 }
 
 .codex-feast-go-btn {
+  padding: 2.5px 8px;
+  font-size: 10.5px;
+}
+
+.codex-rooftop-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 11px;
+  background: #eef6fb;
+  border: 1.5px solid #b5d4e8;
+  box-shadow: 0 2px 0 #9bc0d8;
+  font-size: 11px;
+  font-weight: 800;
+  color: #18364a;
+}
+
+.codex-rooftop-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.codex-rooftop-title {
+  font-weight: 900;
+  color: #14364d;
+  white-space: nowrap;
+}
+
+.codex-rooftop-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.codex-rooftop-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--surface-pill);
+  border: 1px solid #c6dce9;
+  color: #264257;
+  white-space: nowrap;
+}
+
+.codex-rooftop-chip.is-warn {
+  background: #fdeec8;
+  border-color: #dfb244;
+  color: #4f3106;
+}
+
+.codex-rooftop-chip.is-highlight {
+  background: #e2f5ec;
+  border-color: #7cc9a4;
+  color: #14422f;
+}
+
+.codex-rooftop-go-btn {
   padding: 2.5px 8px;
   font-size: 10.5px;
 }
@@ -3828,6 +3989,7 @@ kbd {
 }
 
 .gear-location-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3868,6 +4030,8 @@ kbd {
 }
 
 .gear-modal-body {
+  flex: 1;
+  min-height: 0;
   padding: 14px 16px;
   overflow-y: auto;
   display: flex;
@@ -4013,7 +4177,49 @@ kbd {
   font-size: 11px;
 }
 
+.gear-ammo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 13px;
+  background: #fdf6e3;
+  border: 1.5px solid #e3c882;
+  box-shadow: 0 2px 0 #d0b26a;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #4a330a;
+}
+
+.gear-ammo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gear-ammo-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-pill);
+  border: 1px solid #dfd2b0;
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.gear-ammo-note {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #6b5324;
+}
+
 .gear-modal-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5569,6 +5775,350 @@ kbd {
   box-shadow: 0 1px 0 var(--tomato-lip);
 }
 
+/* ==================== Nintendo Matte-Tactical Rooftop Sniper Scope HUD ==================== */
+body.is-sniper-mode #top-hud,
+body.is-sniper-mode #room-nav-bar,
+body.is-sniper-mode #synergy-strip,
+body.is-sniper-mode #bottom-bar,
+body.is-sniper-mode #world-labels,
+body.is-sniper-mode #fishing-prompt-pill {
+  display: none !important;
+}
+
+body.is-sniper-mode #game-container,
+body.is-sniper-mode #game-container canvas {
+  cursor: none !important;
+}
+
+body.is-sniper-mode .toast-stack {
+  top: 62px;
+}
+
+.sniper-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.sniper-hud.hidden {
+  display: none;
+}
+
+.sniper-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(24, 30, 38, 0) 40%,
+    rgba(28, 35, 44, 0.24) 70%,
+    rgba(22, 28, 36, 0.64) 100%
+  );
+  transition: opacity 0.18s ease;
+}
+
+.sniper-hud.is-zoom-high .sniper-vignette {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(24, 30, 38, 0) 32%,
+    rgba(26, 33, 42, 0.36) 64%,
+    rgba(19, 25, 33, 0.78) 100%
+  );
+}
+
+.sniper-telemetry-pill {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(252, 250, 246, 0.94);
+  border: 2px solid #dcd4c6;
+  box-shadow:
+    0 3px 0 #c9bfb0,
+    0 8px 22px rgba(20, 26, 34, 0.24);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+
+.sniper-telem-rifle {
+  font-weight: 900;
+  color: var(--text-main);
+}
+
+.sniper-telem-div {
+  width: 1px;
+  height: 13px;
+  background: #dbd2c3;
+  flex-shrink: 0;
+}
+
+.sniper-zoom-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e3f2fa;
+  border: 1.5px solid #82bde0;
+  color: #133952;
+  font-size: 11px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.sniper-hud.is-zoom-high .sniper-zoom-badge {
+  background: var(--butter);
+  border-color: #d6a42a;
+  color: var(--butter-ink);
+}
+
+.sniper-breath-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dff5ea;
+  border: 1.5px solid #5cb98e;
+  color: #123e2c;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+
+.sniper-breath-badge.hidden {
+  display: none;
+}
+
+.sniper-telem-threats {
+  color: #46505e;
+  font-variant-numeric: tabular-nums;
+}
+
+.sniper-telem-kills {
+  color: #7d4c08;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth GPU-translated matte tactical reticle */
+.sniper-reticle {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 220px;
+  height: 220px;
+  margin-left: -110px;
+  margin-top: -110px;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(50vw, 50vh, 0);
+  transition: opacity 0.12s ease;
+}
+
+.sniper-reticle.is-over-controls {
+  opacity: 0.2;
+}
+
+.sniper-reticle-svg {
+  display: block;
+  width: 220px;
+  height: 220px;
+  transform-origin: center;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sniper-hud.is-zoom-high .sniper-reticle-svg {
+  transform: scale(0.84);
+}
+
+.sniper-hud.is-breath-held .sniper-reticle-svg .reticle-ring-inner {
+  stroke: #67cba5;
+  stroke-opacity: 0.85;
+}
+
+.sniper-hud.is-breath-held .sniper-reticle-svg .reticle-ring-cream {
+  stroke: #67cba5;
+}
+
+.sniper-hit-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  margin-top: -32px;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.7);
+}
+
+.sniper-hit-marker .hit-x-primary {
+  stroke: #f6ca54;
+}
+
+.sniper-hit-marker .hit-x-double {
+  stroke: #eb6e63;
+  opacity: 0;
+}
+
+.sniper-hit-marker.hit-body {
+  animation: sniperHitBody 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sniper-hit-marker.hit-body .hit-x-primary {
+  stroke: #f6ca54;
+}
+
+.sniper-hit-marker.hit-body .hit-x-double {
+  opacity: 0;
+}
+
+.sniper-hit-marker.hit-head,
+.sniper-hit-marker.hit-kill {
+  animation: sniperHitHead 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sniper-hit-marker.hit-head .hit-x-primary,
+.sniper-hit-marker.hit-kill .hit-x-primary {
+  stroke: #eb6e63;
+}
+
+.sniper-hit-marker.hit-head .hit-x-double {
+  stroke: #eb6e63;
+  opacity: 1;
+}
+
+.sniper-hit-marker.hit-kill .hit-x-double {
+  stroke: #f6ca54;
+  opacity: 0.88;
+}
+
+@keyframes sniperHitBody {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes sniperHitHead {
+  0% {
+    opacity: 0;
+    transform: scale(0.62);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
+}
+
+/* Bottom-center compact matte clay sniper controls bar */
+.sniper-controls-bar {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px 7px;
+  border-radius: 20px;
+  background: rgba(252, 250, 246, 0.94);
+  border: 2px solid #dcd4c6;
+  box-shadow:
+    0 4px 0 #c9bfb0,
+    0 10px 26px rgba(20, 26, 34, 0.28);
+  pointer-events: auto;
+  cursor: default;
+  max-width: calc(100vw - 24px);
+}
+
+.sniper-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: nowrap;
+}
+
+.sniper-ammo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--surface-card);
+  border: 1.5px solid #ddd4c4;
+  box-shadow: 0 2px 0 #cdc3b1;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 900;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sniper-ammo-pill.is-empty {
+  background: #fde2dc;
+  border-color: #df8e7e;
+  color: #6b2116;
+  box-shadow: 0 2px 0 #c97768;
+}
+
+.sniper-ammo-pill.is-reloading {
+  background: #fdf2cf;
+  border-color: #dfb74a;
+  color: #543908;
+  box-shadow: 0 2px 0 #caa036;
+}
+
+.sniper-reload-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--butter);
+  border: 1px solid #d4a32c;
+  color: var(--butter-ink);
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.sniper-reload-tag.hidden {
+  display: none;
+}
+
+.sniper-ctrl-btn {
+  cursor: pointer !important;
+}
+
+.sniper-controls-hint {
+  font-size: 11px;
+  font-weight: 800;
+  color: #566272;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
 /* ==================== Toasts & Day Banner ==================== */
 .toast-stack {
   position: fixed;
@@ -6432,18 +6982,46 @@ body.modal-open .toast-stack {
   .room-nav-bar {
     top: 46px;
     padding: 3.5px 6px;
-    gap: 3px;
+    gap: 2.5px;
+    flex-wrap: nowrap;
+  }
+
+  .room-nav-bar .nav-group {
+    gap: 2px;
+    flex-wrap: nowrap;
   }
 
   .room-nav-bar .room-nav-pill {
-    padding: 3px 6.5px;
+    padding: 2.5px 6px;
     font-size: 10px;
-    gap: 2.5px;
+    gap: 2px;
   }
 
   .room-nav-bar .room-nav-pill kbd {
     font-size: 8.5px;
-    padding: 1px 3px;
+    padding: 0.5px 3px;
+  }
+
+  .sniper-telemetry-pill {
+    top: 10px;
+    padding: 5px 12px;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+
+  .sniper-controls-bar {
+    bottom: 10px;
+    padding: 7px 12px 6px;
+    gap: 4px;
+  }
+
+  .sniper-ammo-pill {
+    padding: 3.5px 9px;
+    font-size: 11.5px;
+  }
+
+  .sniper-controls-hint {
+    font-size: 10.5px;
   }
 
   .room-nav-bar.is-district {

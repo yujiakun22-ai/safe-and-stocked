@@ -413,8 +413,8 @@
           <div class="modal-title-wrap">
             <span class="modal-emoji">🛠️</span>
             <div>
-              <h2>铁匠铺防身装备铺 · DIY 冷兵器与防暴护甲</h2>
-              <p id="gear-status-line" class="modal-sub">严禁热兵器 · 用 DIY 防身器具与主动弹反优雅护航每次扫货！</p>
+              <h2>铁匠铺装备库 · 近战防身护甲 &amp; 天台狙击步枪</h2>
+              <p id="gear-status-line" class="modal-sub">商业街近战防暴护航 · 天台高空狙击步枪与弹药补给！</p>
             </div>
           </div>
           <button id="btn-close-gear" type="button" class="px-btn px-btn-icon" title="关闭 (Esc / G)">✕</button>
@@ -437,6 +437,15 @@
               <span class="gear-section-hint">护盾自动吸收抓击并反震 · 按 <kbd>Space</kbd> 举盾触发金色完美弹反</span>
             </div>
             <div id="gear-armors-grid" class="gear-grid"></div>
+          </section>
+
+          <section class="gear-section gear-section-sniper">
+            <div class="gear-section-head">
+              <span class="gear-section-title">🎯 天台狙击装备与弹药</span>
+              <span class="gear-section-hint">攀上天台狙击点按 <kbd>E</kbd> 开镜 · 左键阻击山坡丧尸与入侵者（安全屋随时可购置）</span>
+            </div>
+            <div id="gear-sniper-grid" class="gear-grid"></div>
+            <div id="gear-sniper-ammo-bar" class="gear-ammo-bar"></div>
           </section>
         </div>
 
@@ -513,6 +522,129 @@
             <button id="btn-cancel-reset" type="button" class="px-btn reset-btn-cancel">取消 · 继续囤货</button>
             <button id="btn-confirm-reset" type="button" class="px-btn reset-btn-danger">↺ 确认重置存档</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Nintendo Matte-Tactical Rooftop Sniper Scope HUD Overlay -->
+    <div id="sniper-hud" class="sniper-hud hidden" aria-label="天台狙击镜作战界面">
+      <div class="sniper-vignette" aria-hidden="true"></div>
+
+      <!-- Top-Center Compact Sniper Telemetry Pill -->
+      <div id="sniper-telemetry-pill" class="sniper-telemetry-pill" role="status" aria-live="polite">
+        <span id="sniper-rifle-name" class="sniper-telem-rifle">🎯 气动猎手狙击枪</span>
+        <span class="sniper-telem-div" aria-hidden="true"></span>
+        <span id="sniper-zoom-badge" class="sniper-zoom-badge">1.8×</span>
+        <span id="sniper-breath-badge" class="sniper-breath-badge hidden">🫁 稳枪</span>
+        <span class="sniper-telem-div" aria-hidden="true"></span>
+        <span id="sniper-threats" class="sniper-telem-threats">🧟 丧尸 0 · 🏴 入侵者 0</span>
+        <span class="sniper-telem-div" aria-hidden="true"></span>
+        <span id="sniper-kills" class="sniper-telem-kills">🏆 击杀 0 (爆头 0)</span>
+      </div>
+
+      <!-- Smooth Cursor-Tracked Matte Optical Reticle + Hit/Headshot Marker -->
+      <div id="sniper-reticle" class="sniper-reticle" aria-hidden="true">
+        <svg class="sniper-reticle-svg" viewBox="0 0 220 220" width="220" height="220" fill="none">
+          <!-- Outer soft optical bezel ring -->
+          <circle class="reticle-ring-outer" cx="110" cy="110" r="102" stroke="#222a35" stroke-width="5" stroke-opacity="0.72" />
+          <circle class="reticle-ring-cream" cx="110" cy="110" r="100" stroke="#fcfaf6" stroke-width="1.5" stroke-opacity="0.9" />
+          <circle class="reticle-ring-inner" cx="110" cy="110" r="76" stroke="#fcfaf6" stroke-width="1" stroke-dasharray="4 6" stroke-opacity="0.45" />
+
+          <!-- Subtle matte corner aperture arcs -->
+          <path d="M 32 76 A 84 84 0 0 1 76 32" stroke="#f6ca54" stroke-width="2" stroke-linecap="round" stroke-opacity="0.78" />
+          <path d="M 144 32 A 84 84 0 0 1 188 76" stroke="#f6ca54" stroke-width="2" stroke-linecap="round" stroke-opacity="0.78" />
+          <path d="M 188 144 A 84 84 0 0 1 144 188" stroke="#f6ca54" stroke-width="2" stroke-linecap="round" stroke-opacity="0.78" />
+          <path d="M 76 188 A 84 84 0 0 1 32 144" stroke="#f6ca54" stroke-width="2" stroke-linecap="round" stroke-opacity="0.78" />
+
+          <!-- Dark warm-slate backing hairlines (readable on both bright snow & night sky) -->
+          <line x1="12" y1="110" x2="96" y2="110" stroke="#222a35" stroke-width="2.6" stroke-opacity="0.74" />
+          <line x1="124" y1="110" x2="208" y2="110" stroke="#222a35" stroke-width="2.6" stroke-opacity="0.74" />
+          <line x1="110" y1="12" x2="110" y2="96" stroke="#222a35" stroke-width="2.6" stroke-opacity="0.74" />
+          <line x1="110" y1="124" x2="110" y2="208" stroke="#222a35" stroke-width="2.6" stroke-opacity="0.74" />
+
+          <!-- Fine matte-cream main hairlines -->
+          <line x1="12" y1="110" x2="96" y2="110" stroke="#fcfaf6" stroke-width="1.2" stroke-opacity="0.96" />
+          <line x1="124" y1="110" x2="208" y2="110" stroke="#fcfaf6" stroke-width="1.2" stroke-opacity="0.96" />
+          <line x1="110" y1="12" x2="110" y2="96" stroke="#fcfaf6" stroke-width="1.2" stroke-opacity="0.96" />
+          <line x1="110" y1="124" x2="110" y2="208" stroke="#fcfaf6" stroke-width="1.2" stroke-opacity="0.96" />
+
+          <!-- Horizontal rangefinder stadia ticks -->
+          <line x1="46" y1="104" x2="46" y2="116" stroke="#222a35" stroke-width="2.4" stroke-opacity="0.68" />
+          <line x1="46" y1="105" x2="46" y2="115" stroke="#fcfaf6" stroke-width="1.1" />
+          <line x1="72" y1="106" x2="72" y2="114" stroke="#222a35" stroke-width="2.2" stroke-opacity="0.68" />
+          <line x1="72" y1="107" x2="72" y2="113" stroke="#fcfaf6" stroke-width="1.1" />
+          <line x1="148" y1="106" x2="148" y2="114" stroke="#222a35" stroke-width="2.2" stroke-opacity="0.68" />
+          <line x1="148" y1="107" x2="148" y2="113" stroke="#fcfaf6" stroke-width="1.1" />
+          <line x1="174" y1="104" x2="174" y2="116" stroke="#222a35" stroke-width="2.4" stroke-opacity="0.68" />
+          <line x1="174" y1="105" x2="174" y2="115" stroke="#fcfaf6" stroke-width="1.1" />
+
+          <!-- Vertical rangefinder drop ticks -->
+          <line x1="105" y1="144" x2="115" y2="144" stroke="#222a35" stroke-width="2.2" stroke-opacity="0.68" />
+          <line x1="106" y1="144" x2="114" y2="144" stroke="#fcfaf6" stroke-width="1.1" />
+          <line x1="103" y1="164" x2="117" y2="164" stroke="#222a35" stroke-width="2.4" stroke-opacity="0.68" />
+          <line x1="104" y1="164" x2="116" y2="164" stroke="#fcfaf6" stroke-width="1.1" />
+          <line x1="105" y1="184" x2="115" y2="184" stroke="#222a35" stroke-width="2.2" stroke-opacity="0.68" />
+          <line x1="106" y1="184" x2="114" y2="184" stroke="#fcfaf6" stroke-width="1.1" />
+          <line x1="106" y1="74" x2="114" y2="74" stroke="#222a35" stroke-width="2.2" stroke-opacity="0.68" />
+          <line x1="107" y1="74" x2="113" y2="74" stroke="#fcfaf6" stroke-width="1.1" />
+
+          <!-- Matte center aim dot -->
+          <circle cx="110" cy="110" r="3.4" fill="#222a35" fill-opacity="0.78" />
+          <circle cx="110" cy="110" r="2.1" fill="#f6ca54" />
+        </svg>
+
+        <!-- Impact Hit / Headshot Double-X Marker -->
+        <svg id="sniper-hit-marker" class="sniper-hit-marker" viewBox="0 0 64 64" width="64" height="64" fill="none">
+          <g class="hit-x-primary" stroke-linecap="round">
+            <line x1="18" y1="18" x2="27" y2="27" stroke-width="3.2" />
+            <line x1="46" y1="18" x2="37" y2="27" stroke-width="3.2" />
+            <line x1="18" y1="46" x2="27" y2="37" stroke-width="3.2" />
+            <line x1="46" y1="46" x2="37" y2="37" stroke-width="3.2" />
+          </g>
+          <g class="hit-x-double" stroke-linecap="round">
+            <line x1="10" y1="10" x2="19" y2="19" stroke-width="2.4" />
+            <line x1="54" y1="10" x2="45" y2="19" stroke-width="2.4" />
+            <line x1="10" y1="54" x2="19" y2="45" stroke-width="2.4" />
+            <line x1="54" y1="54" x2="45" y2="45" stroke-width="2.4" />
+          </g>
+        </svg>
+      </div>
+
+      <!-- Bottom-Center Compact Sniper Controls Bar (pointer-events: auto ONLY on buttons/bar) -->
+      <div id="sniper-controls-bar" class="sniper-controls-bar">
+        <div class="sniper-controls-row">
+          <div id="sniper-ammo-pill" class="sniper-ammo-pill">
+            <span class="sniper-ammo-icon">📦</span>
+            <span id="sniper-ammo-readout" class="sniper-ammo-readout">弹匣 5/5 · 备弹 12</span>
+            <span id="sniper-reload-tag" class="sniper-reload-tag hidden">⏳ 换弹中…</span>
+          </div>
+          <button
+            id="btn-sniper-wave"
+            type="button"
+            class="px-btn px-btn-gold px-btn-sm sniper-ctrl-btn"
+            title="在山坡防线召唤一批新的丧尸与入侵者巡逻目标"
+          >
+            🎯 召唤巡逻目标
+          </button>
+          <button
+            id="btn-sniper-reload"
+            type="button"
+            class="px-btn px-btn-sm sniper-ctrl-btn"
+            title="立即装填狙击弹匣 (快捷键 R)"
+          >
+            🔄 换弹 <kbd>R</kbd>
+          </button>
+          <button
+            id="btn-sniper-exit"
+            type="button"
+            class="px-btn px-btn-subtle px-btn-sm sniper-ctrl-btn sniper-exit-btn"
+            title="退出狙击镜返回天台 (快捷键 Esc)"
+          >
+            ✕ 退出狙击 <kbd>Esc</kbd>
+          </button>
+        </div>
+        <div class="sniper-controls-hint">
+          左键开火 · 右键/滚轮切倍镜 · 按住 Shift 屏息稳枪 · 爆头秒杀！
         </div>
       </div>
     </div>

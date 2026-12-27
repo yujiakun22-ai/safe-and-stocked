@@ -4,12 +4,14 @@ export type SafeHouseFloor = 'ground' | 'basement';
  * Spatial isolation mode on the hilltop ground estate:
  * - 'yard': player is outside in the Front Yard / South Path / Back Yard; Safe House roof & exterior walls stay closed, indoor rooms culled.
  * - 'interior': player is inside the 1F+2F Safe House; exterior roof lifts/hides and full indoor 1F+2F rooms are revealed.
+ * - 'rooftop': player is up on the walkable flat tactical rooftop deck; exterior shell stays closed & outdoor estate remains live below while indoor rooms are culled.
  */
-export type SafeHouseZone = 'yard' | 'interior';
+export type SafeHouseZone = 'yard' | 'interior' | 'rooftop';
 
 export type RoomId =
   | 'front_yard'
   | 'back_yard'
+  | 'rooftop'
   | 'airlock'
   | 'living_lounge'
   | 'medbay_workshop'
@@ -31,7 +33,7 @@ export interface RoomDef {
   id: RoomId;
   index: number;
   floor: SafeHouseFloor;
-  levelLabel: '庭院' | '1F' | '2F' | 'B1';
+  levelLabel: '庭院' | '1F' | '2F' | 'B1' | '天台';
   elevation: number;
   outdoor?: boolean;
   name: string;
@@ -119,6 +121,22 @@ export const SAFE_HOUSE_ROOMS: RoomDef[] = [
     centerX: 14.0,
     centerZ: 0.4,
     bounds: { minX: 10.1, maxX: 17.9, minZ: -6.0, maxZ: 6.5 },
+  },
+  {
+    id: 'rooftop',
+    index: 11,
+    floor: 'ground',
+    levelLabel: '天台',
+    elevation: 4.08,
+    outdoor: true,
+    name: '山顶安全屋 · 天台',
+    shortName: '天台',
+    icon: '🏔️',
+    glowHex: '#5fa8d3',
+    description: '高空露天战术天台：集合太阳能阵列、高空雨水收集塔、天台玻璃盆栽室与西侧高空狙击阵地！',
+    centerX: -2.0,
+    centerZ: 0.6,
+    bounds: { minX: -9.8, maxX: 9.8, minZ: -5.2, maxZ: 5.2 },
   },
 
   // ==================== GROUND FLOOR INTERIOR (1F + 2F LOFT) ====================
@@ -273,6 +291,10 @@ export function isOutdoorRoom(roomId: RoomId | null | undefined): boolean {
   return roomId === 'front_yard' || roomId === 'back_yard';
 }
 
+export function isRooftopRoom(roomId: RoomId | null | undefined): boolean {
+  return roomId === 'rooftop';
+}
+
 export function getRoomsByFloor(floor: SafeHouseFloor, includeOutdoor = false): RoomDef[] {
   return SAFE_HOUSE_ROOMS.filter(
     (room) => room.floor === floor && (includeOutdoor || !room.outdoor)
@@ -280,11 +302,11 @@ export function getRoomsByFloor(floor: SafeHouseFloor, includeOutdoor = false): 
 }
 
 export function getOutdoorYardRooms(): RoomDef[] {
-  return SAFE_HOUSE_ROOMS.filter((room) => Boolean(room.outdoor));
+  return SAFE_HOUSE_ROOMS.filter((room) => isOutdoorRoom(room.id));
 }
 
 /**
- * Resolves which room or outdoor yard zone on the active SafeHouseFloor contains world coordinate (x, z).
+ * Resolves which room or outdoor yard/rooftop zone on the active SafeHouseFloor contains world coordinate (x, z).
  */
 export function getRoomAtPosition(
   floor: SafeHouseFloor,
@@ -292,6 +314,9 @@ export function getRoomAtPosition(
   z: number,
   zone: SafeHouseZone = 'interior'
 ): RoomId | null {
+  if (floor === 'ground' && zone === 'rooftop') {
+    return 'rooftop';
+  }
   if (floor === 'ground' && zone === 'yard') {
     if (x <= ESTATE_BOUNDS.houseMinX) return 'front_yard';
     if (x >= ESTATE_BOUNDS.houseMaxX) return 'back_yard';

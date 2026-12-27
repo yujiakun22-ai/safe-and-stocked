@@ -185,3 +185,13 @@ export const ARMOR_MAP: Record<ArmorId, ArmorDef> = ARMORS.reduce(
   },
   {} as Record<ArmorId, ArmorDef>
 );
+
+export {
+  SNIPER_AMMO_PACK_COST,
+  SNIPER_AMMO_PACK_COUNT,
+  SNIPER_RIFLES,
+  SNIPER_RIFLE_MAP,
+  SNIPER_RIFLE_TIER,
+  type SniperRifleDef,
+  type SniperRifleId,
+} from './rooftop';

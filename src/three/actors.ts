@@ -459,6 +459,311 @@ export function createToyZombie(): THREE.Group {
 }
 
 /**
+ * Nintendo matte-clay chibi Raider / Scavenger trespasser (~1.25m tall, matching createToyZombie).
+ * Features charcoal tactical jacket, vivid crimson bandana mask, angled cap (or steel-mint
+ * armored helmet + pauldrons when `elite = true`), bulky scavenger backpack, and tilted crowbar.
+ * Exposes animatable limb pivots (`head`, `arm_l`, `arm_r`, `leg_l`, `leg_r`) & `userData.animRefs`.
+ */
+export function createToyRaider(elite = false): THREE.Group {
+  const g = new THREE.Group();
+  g.name = elite ? 'toy_raider_elite' : 'toy_raider';
+
+  const clayMat = (color: number, extra: Partial<THREE.MeshLambertMaterialParameters> = {}) =>
+    new THREE.MeshLambertMaterial({ color, ...extra });
+
+  const skinMat = clayMat(0xf0c7a4);
+  const jacketMat = clayMat(elite ? 0x2c3644 : 0x3b4048);
+  const vestMat = clayMat(elite ? 0x5c968b : 0x555c66);
+  const pantsMat = clayMat(0x2f3846);
+  const bootMat = clayMat(0x473326);
+  const bandanaMat = clayMat(0xd93842);
+  const bandanaDarkMat = clayMat(0xb22833);
+  const packMat = clayMat(0x825a3c);
+  const packStrapMat = clayMat(0x5e4028);
+  const rollMat = clayMat(0xc7b48a);
+  const steelMat = clayMat(0x7c8a99);
+  const steelDarkMat = clayMat(0x485360);
+  const accentMat = clayMat(elite ? 0x76cfb6 : 0xe8b948);
+  const eyeMat = clayMat(0x1b191c);
+  const browMat = clayMat(0x2a221d);
+  const visorMat = clayMat(0xe8a846, { emissive: 0xd17f24, emissiveIntensity: 0.24 });
+
+  // 1. Animatable legs (pivoted at hips y = 0.30, soles rest cleanly at y = 0)
+  const makeLeg = (name: string, sx: number): THREE.Group => {
+    const legPivot = new THREE.Group();
+    legPivot.name = name;
+    legPivot.position.set(sx, 0.3, 0);
+
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.076, 0.14, 4, 8), pantsMat);
+    thigh.position.set(0, -0.11, 0);
+    const boot = new THREE.Mesh(new RoundedBoxGeometry(0.165, 0.135, 0.23, 1, 0.04), bootMat);
+    boot.position.set(0, -0.232, 0.028);
+    legPivot.add(thigh, boot);
+
+    if (elite) {
+      const kneePad = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.085, 0.06, 1, 0.02), accentMat);
+      kneePad.position.set(0, -0.12, 0.075);
+      kneePad.userData.noCastShadow = true;
+      legPivot.add(kneePad);
+    }
+
+    legPivot.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = !o.userData.noCastShadow;
+        o.receiveShadow = true;
+      }
+    });
+    mergeStaticSubtree(legPivot, { convertToLambert: true });
+    legPivot.userData.noMerge = true;
+    return legPivot;
+  };
+
+  const leftLeg = makeLeg('leg_l', -0.14);
+  const rightLeg = makeLeg('leg_r', 0.14);
+  g.add(leftLeg, rightLeg);
+
+  // 2. Static Torso, Tactical Vest, Pauldrons & Bulky Brown Scavenger Backpack (merged on root!)
+  const torso = new THREE.Mesh(new RoundedBoxGeometry(0.44, 0.44, 0.29, 2, 0.08), jacketMat);
+  torso.position.set(0, 0.49, 0);
+  g.add(torso);
+
+  // Chest harness / armored vest plate
+  const chestPlate = new THREE.Mesh(
+    new RoundedBoxGeometry(elite ? 0.41 : 0.36, 0.32, 0.315, 1, 0.04),
+    vestMat
+  );
+  chestPlate.position.set(0, 0.51, 0.008);
+  g.add(chestPlate);
+
+  // Cross-body scavenger strap & belt buckle
+  const belt = new THREE.Mesh(new RoundedBoxGeometry(0.455, 0.08, 0.315, 1, 0.02), packStrapMat);
+  belt.position.set(0, 0.33, 0);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.04), accentMat);
+  buckle.position.set(0, 0.33, 0.155);
+  buckle.userData.noCastShadow = true;
+  g.add(belt, buckle);
+
+  // Crimson collar kerchief fold
+  const neckBand = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.048, 6, 12), bandanaDarkMat);
+  neckBand.rotation.x = Math.PI / 2;
+  neckBand.position.set(0, 0.72, 0.01);
+  g.add(neckBand);
+
+  // Bulky brown scavenger backpack + rolled bedroll + strapped canteen
+  const packMain = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.4, 0.22, 1, 0.05), packMat);
+  packMain.position.set(0, 0.52, -0.23);
+  const packFlap = new THREE.Mesh(new RoundedBoxGeometry(0.37, 0.12, 0.23, 1, 0.03), packStrapMat);
+  packFlap.position.set(0, 0.68, -0.23);
+  const packPocket = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.15, 0.08, 1, 0.02), packStrapMat);
+  packPocket.position.set(0, 0.44, -0.34);
+  packPocket.userData.noCastShadow = true;
+  const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.39, 8), rollMat);
+  bedroll.rotation.z = Math.PI / 2;
+  bedroll.position.set(0, 0.76, -0.23);
+  g.add(packMain, packFlap, packPocket, bedroll);
+
+  // Elite armored steel-mint shoulder pauldrons & chest trim
+  if (elite) {
+    for (const sx of [-0.28, 0.28]) {
+      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), accentMat);
+      pauldron.position.set(sx, 0.65, 0.01);
+      pauldron.rotation.z = sx < 0 ? 0.42 : -0.42;
+      const rim = new THREE.Mesh(new RoundedBoxGeometry(0.18, 0.045, 0.22, 1, 0.015), steelDarkMat);
+      rim.position.set(sx * 1.03, 0.61, 0.01);
+      rim.rotation.z = sx < 0 ? 0.35 : -0.35;
+      g.add(pauldron, rim);
+    }
+  }
+
+  // 3. Animatable Left Arm (bent forward defensively)
+  const leftArm = new THREE.Group();
+  leftArm.name = 'arm_l';
+  leftArm.position.set(-0.27, 0.62, 0.02);
+  const lSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.21, 4, 8), jacketMat);
+  lSleeve.position.set(-0.02, -0.09, 0.09);
+  lSleeve.rotation.set(0.68, 0, 0.24);
+  const lGlove = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), steelDarkMat);
+  lGlove.position.set(-0.04, -0.19, 0.19);
+  lGlove.userData.noCastShadow = true;
+  leftArm.add(lSleeve, lGlove);
+  leftArm.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = !o.userData.noCastShadow;
+      o.receiveShadow = true;
+    }
+  });
+  mergeStaticSubtree(leftArm, { convertToLambert: true });
+  leftArm.userData.noMerge = true;
+  g.add(leftArm);
+
+  // 4. Animatable Right Arm carrying tilted Steel Crowbar / Club
+  const rightArm = new THREE.Group();
+  rightArm.name = 'arm_r';
+  rightArm.position.set(0.27, 0.62, 0.02);
+  const rSleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.21, 4, 8), jacketMat);
+  rSleeve.position.set(0.02, -0.08, 0.11);
+  rSleeve.rotation.set(0.88, 0, -0.18);
+  const rGlove = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), steelDarkMat);
+  rGlove.position.set(0.04, -0.16, 0.22);
+  rGlove.userData.noCastShadow = true;
+
+  // Tilted forged steel crowbar (crimson-tipped hook; elite gets reinforced steel-mint warbar!)
+  const crowbar = new THREE.Group();
+  crowbar.position.set(0.05, -0.14, 0.26);
+  crowbar.rotation.set(0.42, -0.12, -0.22);
+
+  const barShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.026, 0.62, 6), steelMat);
+  barShaft.position.set(0, 0.16, 0);
+  const barGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.18, 6), packStrapMat);
+  barGrip.position.set(0, -0.06, 0);
+  const barHook = new THREE.Mesh(
+    new THREE.TorusGeometry(0.065, 0.022, 6, 8, Math.PI * 1.15),
+    elite ? accentMat : bandanaMat
+  );
+  barHook.position.set(0, 0.47, 0.055);
+  barHook.rotation.y = Math.PI / 2;
+  const barTip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.036, 0.07, 0.055),
+    elite ? accentMat : bandanaMat
+  );
+  barTip.position.set(0, 0.45, 0.12);
+  barTip.rotation.x = 0.5;
+  crowbar.add(barShaft, barGrip, barHook, barTip);
+
+  if (elite) {
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.044, 0.12, 6), steelDarkMat);
+    collar.position.set(0, 0.36, 0);
+    crowbar.add(collar);
+  }
+
+  rightArm.add(rSleeve, rGlove, crowbar);
+  rightArm.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = !o.userData.noCastShadow;
+      o.receiveShadow = true;
+    }
+  });
+  mergeStaticSubtree(rightArm, { convertToLambert: true });
+  rightArm.userData.noMerge = true;
+  g.add(rightArm);
+
+  // 5. Animatable Chibi Head (centered at y = 0.96 matching sniper headshot hitbox!)
+  const headGroup = new THREE.Group();
+  headGroup.name = 'head';
+  headGroup.position.set(0, 0.96, 0);
+
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12), skinMat);
+  cranium.scale.set(1.04, 0.96, 0.97);
+  headGroup.add(cranium);
+
+  // Vivid crimson bandana mask wrapped over lower face + cute knotted rear tails
+  const maskWrap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.305, 0.285, 0.19, 14),
+    bandanaMat
+  );
+  maskWrap.position.set(0, -0.075, 0.02);
+  const maskPeak = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.2, 4), bandanaMat);
+  maskPeak.scale.set(1.15, 1.0, 0.35);
+  maskPeak.rotation.x = Math.PI + 0.12;
+  maskPeak.position.set(0, -0.155, 0.275);
+  maskPeak.userData.noCastShadow = true;
+  const maskKnot = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), bandanaDarkMat);
+  maskKnot.position.set(0, -0.08, -0.3);
+  maskKnot.userData.noCastShadow = true;
+  for (const sx of [-1, 1]) {
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.14, 0.025), bandanaMat);
+    tail.position.set(sx * 0.055, -0.14, -0.34);
+    tail.rotation.set(0.45, 0, sx * 0.28);
+    tail.userData.noCastShadow = true;
+    headGroup.add(tail);
+  }
+  headGroup.add(maskWrap, maskPeak, maskKnot);
+
+  // Mischievous chibi eyes + angled brows right above the crimson bandana
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), eyeMat);
+    eye.position.set(sx * 0.11, 0.045, 0.285);
+    eye.userData.noCastShadow = true;
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.028, 0.03), browMat);
+    brow.position.set(sx * 0.11, 0.105, 0.288);
+    brow.rotation.z = sx < 0 ? -0.24 : 0.24;
+    brow.userData.noCastShadow = true;
+    headGroup.add(eye, brow);
+  }
+
+  // Headgear: angled tactical cap (standard) OR armored steel-mint helmet + goggles (elite)
+  if (elite) {
+    const helmetDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.342, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      accentMat
+    );
+    helmetDome.position.set(0, 0.045, -0.01);
+    const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.335, 0.042, 6, 16), steelDarkMat);
+    helmetRim.rotation.x = Math.PI / 2;
+    helmetRim.position.set(0, 0.095, -0.01);
+    const helmetCrest = new THREE.Mesh(new RoundedBoxGeometry(0.09, 0.09, 0.36, 1, 0.02), steelDarkMat);
+    helmetCrest.position.set(0, 0.37, -0.02);
+    // Amber tactical visor goggles resting on helmet brow
+    const goggleFrame = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.115, 0.11, 1, 0.03), steelDarkMat);
+    goggleFrame.position.set(0, 0.16, 0.28);
+    goggleFrame.rotation.x = -0.18;
+    const goggleLens = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.075, 0.05, 1, 0.02), visorMat);
+    goggleLens.position.set(0, 0.16, 0.325);
+    goggleLens.rotation.x = -0.18;
+    goggleLens.userData.noCastShadow = true;
+    // Mini side radio stub antenna
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.014, 0.22, 5), steelDarkMat);
+    ant.position.set(-0.32, 0.26, -0.04);
+    ant.userData.noCastShadow = true;
+    headGroup.add(helmetDome, helmetRim, helmetCrest, goggleFrame, goggleLens, ant);
+  } else {
+    const capGroup = new THREE.Group();
+    capGroup.position.set(0, 0.075, -0.01);
+    capGroup.rotation.set(-0.08, 0.12, -0.08); // jaunty angled tactical cap!
+    const capDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.33, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      steelDarkMat
+    );
+    const capBrim = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.036, 0.24, 1, 0.015), jacketMat);
+    capBrim.position.set(0, 0.035, 0.3);
+    capBrim.rotation.x = 0.12;
+    const capPatch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.03), accentMat);
+    capPatch.position.set(0, 0.14, 0.3);
+    capPatch.userData.noCastShadow = true;
+    capGroup.add(capDome, capBrim, capPatch);
+    headGroup.add(capGroup);
+  }
+
+  headGroup.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = !o.userData.noCastShadow;
+      o.receiveShadow = true;
+    }
+  });
+  mergeStaticSubtree(headGroup, { convertToLambert: true });
+  headGroup.userData.noMerge = true;
+  g.add(headGroup);
+
+  // Set shadows on static root meshes and merge torso/backpack/pauldrons into tight Lambert batches
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh && !o.userData.noMerge) {
+      o.castShadow = !o.userData.noCastShadow;
+      o.receiveShadow = true;
+    }
+  });
+  mergeStaticSubtree(g, { convertToLambert: true });
+
+  g.userData.animRefs = {
+    head: headGroup,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+  };
+  return g;
+}
+
+/**
  * Cozy central living mat + cushions + low wooden table + glowing bubbling 3D hotpot!
  */
 export function createHotpotTableSet(_withLight = false): { group: THREE.Group; potGlow: THREE.PointLight | null } {
