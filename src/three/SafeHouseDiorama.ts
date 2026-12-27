@@ -64,6 +64,8 @@ export interface WorldLabelDef {
   text: string;
   className?: string;
   clickable?: boolean;
+  priority?: number; // 0..100 (90-100 urgent bite/ripe/cableway/feast/clue; 65-85 nearby interact; 20-55 static landmark)
+  compactText?: string; // shorter crisp label used automatically in Overview mode for lower-priority chips
 }
 
 export interface InteractiveTarget {
@@ -295,6 +297,8 @@ export class SafeHouseDiorama {
   private catTail: THREE.Object3D | null = null;
   private catMeshes: THREE.Mesh[] = [];
   private catOutdoors = false;
+  private catJoyTimer = 0;
+  private catJoyDuration = 2.2;
   private dogGroup!: THREE.Group;
   private dogHead: THREE.Object3D | null = null;
   private dogTail: THREE.Object3D | null = null;
@@ -362,6 +366,7 @@ export class SafeHouseDiorama {
   private readonly tmpCatDesiredPos = new THREE.Vector3();
   private hotpotSteamTimer = 0;
   private bathSteamTimer = 0;
+  private hotpotBounce = 0;
   private greenhouseBounce = 0;
   private workshopBounce = 0;
   private spaBounce = 0;
@@ -887,6 +892,12 @@ export class SafeHouseDiorama {
     this.fenceZapClock = 0;
     this.dogJoyTimer = 0;
     this.dogJoyDuration = 0.9;
+    this.catJoyTimer = 0;
+    this.catJoyDuration = 2.2;
+    this.hotpotBounce = 0;
+    if (this.hotpotGroup) {
+      this.hotpotGroup.scale.set(1, 1, 1);
+    }
     this.b1FlushAnimTimer = 0;
     this.dogPatrolClock = 0;
     this.dogGuardHopClock = 0;
@@ -948,6 +959,11 @@ export class SafeHouseDiorama {
 
   private resetHiddenIndoorAnimations(): void {
     this.clearSteamPuffs();
+    this.catJoyTimer = 0;
+    if (this.hotpotBounce > 0) {
+      this.hotpotBounce = 0;
+      this.hotpotGroup?.scale.set(1, 1, 1);
+    }
     for (const c3d of this.containers3D.values()) {
       if (c3d.floor === 'ground' && c3d.bouncePhase > 0) {
         c3d.bouncePhase = 0;
@@ -4071,7 +4087,6 @@ export class SafeHouseDiorama {
       sfx.playFishBite();
       this.yardsCtrl.setFishingVisual('bite');
       this.emitFishingState();
-      this.onFloatMsg(new THREE.Vector3(14.35, 2.22, -2.05), '🐟 咬钩啦！按 [E] / 点击收杆！', '#ffe45e');
     } else if (this.fishingPhase === 'bite' && this.fishingTimer <= 0) {
       this.fishingPhase = 'idle';
       this.fishingTimer = 0;
@@ -4335,30 +4350,104 @@ export class SafeHouseDiorama {
   }
 
   public performOneClickStockAll(targetContainerId?: string): void {
-    if (gameStore.getCartCount() <= 0) {
-      if (gameStore.getState().porchBoxes.length > 0 && !targetContainerId) {
-        this.unboxPorchCrate();
-        return;
-      }
-      gameStore.notifyToast('推车是空的！点击 1F 气闸装甲门去商业街（超市/药房/五金店）扫货，或按 P 手机网购吧');
-      return;
-    }
-
     const prevTiers = new Map<string, number>();
+    const prevWasFull = new Map<string, boolean>();
     for (const c of SAFE_HOUSE_CONTAINERS) {
       prevTiers.set(c.id, gameStore.getContainerFillTier(c.id));
+      prevWasFull.set(c.id, gameStore.getContainerCount(c.id) >= c.capacity);
     }
 
-    const transfers = gameStore.stockFromCart(targetContainerId);
-    if (transfers.length === 0) {
-      gameStore.notifyToast('对应专类货架已完全塞满爆仓！点击货架欣赏 3D 发光特写橱窗吧');
+    // Targeted E-key stocking right in front of a specific shelf/freezer stays scoped to that container
+    if (targetContainerId) {
+      if (gameStore.getCartCount() <= 0) {
+        gameStore.notifyToast('推车是空的！去商业街扫货或按 [P] 手机网购吧');
+        return;
+      }
+      const transfers = gameStore.stockFromCart(targetContainerId);
+      if (transfers.length === 0) {
+        gameStore.notifyToast('对应专类货架已完全塞满爆仓！点击货架欣赏 3D 发光特写橱窗吧');
+        return;
+      }
+      const origin = this.cartCtrl.group.position.clone().add(new THREE.Vector3(0, 0.72, 0));
+      this.launchFlying3DItems(origin, transfers, prevTiers, { staggerSec: 0.045, prevWasFull });
+      const totalMoved = transfers.reduce((s, t) => s + t.count, 0);
+      gameStore.notifyToast(`✨ 一键归位 ${totalMoved} 件 3D 物资！`);
       return;
     }
 
-    const origin = this.cartCtrl.group.position.clone().add(new THREE.Vector3(0, 0.72, 0));
-    this.launchFlying3DItems(origin, transfers, prevTiers);
-    const totalMoved = transfers.reduce((s, t) => s + t.count, 0);
-    gameStore.notifyToast(`✨ 一键归位 ${totalMoved} 件 3D 物资！地上与 B1 地下战备库货架肉眼可见变满啦`);
+    // Unified R-key cascading sweep: Cart + Hilltop Cableway Crates + 1F Porch Delivery Boxes in ONE burst!
+    const cartBefore = gameStore.getCartCount();
+    const cwBefore = gameStore.getCablewayStatus().boxesCount;
+    const porchBefore = gameStore.getState().porchBoxes.length;
+    if (cartBefore <= 0 && cwBefore <= 0 && porchBefore <= 0) {
+      gameStore.notifyToast('推车、索道卸货台与玄关快递区都是空的！点击装甲门下山进镇扫货，或按 [P] 手机网购吧');
+      return;
+    }
+
+    const res = gameStore.stockAllUnified();
+    if (res.moved <= 0) {
+      gameStore.notifyToast(res.message || '对应专类货架已完全塞满爆仓！点击货架整理或享用物资吧');
+      return;
+    }
+
+    if (res.cablewayMoved > 0 || res.porchMoved > 0) {
+      sfx.playUnbox();
+    }
+
+    // Immediately sync cleared porch parcels, cableway crates & filled shelves in 3D!
+    this.syncWithStore();
+    if (res.cablewayMoved > 0) {
+      gameEvents.emit('cableway-unboxed', { moved: res.cablewayMoved, overflow: res.overflow });
+    }
+
+    if (res.transfers.length > 0) {
+      const cartOrigin = this.cartCtrl.group.position.clone().add(new THREE.Vector3(0, 0.72, 0));
+      const cablewayOrigin =
+        this.activeFloor === 'ground' && this.activeZone === 'yard'
+          ? new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 0.78, CABLEWAY_HILLTOP_POS.z)
+          : this.activeFloor === 'basement'
+            ? this.basementElevatorPos.clone().add(new THREE.Vector3(0, 1.15, 0))
+            : this.doorAnchorPos.clone().add(new THREE.Vector3(0.65, 1.05, 0));
+      const porchOrigin =
+        this.activeFloor === 'ground' && this.activeZone === 'interior'
+          ? this.porchBayPos.clone().add(new THREE.Vector3(0, 0.78, 0))
+          : this.activeFloor === 'basement'
+            ? this.basementElevatorPos.clone().add(new THREE.Vector3(0, 1.15, 0))
+            : new THREE.Vector3(ESTATE_BOUNDS.frontDoorX, 1.1, ESTATE_BOUNDS.frontDoorZ);
+
+      const originsPerTransfer: THREE.Vector3[] = [];
+      let running = 0;
+      const cwBoundary = res.cartMoved + res.cablewayMoved;
+      for (const tr of res.transfers) {
+        if (running < res.cartMoved) {
+          originsPerTransfer.push(cartOrigin);
+        } else if (running < cwBoundary) {
+          originsPerTransfer.push(cablewayOrigin);
+        } else {
+          originsPerTransfer.push(porchOrigin);
+        }
+        running += tr.count;
+      }
+
+      this.launchFlying3DItems(cartOrigin, res.transfers, prevTiers, {
+        staggerSec: 0.045,
+        prevWasFull,
+        originsPerTransfer,
+      });
+    }
+
+    const srcParts: string[] = [];
+    if (res.cartMoved > 0) srcParts.push(`推车 ${res.cartMoved}`);
+    if (res.cablewayMoved > 0) srcParts.push(`索道 ${res.cablewayMoved}`);
+    if (res.porchMoved > 0) srcParts.push(`快递 ${res.porchMoved}`);
+    const summaryLabel =
+      srcParts.length > 0
+        ? `✨ 一键归仓 +${res.moved}（${srcParts.join(' + ')}）`
+        : `✨ 一键归仓 +${res.moved} 件物资！`;
+    this.onFloatMsg(this.playerGroup.position.clone().add(new THREE.Vector3(0, 1.9, 0)), summaryLabel, '#ffe882');
+    gameStore.notifyToast(
+      res.message || `✨ 一键归位 ${res.moved} 件 3D 物资！地上与 B1 地下战备库货架肉眼可见变满啦`
+    );
   }
 
   private unboxPorchCrate(boxId?: string): void {
@@ -4382,11 +4471,20 @@ export class SafeHouseDiorama {
   private launchFlying3DItems(
     origin: THREE.Vector3,
     transfers: StockTransfer[],
-    prevTiers?: Map<string, number>
+    prevTiers?: Map<string, number>,
+    options?: {
+      staggerSec?: number;
+      prevWasFull?: Map<string, boolean>;
+      originsPerTransfer?: THREE.Vector3[];
+    }
   ): void {
     let chimePlayed = false;
     let crossFloorBannerShown = false;
     let popCounter = 0;
+    let visualSlot = 0;
+
+    const staggerSec = options?.staggerSec ?? 0.045;
+    const maxPerTransfer = transfers.length > 12 ? 1 : transfers.length > 6 ? 2 : 3;
 
     const launchFloor = this.activeFloor;
     const launchInYard = launchFloor === 'ground' && this.activeZone === 'yard';
@@ -4408,6 +4506,7 @@ export class SafeHouseDiorama {
       const containerDef = CONTAINER_MAP[tr.targetContainerId];
       if (!target || !containerDef) return;
 
+      const transferOrigin = options?.originsPerTransfer?.[idx] ?? origin;
       const targetFloor = ROOM_MAP[containerDef.roomId]?.floor ?? target.floor;
       const isSameFloor = targetFloor === launchFloor;
       const end = launchInYard
@@ -4416,24 +4515,25 @@ export class SafeHouseDiorama {
           ? target.basePos.clone().add(new THREE.Vector3(0, 1.35, 0))
           : elevatorShaftPos.clone();
 
-      const dist = origin.distanceTo(end);
+      const dist = transferOrigin.distanceTo(end);
       const duration = THREE.MathUtils.clamp(0.42 + dist * 0.024, 0.44, 0.82);
       const arcHeight = THREE.MathUtils.clamp(2.0 + dist * 0.14, 2.1, 4.0);
 
-      const countVisual = Math.min(tr.count, 3);
+      const transferStartSlot = visualSlot;
+      const countVisual = Math.min(tr.count, maxPerTransfer);
       for (let k = 0; k < countVisual; k++) {
         const mesh = createItemModel(tr.itemId);
         mesh.scale.setScalar(0.75);
-        mesh.position.copy(origin);
+        mesh.position.copy(transferOrigin);
         mesh.visible = false;
         hostGroup.add(mesh);
 
         this.flyingItems.push({
           mesh,
           hostGroup,
-          start: origin.clone(),
+          start: transferOrigin.clone(),
           end: end.clone(),
-          delay: idx * 0.08 + k * 0.055,
+          delay: visualSlot * staggerSec,
           elapsed: 0,
           duration,
           arcHeight,
@@ -4442,7 +4542,16 @@ export class SafeHouseDiorama {
           started: false,
           popIndex: popCounter++,
         });
+        visualSlot++;
       }
+
+      const newlyFull =
+        (Boolean(options?.prevWasFull) &&
+          !options!.prevWasFull!.get(tr.targetContainerId) &&
+          gameStore.getContainerCount(tr.targetContainerId) >= containerDef.capacity) ||
+        (Boolean(prevTiers) &&
+          (prevTiers!.get(tr.targetContainerId) ?? 0) < 3 &&
+          gameStore.getContainerFillTier(tr.targetContainerId) >= 3);
 
       const timerId = window.setTimeout(() => {
         this.pendingTimers.delete(timerId);
@@ -4457,11 +4566,22 @@ export class SafeHouseDiorama {
               '#ffe699'
             );
           }
-          this.onFloatMsg(
-            yardDoorTargetPos.clone().add(new THREE.Vector3(0, 0.95 + (idx % 3) * 0.28, 0)),
-            `+${tr.count} ${item.name}`,
-            '#ffea94'
-          );
+          if (idx < 6) {
+            this.onFloatMsg(
+              yardDoorTargetPos.clone().add(new THREE.Vector3(0, 0.95 + (idx % 3) * 0.28, 0)),
+              `+${tr.count} ${item.name}`,
+              '#ffea94'
+            );
+          }
+          if (newlyFull && !chimePlayed) {
+            chimePlayed = true;
+            sfx.playFullChime();
+            this.onFloatMsg(
+              yardDoorTargetPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
+              `★ ${containerDef.shortName}满溢爆仓！`,
+              '#8effb2'
+            );
+          }
         } else if (isSameFloor) {
           this.onFloatMsg(
             target.basePos.clone().add(new THREE.Vector3(0, 2.55, 0)),
@@ -4469,8 +4589,7 @@ export class SafeHouseDiorama {
             '#ffea94'
           );
 
-          const newTier = gameStore.getContainerFillTier(tr.targetContainerId);
-          if (prevTiers && (prevTiers.get(tr.targetContainerId) ?? 0) < 3 && newTier >= 3 && !chimePlayed) {
+          if (newlyFull && !chimePlayed) {
             chimePlayed = true;
             sfx.playFullChime();
             this.onFloatMsg(target.basePos.clone().add(new THREE.Vector3(0, 3.05, 0)), '★ 满溢爆仓！', '#8effb2');
@@ -4484,13 +4603,24 @@ export class SafeHouseDiorama {
               '#7eeeff'
             );
           }
-          this.onFloatMsg(
-            elevatorShaftPos.clone().add(new THREE.Vector3(0, 1.05 + (idx % 3) * 0.25, 0)),
-            `+${tr.count} ${item.name}`,
-            '#ffea94'
-          );
+          if (idx < 6) {
+            this.onFloatMsg(
+              elevatorShaftPos.clone().add(new THREE.Vector3(0, 1.05 + (idx % 3) * 0.25, 0)),
+              `+${tr.count} ${item.name}`,
+              '#ffea94'
+            );
+          }
+          if (newlyFull && !chimePlayed) {
+            chimePlayed = true;
+            sfx.playFullChime();
+            this.onFloatMsg(
+              elevatorShaftPos.clone().add(new THREE.Vector3(0, 2.1, 0)),
+              `★ ${containerDef.shortName}满溢爆仓！`,
+              '#8effb2'
+            );
+          }
         }
-      }, Math.round(idx * 80 + duration * 820));
+      }, Math.round((transferStartSlot * staggerSec + duration * 0.85) * 1000));
       this.pendingTimers.add(timerId);
     });
   }
@@ -4498,17 +4628,68 @@ export class SafeHouseDiorama {
   private triggerHotpot(): void {
     const res = gameStore.enjoyHotpot();
     if (res.ok) {
-      sfx.playHotpot();
-      const activeDisaster = gameStore.getState().weather.activeDisaster;
-      const label =
-        activeDisaster === 'blizzard'
-          ? `❄️ 暴雪火锅翻倍！+${res.moodGain}%`
-          : `🍲 火锅真香 +${res.moodGain}%`;
-      this.onFloatMsg(
-        this.hotpotGroup.position.clone().add(new THREE.Vector3(0, 1.65, 0)),
-        label,
-        activeDisaster === 'blizzard' ? '#9ceeff' : '#ffd670'
-      );
+      const feastTier = res.feastTier ?? 0;
+      const moodGain = res.moodGain ?? 0;
+      this.hotpotBounce = 1.0;
+
+      if (feastTier >= 1) {
+        const tier: 1 | 2 = feastTier === 2 ? 2 : 1;
+        sfx.playFeastFanfare(tier);
+        const feastLabel =
+          res.buffLabel ?? (tier === 2 ? '🌟 山珍盛宴远征 Buff' : '🍲 农家火锅远征 Buff');
+        gameEvents.emit('estate-feast', {
+          tier,
+          label: feastLabel,
+          moodGain,
+        });
+
+        // Synchronized Orange Cat excited hop/spin + Guard Dog 「阿柴」 celebration!
+        this.catJoyDuration = tier === 2 ? 2.6 : 2.1;
+        this.catJoyTimer = this.catJoyDuration;
+        this.dogJoyDuration = 2.4;
+        this.dogJoyTimer = 2.4;
+
+        // Extra celebratory golden rising steam puffs over the hotpot table (0 new PointLights!)
+        const puffCount = tier === 2 ? 14 : 9;
+        for (let i = 0; i < puffCount; i++) {
+          this.spawnSteamPuff(
+            this.hotpotAnchorPos.x + (Math.random() - 0.5) * 0.78,
+            0.88 + Math.random() * 0.34,
+            this.hotpotAnchorPos.z + (Math.random() - 0.5) * 0.78,
+            i % 3 === 0 ? 0xffd24d : i % 3 === 1 ? 0xffe88a : 0xffb357,
+            0.72,
+            0.85 + Math.random() * 0.55,
+            1.55 + Math.random() * 0.55
+          );
+        }
+
+        const headline =
+          tier === 2
+            ? '🌟 庄园山珍全席盛宴！次日远征大增益！'
+            : '🍲 丰盛农家火锅盛宴！次日远征增益生效！';
+        this.onFloatMsg(
+          this.hotpotGroup.position.clone().add(new THREE.Vector3(0, 1.75, 0)),
+          headline,
+          '#ffe666'
+        );
+        this.onFloatMsg(
+          this.catGroup.position.clone().add(new THREE.Vector3(0, 1.28, 0)),
+          `🐾 橘猫&阿柴欢呼！幸福度 +${moodGain}%`,
+          '#ffcf82'
+        );
+      } else {
+        sfx.playHotpot();
+        const activeDisaster = gameStore.getState().weather.activeDisaster;
+        const label =
+          activeDisaster === 'blizzard'
+            ? `❄️ 暴雪火锅翻倍！+${moodGain}%`
+            : `🍲 火锅真香 +${moodGain}%`;
+        this.onFloatMsg(
+          this.hotpotGroup.position.clone().add(new THREE.Vector3(0, 1.65, 0)),
+          label,
+          activeDisaster === 'blizzard' ? '#9ceeff' : '#ffd670'
+        );
+      }
     }
     gameStore.notifyToast(res.msg);
   }
@@ -4723,6 +4904,9 @@ export class SafeHouseDiorama {
         case 'porch':
           this.unboxPorchCrate();
           return true;
+        case 'hotpot':
+          this.triggerHotpot();
+          return true;
         case 'greenhouse':
           this.triggerHarvestGreenhouse();
           return true;
@@ -4748,8 +4932,9 @@ export class SafeHouseDiorama {
   public getWorldLabels(): WorldLabelDef[] {
     const labels: WorldLabelDef[] = [];
     const state = gameStore.getState();
+    const p = this.playerGroup.position;
 
-    // Outdoor Yard Mode: expose ONLY clean outdoor hilltop estate chips!
+    // Outdoor Yard Mode: expose ONLY clean outdoor hilltop estate chips with smart priorities & compact Overview texts!
     if (this.activeFloor === 'ground' && this.activeZone === 'yard') {
       if (this.decorRenderer.isDecorMode()) {
         return this.decorRenderer.getWorldLabels('ground', 'yard');
@@ -4759,24 +4944,30 @@ export class SafeHouseDiorama {
         id: 'lbl_hilltop_gate',
         position: new THREE.Vector3(-18.05, 3.45, 2.9),
         text: isApoc ? '⚠️ 下山零元购 [E]' : '⛰️ 下山进镇 [E]',
+        compactText: isApoc ? '⚠️ 零元购' : '⛰️ 下山进镇',
         className: isApoc ? 'chip-apoc' : 'chip-door',
         clickable: true,
+        priority: 82,
       });
 
       labels.push({
         id: 'lbl_front_door',
         position: new THREE.Vector3(-10.2, 3.35, 2.9),
         text: '🚪 进入安全屋 [E]',
+        compactText: '🚪 进屋',
         className: 'chip-door',
         clickable: true,
+        priority: 80,
       });
 
       labels.push({
         id: 'lbl_back_door',
         position: new THREE.Vector3(10.2, 3.1, 0.55),
         text: '🚪 后门进屋 [E]',
+        compactText: '🚪 后门',
         className: 'chip-ice',
         clickable: true,
+        priority: 76,
       });
 
       const farmSummary = gameStore.getFarmSummary();
@@ -4786,14 +4977,22 @@ export class SafeHouseDiorama {
           : farmSummary.dryCount > 0
             ? `💧 前院菜地 · ${farmSummary.dryCount}块待浇水`
             : `🌻 前院菜地 (${farmSummary.plantedCount}/6)`;
+      const farmCompactText =
+        farmSummary.ripeCount > 0
+          ? `🧺 菜地·${farmSummary.ripeCount}熟`
+          : farmSummary.dryCount > 0
+            ? `💧 菜地·待浇${farmSummary.dryCount}`
+            : `🌻 菜地 ${farmSummary.plantedCount}/6`;
       const farmLabelClass =
         farmSummary.ripeCount > 0 ? 'chip-full' : farmSummary.dryCount > 0 ? 'chip-ice' : undefined;
       labels.push({
         id: 'lbl_front_farm',
         position: new THREE.Vector3(-14.0, state.farmCanopyClosed ? 1.88 : 1.5, -2.75),
         text: farmLabelText,
+        compactText: farmCompactText,
         className: farmLabelClass,
         clickable: true,
+        priority: farmSummary.ripeCount > 0 ? 91 : farmSummary.dryCount > 0 ? 72 : 50,
       });
 
       const cwStatus = gameStore.getCablewayStatus();
@@ -4802,18 +5001,22 @@ export class SafeHouseDiorama {
           id: 'lbl_cableway_landing',
           position: new THREE.Vector3(CABLEWAY_HILLTOP_POS.x, 1.55, CABLEWAY_HILLTOP_POS.z),
           text: `🚡 索道到货 ×${cwStatus.boxesCount}箱 [E/点]`,
+          compactText: `🚡 索道×${cwStatus.boxesCount}箱`,
           className: 'chip-door',
           clickable: true,
+          priority: 96,
         });
       }
 
-      if (!state.watchtowerClueScannedToday && state.cameraMode === 'follow' && this.playerGroup.position.x < 2) {
+      if (!state.watchtowerClueScannedToday && state.cameraMode === 'follow' && p.x < 2) {
         labels.push({
           id: 'lbl_watchtower',
           position: new THREE.Vector3(-17.85, 2.15, -2.2),
           text: '🔭 哨塔瞭望寻宝 [E]',
+          compactText: '🔭 哨塔寻宝',
           className: 'chip-door',
           clickable: true,
+          priority: 86,
         });
       }
 
@@ -4827,6 +5030,13 @@ export class SafeHouseDiorama {
           : !state.dogFedToday
             ? '🦴 阿柴 [喂食护门]'
             : '🛡️ 阿柴守护中';
+      const dogCompactText = !state.dogPettedToday
+        ? '🐕 阿柴·摸头'
+        : canFeedDogFreshFish
+          ? '🐟 阿柴寻宝'
+          : !state.dogFedToday
+            ? '🦴 阿柴·喂食'
+            : '🛡️ 阿柴';
       const dogLabelClass = !state.dogPettedToday
         ? 'chip-door'
         : canFeedDogFreshFish || !state.dogFedToday
@@ -4836,8 +5046,10 @@ export class SafeHouseDiorama {
         id: 'lbl_guard_dog',
         position: new THREE.Vector3(dogPos.x, dogPos.y + 1.18, dogPos.z),
         text: dogLabelText,
+        compactText: dogCompactText,
         className: dogLabelClass,
         clickable: true,
+        priority: canFeedDogFreshFish ? 84 : !state.dogPettedToday || !state.dogFedToday ? 68 : 40,
       });
 
       if (this.catOutdoors) {
@@ -4846,19 +5058,35 @@ export class SafeHouseDiorama {
           id: 'lbl_cat',
           position: new THREE.Vector3(catPos.x, catPos.y + 1.05, catPos.z),
           text: '🐱 晒太阳的小橘猫 [E]',
+          compactText: '🐱 橘猫',
           className: state.pettedToday ? undefined : 'chip-door',
           clickable: true,
+          priority: state.pettedToday ? 36 : 64,
         });
       }
 
       const pondRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
       const pondChipText =
         this.fishingPhase === 'bite'
-          ? '🐟 咬钩啦！点击/[E]收杆！'
+          ? '🎣 咬钩！按[E]/点池塘提竿！'
           : this.fishingPhase === 'waiting'
             ? '🎣 等待咬钩中...'
             : `🎣 山泉池塘钓鱼 (${pondRemaining}/${POND_DAILY_LIMIT})`;
+      const pondCompactText =
+        this.fishingPhase === 'bite'
+          ? '🎣 咬钩提竿!'
+          : this.fishingPhase === 'waiting'
+            ? '🎣 候鱼...'
+            : `🎣 钓鱼 ${pondRemaining}/${POND_DAILY_LIMIT}`;
       const pondChipClass = this.fishingPhase === 'bite' ? 'chip-door' : 'chip-ice';
+      const pondPriority =
+        this.fishingPhase === 'bite'
+          ? 100
+          : this.fishingPhase === 'waiting'
+            ? 92
+            : pondRemaining > 0
+              ? 60
+              : 34;
       labels.push({
         id: 'lbl_back_pond',
         position:
@@ -4866,27 +5094,36 @@ export class SafeHouseDiorama {
             ? new THREE.Vector3(14.35, 1.56, -2.05)
             : new THREE.Vector3(14.6, 1.38, -2.2),
         text: pondChipText,
+        compactText: pondCompactText,
         className: pondChipClass,
         clickable: true,
+        priority: pondPriority,
       });
 
-      // Keep world labels clean: show Drift label ONLY when active, Sluice label when unmaintained/closed or near Back Yard!
-      if (springStatus.driftKind !== null && !springStatus.driftClaimedToday) {
+      // Deduplicate during active fishing bite: suppress drift chip while biting so ONLY ONE urgent pond chip shows!
+      if (this.fishingPhase !== 'bite' && springStatus.driftKind !== null && !springStatus.driftClaimedToday) {
         labels.push({
           id: 'lbl_pond_drift',
           position: new THREE.Vector3(15.15, 1.02, -1.65),
           text: '🍾 打捞瀑布漂流物 [E]',
+          compactText: '🍾 漂流物',
           className: 'chip-door',
           clickable: true,
+          priority: 94,
         });
       }
 
-      if (!springStatus.sluiceOpen || !springStatus.maintainedToday || this.playerGroup.position.x >= 9.2) {
+      if (!springStatus.sluiceOpen || !springStatus.maintainedToday || p.x >= 9.2) {
         const sluiceText = !springStatus.sluiceOpen
           ? '🚰 山泉闸轮 [开闸]'
           : !springStatus.maintainedToday
             ? '💧 山泉闸轮 [疏通]'
             : '💧 山泉活水 · 满压';
+        const sluiceCompact = !springStatus.sluiceOpen
+          ? '🚰 开闸'
+          : !springStatus.maintainedToday
+            ? '💧 疏通闸轮'
+            : '💧 活水满压';
         const sluiceClass = !springStatus.sluiceOpen
           ? 'chip-door'
           : !springStatus.maintainedToday
@@ -4896,8 +5133,10 @@ export class SafeHouseDiorama {
           id: 'lbl_spring_sluice',
           position: new THREE.Vector3(15.3, 1.12, -4.82),
           text: sluiceText,
+          compactText: sluiceCompact,
           className: sluiceClass,
           clickable: true,
+          priority: !springStatus.sluiceOpen ? 88 : !springStatus.maintainedToday ? 74 : 42,
         });
       }
 
@@ -4910,14 +5149,22 @@ export class SafeHouseDiorama {
             : gardenSum.dryCount > 0
               ? `💧 园林盆栽 · 待浇水 ${gardenSum.dryCount}`
               : `🌸 园林盆栽 (${gardenSum.plantedCount}/6)`;
+      const gardenCompactText =
+        gardenSum.dryCount > 0
+          ? `💧 园林·待浇${gardenSum.dryCount}`
+          : gardenSum.bloomingCount > 0
+            ? `🌸 园林 +${gardenSum.cozyBonus}温`
+            : `🌸 园林 ${gardenSum.plantedCount}/6`;
       const gardenChipClass =
         gardenSum.bloomingCount > 0 ? 'chip-full' : gardenSum.dryCount > 0 ? 'chip-ice' : 'chip-full';
       labels.push({
         id: 'lbl_back_garden',
         position: new THREE.Vector3(15.0, 1.55, 3.35),
         text: gardenChipText,
+        compactText: gardenCompactText,
         className: gardenChipClass,
         clickable: true,
+        priority: gardenSum.dryCount > 0 ? 66 : gardenSum.bloomingCount > 0 ? 54 : 44,
       });
 
       return labels;
@@ -4946,10 +5193,15 @@ export class SafeHouseDiorama {
                   ? 2.38
                   : 2.55;
       const medScrapeTag = id === 'med_1' && state.scraped ? ' 🩹可疗伤' : '';
+      const nearContainer = p.distanceTo(c3d.basePos) < 3.4;
+      const baseContainerPriority = this.activeFloor === 'basement' ? 66 : 54;
+      const containerPriority =
+        id === 'med_1' && state.scraped ? 95 : nearContainer ? Math.max(baseContainerPriority, 78) : baseContainerPriority;
       labels.push({
         id: `lbl_${id}`,
         position: c3d.basePos.clone().add(new THREE.Vector3(0, topY, 0)),
         text: `${c3d.def.shortName} ${used}/${c3d.def.capacity}${medScrapeTag}`,
+        compactText: `${c3d.def.shortName} ${used}/${c3d.def.capacity}`,
         className:
           id === 'med_1' && state.scraped
             ? 'chip-door'
@@ -4959,32 +5211,66 @@ export class SafeHouseDiorama {
                 ? 'chip-ice'
                 : undefined,
         clickable: true,
+        priority: containerPriority,
       });
     }
 
     if (this.activeFloor === 'ground') {
+      const pantryStatus = gameStore.getEstatePantryStatus();
+      const feastReady = pantryStatus.uniqueTypes >= 2 && !state.hotpotToday;
+      const hotpotText =
+        pantryStatus.uniqueTypes >= 3 && !state.hotpotToday
+          ? '🌟 庄园盛宴火锅 [E]'
+          : pantryStatus.uniqueTypes >= 2 && !state.hotpotToday
+            ? '🍲 农家火锅 [E]'
+            : state.hotpotToday
+              ? '🍲 今日已享火锅'
+              : '🍲 暖光火锅 [E]';
+      const hotpotCompact =
+        pantryStatus.uniqueTypes >= 3 && !state.hotpotToday
+          ? '🌟 庄园盛宴'
+          : pantryStatus.uniqueTypes >= 2 && !state.hotpotToday
+            ? '🍲 农家火锅'
+            : '🍲 火锅';
+      const nearHotpot = p.distanceTo(this.hotpotAnchorPos) < 2.8;
+      labels.push({
+        id: 'lbl_hotpot',
+        position: new THREE.Vector3(this.hotpotAnchorPos.x, 1.55, this.hotpotAnchorPos.z),
+        text: hotpotText,
+        compactText: hotpotCompact,
+        className: feastReady ? 'chip-full' : state.hotpotToday ? undefined : 'chip-door',
+        clickable: true,
+        priority: feastReady ? 88 : state.hotpotToday ? 42 : nearHotpot ? 78 : 58,
+      });
+
       labels.push({
         id: 'lbl_door',
         position: new THREE.Vector3(-10.1, 3.2, 2.9),
         text: '🚪 走出前院 [E]',
+        compactText: '🚪 前院',
         className: 'chip-door',
         clickable: true,
+        priority: 82,
       });
 
       labels.push({
         id: 'lbl_back_door',
         position: new THREE.Vector3(10.1, 2.95, 0.55),
         text: '🎋 走出后院 [E]',
+        compactText: '🎋 后院',
         className: 'chip-ice',
         clickable: true,
+        priority: 74,
       });
 
       labels.push({
         id: 'lbl_peephole',
         position: new THREE.Vector3(-8.35, 2.1, 0.65),
         text: state.peepholeUsedToday ? '👁️ 猫眼已巡' : '👁️ 防盗猫眼',
+        compactText: '👁️ 猫眼',
         className: state.peepholeUsedToday ? undefined : 'chip-ice',
         clickable: true,
+        priority: state.peepholeUsedToday ? 30 : 70,
       });
 
       if (state.porchBoxes.length > 0) {
@@ -4992,7 +5278,10 @@ export class SafeHouseDiorama {
           id: 'lbl_porch',
           position: new THREE.Vector3(this.porchBayPos.x, 1.55, this.porchBayPos.z),
           text: `📦 待拆快递 ×${state.porchBoxes.length}`,
+          compactText: `📦 快递×${state.porchBoxes.length}`,
+          className: 'chip-door',
           clickable: true,
+          priority: 94,
         });
       }
 
@@ -5000,48 +5289,60 @@ export class SafeHouseDiorama {
         id: 'lbl_greenhouse',
         position: new THREE.Vector3(5.35, this.loftElevation + 2.75, -4.35),
         text: state.harvestedToday ? '🌱 今日已采摘' : '🌱 2F 采摘鲜蔬',
+        compactText: state.harvestedToday ? '🌱 温室' : '🌱 2F采摘',
         className: state.harvestedToday ? undefined : 'chip-full',
         clickable: true,
+        priority: state.harvestedToday ? 35 : 86,
       });
 
       labels.push({
         id: 'lbl_workbench',
         position: new THREE.Vector3(-5.45, 1.8, -2.95),
         text: state.cartUpgradeLevel < 2 ? '🔧 扩容工作台' : '🔧 改装闹钟',
+        compactText: state.cartUpgradeLevel < 2 ? '🔧 工作台' : '🔧 工坊',
         className: state.cartUpgradeLevel < 2 ? 'chip-full' : undefined,
         clickable: true,
+        priority: state.cartUpgradeLevel < 2 ? 66 : 44,
       });
 
       labels.push({
         id: 'lbl_radio',
         position: new THREE.Vector3(-4.15, 2.38, -3.55),
         text: state.radioUsedToday ? '📻 电台已听' : '📻 末日电台',
+        compactText: '📻 电台',
         className: state.radioUsedToday ? undefined : 'chip-full',
         clickable: true,
+        priority: state.radioUsedToday ? 32 : 72,
       });
 
       labels.push({
         id: 'lbl_bath',
         position: new THREE.Vector3(7.65, 1.98, 3.35),
         text: state.bathedToday ? '🛁 今日已泡澡' : '🛁 泡热水澡',
+        compactText: state.bathedToday ? '🛁 浴缸' : '🛁 泡澡',
         className: state.bathedToday ? undefined : 'chip-door',
         clickable: true,
+        priority: state.bathedToday ? 30 : 68,
       });
 
       labels.push({
         id: 'lbl_elevator_ground',
         position: new THREE.Vector3(-1.55, 2.95, -3.45),
         text: '⬇ B1 地下战备库 [E]',
+        compactText: '⬇ B1货梯',
         className: 'chip-ice',
         clickable: true,
+        priority: 80,
       });
     } else {
       labels.push({
         id: 'lbl_elevator_basement',
         position: new THREE.Vector3(-6.8, 2.95, 2.8),
         text: '⬆ 返回 1F 生活层 [E]',
+        compactText: '⬆ 1F货梯',
         className: 'chip-ice',
         clickable: true,
+        priority: 82,
       });
 
       const springStatus = gameStore.getSpringWaterStatus();
@@ -5050,12 +5351,19 @@ export class SafeHouseDiorama {
         : !springStatus.b1FilterFlushedToday
           ? '💧 山泉进水管 [冲洗滤芯]'
           : '💧 山泉进水管 [已冲洗]';
+      const b1PipeCompact = !springStatus.sluiceOpen
+        ? '💧 进水管(关)'
+        : !springStatus.b1FilterFlushedToday
+          ? '💧 冲洗滤芯'
+          : '💧 进水管';
       labels.push({
         id: 'lbl_b1_spring_intake',
         position: new THREE.Vector3(6.6, 2.76, -4.32),
         text: b1PipeText,
+        compactText: b1PipeCompact,
         className: springStatus.sluiceOpen && !springStatus.b1FilterFlushedToday ? 'chip-ice' : undefined,
         clickable: true,
+        priority: !springStatus.sluiceOpen ? 84 : !springStatus.b1FilterFlushedToday ? 86 : 48,
       });
     }
 
@@ -5128,6 +5436,19 @@ export class SafeHouseDiorama {
   }
 
   private updateOrangeCat(dt: number, t: number): void {
+    // Celebratory hop & spin when an Estate Feast is cooked!
+    if (this.catJoyTimer > 0) {
+      this.catJoyTimer = Math.max(0, this.catJoyTimer - dt);
+      const totalDur = Math.max(0.2, this.catJoyDuration);
+      const u = 1 - this.catJoyTimer / totalDur;
+      const hop = Math.abs(Math.sin(u * Math.PI * 5)) * 0.34;
+      this.catGroup.position.y = this.catHomePos.y + hop;
+      this.catGroup.rotation.y += dt * Math.PI * 4.2;
+      this.catGroup.scale.set(1 + hop * 0.22, 1 - hop * 0.1, 1 + hop * 0.22);
+      if (this.catTail) this.catTail.rotation.z = Math.sin(t * 24) * 0.58;
+      return;
+    }
+
     const catTreePos = this.decorRenderer.getCatTreeWorldPos('ground', this.tmpCatTreePos);
     const desiredPos = this.tmpCatDesiredPos.copy(this.catHomePos);
     let desiredYaw = 0.78;
@@ -5173,6 +5494,19 @@ export class SafeHouseDiorama {
   private updateOutdoorOrangeCat(dt: number, t: number): void {
     const p = this.playerGroup.position;
     const catPos = this.catGroup.position;
+    if (this.catJoyTimer > 0) {
+      this.catJoyTimer = Math.max(0, this.catJoyTimer - dt);
+      const totalDur = Math.max(0.2, this.catJoyDuration);
+      const u = 1 - this.catJoyTimer / totalDur;
+      const hop = Math.abs(Math.sin(u * Math.PI * 5)) * 0.34;
+      catPos.x = THREE.MathUtils.lerp(catPos.x, this.catSunMatPos.x, Math.min(1, dt * 8));
+      catPos.z = THREE.MathUtils.lerp(catPos.z, this.catSunMatPos.z, Math.min(1, dt * 8));
+      catPos.y = this.catSunMatPos.y + hop;
+      this.catGroup.rotation.y += dt * Math.PI * 4.2;
+      this.catGroup.scale.set(1 + hop * 0.22, 1 - hop * 0.1, 1 + hop * 0.22);
+      if (this.catTail) this.catTail.rotation.z = Math.sin(t * 24) * 0.58;
+      return;
+    }
     catPos.x = THREE.MathUtils.lerp(catPos.x, this.catSunMatPos.x, Math.min(1, dt * 8));
     catPos.y = THREE.MathUtils.lerp(catPos.y, this.catSunMatPos.y, Math.min(1, dt * 8));
     catPos.z = THREE.MathUtils.lerp(catPos.z, this.catSunMatPos.z, Math.min(1, dt * 8));
@@ -5834,12 +6168,21 @@ export class SafeHouseDiorama {
         if (c3d.bouncePhase === 0) {
           c3d.group.scale.set(1, 1, 1);
         } else {
-          const s = 1 + Math.sin(c3d.bouncePhase * Math.PI) * 0.08;
+          const s = 1 + Math.sin(c3d.bouncePhase * Math.PI) * 0.11;
           c3d.group.scale.set(s, 1 / Math.sqrt(s), s);
         }
       }
 
       if (isIndoorGround) {
+        if (this.hotpotBounce > 0) {
+          this.hotpotBounce = Math.max(0, this.hotpotBounce - dt * 3.8);
+          if (this.hotpotBounce === 0) {
+            this.hotpotGroup.scale.set(1, 1, 1);
+          } else {
+            const s = 1 + Math.sin(this.hotpotBounce * Math.PI) * 0.08;
+            this.hotpotGroup.scale.set(s, 1 / Math.sqrt(s), s);
+          }
+        }
         if (this.greenhouseBounce > 0) {
           this.greenhouseBounce = Math.max(0, this.greenhouseBounce - dt * 4.2);
           const s = this.greenhouseBounce === 0 ? 1 : 1 + Math.sin(this.greenhouseBounce * Math.PI) * 0.06;
@@ -5914,7 +6257,7 @@ export class SafeHouseDiorama {
       // 0. Active Pond Fishing Priority (bite reel-in or waiting state!)
       if (this.fishingPhase === 'bite') {
         return {
-          hint: '🐟 咬钩啦！立即按 [E] 或点击池塘 / 顶部提示条收杆钓起鲜鱼！',
+          hint: '🎣 咬钩啦！立即按 [E] 或点击池塘 / 底部收杆按钮提竿！',
           action: () => this.handlePondFishingAction(),
         };
       }
@@ -6167,9 +6510,13 @@ export class SafeHouseDiorama {
         };
       }
 
-      if (gameStore.getCartCount() > 0) {
+      if (
+        gameStore.getCartCount() > 0 ||
+        gameStore.getCablewayStatus().boxesCount > 0 ||
+        state.porchBoxes.length > 0
+      ) {
         return {
-          hint: '推车满载 3D 物资！按 [R] 远程直飞屋内外归位，或推开装甲正门进屋整理 · 沿南侧园路直通后院',
+          hint: '推车/索道/玄关有待收物资！按 [R] 一键联动抛物线归仓，或推开装甲正门进屋整理 · 沿南侧园路直通后院',
         };
       }
       return {
@@ -6238,8 +6585,15 @@ export class SafeHouseDiorama {
 
         // 1F Living Lounge: Hotpot Table
         if (p.distanceTo(this.hotpotGroup.position) < 1.65) {
+          const pantrySt = gameStore.getEstatePantryStatus();
+          const hotpotHint =
+            pantrySt.uniqueTypes >= 3 && !state.hotpotToday
+              ? '[E / 点击火锅] 🌟 开煮【庄园山珍全席盛宴】（菜地+温室+山泉鱼齐聚 · 幸福度 +35% + 次日远征大增益！）'
+              : pantrySt.uniqueTypes >= 2 && !state.hotpotToday
+                ? '[E / 点击火锅] 🍲 开煮【丰盛农家火锅】（2种庄园自产鲜材 · 幸福度 +22% + 次日远征增益！）'
+                : '[E / 点击火锅] 开吃热气腾腾的末日牛油火锅配冰可乐（大幅提升幸福度！）';
           return {
-            hint: '[E / 点击火锅] 开吃热气腾腾的末日牛油火锅配冰可乐（大幅提升幸福度！）',
+            hint: hotpotHint,
             action: () => this.triggerHotpot(),
           };
         }
@@ -6393,14 +6747,13 @@ export class SafeHouseDiorama {
       };
     }
 
-    if (gameStore.getCartCount() > 0) {
+    if (
+      gameStore.getCartCount() > 0 ||
+      gameStore.getCablewayStatus().boxesCount > 0 ||
+      state.porchBoxes.length > 0
+    ) {
       return {
-        hint: '推车满载 3D 物资！按 [R] 全屋一键抛物线归位（跨层货梯直运） · [1/2] 切楼层 · [V] 跟随/全景',
-      };
-    }
-    if (state.porchBoxes.length > 0 && this.activeFloor === 'ground') {
-      return {
-        hint: `1F 气闸间堆着 ${state.porchBoxes.length} 个快递箱！按 [R] 或点击拆箱直飞全屋 · [B] 装扮房间 · [1/2] 切换地上/B1`,
+        hint: '有待入库物资（推车/索道/快递）！按 [R] 全屋一键联动抛物线归仓（跨层货梯直运） · [1/2] 切楼层 · [V] 跟随/全景',
       };
     }
     return {
@@ -6420,6 +6773,11 @@ export class SafeHouseDiorama {
 
     this.decorRenderer.dispose();
     this.clearSteamPuffs();
+    this.catJoyTimer = 0;
+    if (this.hotpotBounce > 0) {
+      this.hotpotBounce = 0;
+      this.hotpotGroup?.scale.set(1, 1, 1);
+    }
     this.steamPuffGeo.dispose();
 
     for (const f of this.flyingItems) {

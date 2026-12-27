@@ -354,7 +354,10 @@ export class NeighborhoodDiorama {
   private alarmCooldownMax = 1.5;
   private playerInvuln = 0;
   private walkClock = 0;
-  private popStep = 0;
+  private sweepCombo = 0;
+  private sweepComboTimer = 0;
+  private cartBounceTimer = 0;
+  private emptyAisleFloatCooldown = 0;
   private isApoc = false;
 
   private onFloatMsg: (worldPos: THREE.Vector3, text: string, color?: string) => void;
@@ -366,6 +369,29 @@ export class NeighborhoodDiorama {
 
   public resetContextHint(): void {
     this.lastContextHint = '';
+  }
+
+  private resetSweepCombo(): void {
+    const hadCombo = this.sweepCombo > 0 || this.sweepComboTimer > 0;
+    this.sweepCombo = 0;
+    this.sweepComboTimer = 0;
+    if (hadCombo) {
+      gameEvents.emit('sweep-combo', { count: 0, fever: false });
+    }
+  }
+
+  private getComboWindowSec(): number {
+    const buff = gameStore.getEstatePantryStatus().buff;
+    return 3.4 + (buff?.active ? buff.comboWindowBonus : 0);
+  }
+
+  private spawnFlyingCartItem(itemId: ItemId, origin: THREE.Vector3): void {
+    const fly = createItemModel(itemId);
+    fly.scale.setScalar(0.62);
+    const startPos = origin.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.7, 1.5, 0));
+    fly.position.copy(startPos);
+    this.scene.add(fly);
+    this.flyingItems.push({ mesh: fly, start: startPos, elapsed: 0, duration: 0.34 });
   }
 
   public applyQuality(quality: GraphicsQuality): void {
@@ -438,6 +464,9 @@ export class NeighborhoodDiorama {
     this.alarmCooldown = 0;
     this.alarmCooldownMax = 1.5;
     this.playerInvuln = 0;
+    this.resetSweepCombo();
+    this.cartBounceTimer = 0;
+    this.emptyAisleFloatCooldown = 0;
     this.activeShop = null;
     this.currentLocationId = 'home_gate';
     this.lastContextHint = '';
@@ -3276,6 +3305,7 @@ export class NeighborhoodDiorama {
   public handleObjectClick(target: DistrictInteractiveTarget): void {
     if (target.type === 'home_gate') {
       sfx.playOpenFridge();
+      this.resetSweepCombo();
       gameEvents.emit('travel-scene', 'SafeHouseScene');
       return;
     }
@@ -3416,6 +3446,16 @@ export class NeighborhoodDiorama {
 
     const aisle = this.aisles.find((a) => a.id === target.id);
     if (!aisle) return;
+    if (aisle.stockLeft <= 0) {
+      if (
+        this.emptyAisleFloatCooldown <= 0 &&
+        ((aisle.shopId === null && this.activeShop === null) || aisle.shopId === this.activeShop)
+      ) {
+        this.emptyAisleFloatCooldown = 1.8;
+        this.onFloatMsg(aisle.pos.clone().add(new THREE.Vector3(0, 2.05, 0)), '已空', '#d6e2ec');
+      }
+      return;
+    }
     if (aisle.shopId !== null && this.activeShop !== aisle.shopId) {
       const shop = SHOP_MAP[aisle.shopId];
       gameStore.notifyToast(`推车走进【${shop.name}】大门即可自动掀开屋顶入内搜刮！`);
@@ -3441,7 +3481,7 @@ export class NeighborhoodDiorama {
         this.onFloatMsg(
           this.clinicStation.pos.clone().add(new THREE.Vector3(0, 1.55, 0)),
           res.healedScrape ? '🩹 轻度擦伤痊愈！' : '💊 维C补给 幸福+4%',
-          '#78ffbd'
+          '#7df5bd'
         );
       }
     }
@@ -3509,7 +3549,7 @@ export class NeighborhoodDiorama {
       sd.latchMat.color.setHex(0x8fe0b8);
       sd.latchMat.emissive.setHex(0x63cfa0);
       (sd.insideRing.material as THREE.MeshBasicMaterial).color.setHex(0x63cfa0);
-      this.onFloatMsg(sd.pos.clone().add(new THREE.Vector3(0, 1.65, 0)), '🔓 侧门捷径打通！', '#8effb2');
+      this.onFloatMsg(sd.pos.clone().add(new THREE.Vector3(0, 1.65, 0)), '🔓 侧门捷径打通！', '#7df5bd');
     }
     gameStore.notifyToast(res.msg);
   }
@@ -3531,7 +3571,7 @@ export class NeighborhoodDiorama {
       this.onFloatMsg(
         stash.pos.clone().add(new THREE.Vector3(0, 1.6, 0)),
         `🔍 +¥${res.cash}${itemText}`,
-        '#ffe578'
+        '#ffe57a'
       );
     }
     gameStore.notifyToast(res.msg);
@@ -3553,7 +3593,7 @@ export class NeighborhoodDiorama {
       this.onFloatMsg(
         dockPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
         floatText,
-        cartBefore <= 0 ? '#ffe578' : '#ff9b8e'
+        cartBefore <= 0 ? '#ffe57a' : '#ffb067'
       );
       gameStore.notifyToast(res.message || floatText);
       return;
@@ -3566,7 +3606,7 @@ export class NeighborhoodDiorama {
     this.onFloatMsg(
       dockPos.clone().add(new THREE.Vector3(0, 2.15, 0)),
       `🚡 装车发往山顶！(+${res.dispatchedItems}件 → 第${res.boxCount}箱)`,
-      '#ffe578'
+      '#ffe57a'
     );
     gameEvents.emit('cableway-dispatched', { boxCount: res.boxCount, itemCount: res.dispatchedItems });
 
@@ -3591,6 +3631,22 @@ export class NeighborhoodDiorama {
     if (cs.roofMarker) {
       cs.roofMarker.visible = false;
     }
+
+    this.sweepCombo += 1;
+    this.sweepComboTimer = this.getComboWindowSec();
+    this.cartBounceTimer = 0.26;
+    sfx.playFeverCombo(this.sweepCombo);
+
+    let bonusText: string | undefined;
+    if (this.sweepCombo >= 3 && this.sweepCombo % 3 === 0) {
+      const bonusCandidate = cs.def.rewardItems[0];
+      if (bonusCandidate && gameStore.grantBonusLootItem(bonusCandidate)) {
+        this.spawnFlyingCartItem(bonusCandidate, cs.pos);
+        bonusText = `🔥 FEVER ×${this.sweepCombo} 白嫖加赠 +1！`;
+        this.onFloatMsg(cs.pos.clone().add(new THREE.Vector3(0, 2.25, 0)), bonusText, '#ffb067');
+      }
+    }
+
     this.syncCartVisual();
     this.spawnShockwaveRing(cs.pos, 2.05, 0xffd559, 0.46);
 
@@ -3600,8 +3656,13 @@ export class NeighborhoodDiorama {
     this.onFloatMsg(
       cs.pos.clone().add(new THREE.Vector3(0, 1.75, 0)),
       `🗺️ 秘宝到手！+¥${res.rewardCash}${res.addedItems.length > 0 ? ` +${res.addedItems.length}件` : ''}`,
-      '#ffe578'
+      '#ffe57a'
     );
+    gameEvents.emit('sweep-combo', {
+      count: this.sweepCombo,
+      fever: this.sweepCombo >= 3,
+      bonusText,
+    });
     gameEvents.emit('clue-claimed', {
       stashId: cs.def.id,
       title: cs.def.title,
@@ -3623,7 +3684,7 @@ export class NeighborhoodDiorama {
       this.onFloatMsg(
         crate.pos.clone().add(new THREE.Vector3(0, 1.85, 0)),
         res.decorId ? '🎁 解锁稀有家装蓝图！' : '🎁 获赠装潢建材包！',
-        '#ffe578'
+        '#ffe57a'
       );
     }
     gameStore.notifyToast(res.msg);
@@ -3635,12 +3696,23 @@ export class NeighborhoodDiorama {
       return;
     }
     if (aisle.stockLeft <= 0) {
-      gameStore.notifyToast(`【${aisle.label}】已被你搬空啦！去下一排货架或逛逛隔壁商铺吧`);
+      if (this.emptyAisleFloatCooldown <= 0) {
+        this.emptyAisleFloatCooldown = 1.8;
+        this.onFloatMsg(aisle.pos.clone().add(new THREE.Vector3(0, 2.05, 0)), '已空', '#d6e2ec');
+      }
       return;
     }
 
-    const sweepCount = Math.min(2, aisle.stockLeft);
+    const buff = gameStore.getEstatePantryStatus().buff;
+    const buffExtraSweep = buff?.active ? buff.extraSweep : 0;
+    const projectedCombo = this.sweepCombo + 1;
+    const feverExtraSweep = projectedCombo >= 3 ? 1 : 0;
+    const sweepCount = Math.min(2 + buffExtraSweep + feverExtraSweep, aisle.stockLeft);
+
     let grabbed = 0;
+    let lastGrabbedItemId: ItemId | null = null;
+    const grabbedCounts = new Map<ItemId, { qty: number; cost: number }>();
+    const discoveredNames: string[] = [];
 
     for (let i = 0; i < sweepCount; i++) {
       const itemId = aisle.items[(aisle.maxStock - aisle.stockLeft) % aisle.items.length];
@@ -3653,37 +3725,107 @@ export class NeighborhoodDiorama {
       }
 
       grabbed += 1;
+      lastGrabbedItemId = itemId;
       aisle.stockLeft -= 1;
       gameStore.setShopShelfStock(aisle.id, aisle.stockLeft);
-      sfx.playPop(this.popStep++);
 
-      const fly = createItemModel(itemId);
-      fly.scale.setScalar(0.62);
-      const startPos = aisle.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.7, 1.5, 0));
-      fly.position.copy(startPos);
-      this.scene.add(fly);
-      this.flyingItems.push({ mesh: fly, start: startPos, elapsed: 0, duration: 0.34 });
+      const entry = grabbedCounts.get(itemId);
+      if (entry) {
+        entry.qty += 1;
+        entry.cost += cost;
+      } else {
+        grabbedCounts.set(itemId, { qty: 1, cost });
+      }
 
-      this.onFloatMsg(
-        aisle.pos.clone().add(new THREE.Vector3(0, 2.15 + i * 0.36, 0)),
-        `+1 ${def.name} (${this.isApoc ? '零元购!' : `-¥${cost}`})`,
-        this.isApoc ? '#8effb2' : '#ffe896'
-      );
+      this.spawnFlyingCartItem(itemId, aisle.pos);
 
       if (res.newlyDiscovered) {
-        sfx.playFullChime();
-        gameStore.notifyToast(`📖 解锁新 3D 物资图鉴：【${def.name}】！`);
+        discoveredNames.push(def.name);
       }
     }
 
     if (grabbed > 0) {
+      this.sweepCombo += 1;
+      this.sweepComboTimer = this.getComboWindowSec();
+      this.cartBounceTimer = 0.26;
       aisle.bouncePhase = 1.0;
+
+      sfx.playFeverCombo(this.sweepCombo);
+
+      let floatRow = 0;
+      const lootColor = this.isApoc ? '#7df5bd' : '#ffe57a';
+      for (const [itemId, info] of grabbedCounts.entries()) {
+        const def = ITEM_MAP[itemId];
+        const costTag = this.isApoc ? '零元购!' : `-¥${info.cost}`;
+        this.onFloatMsg(
+          aisle.pos.clone().add(new THREE.Vector3(0, 2.1 + floatRow * 0.4, 0)),
+          `+${info.qty} ${def.name} (${costTag})`,
+          lootColor
+        );
+        floatRow += 1;
+      }
+
+      let bonusText: string | undefined;
+      const bonusCandidate = lastGrabbedItemId ?? aisle.items[0];
+
+      // FEVER every 3rd hit: award 1 FREE bonus supply item from this aisle!
+      if (this.sweepCombo >= 3 && this.sweepCombo % 3 === 0 && bonusCandidate) {
+        if (gameStore.grantBonusLootItem(bonusCandidate)) {
+          this.spawnFlyingCartItem(bonusCandidate, aisle.pos);
+          bonusText = `🔥 FEVER ×${this.sweepCombo} 白嫖加赠 +1！`;
+          this.onFloatMsg(
+            aisle.pos.clone().add(new THREE.Vector3(0, 2.1 + floatRow * 0.4, 0)),
+            bonusText,
+            '#ffb067'
+          );
+          floatRow += 1;
+        }
+      } else if (this.sweepCombo >= 3) {
+        this.onFloatMsg(
+          aisle.pos.clone().add(new THREE.Vector3(0, 2.1 + floatRow * 0.4, 0)),
+          `🔥 FEVER ×${this.sweepCombo} 连扫加成！`,
+          '#ffb067'
+        );
+        floatRow += 1;
+      }
+
+      // Estate Feast Expedition Buff: bonusLootChance for 1 FREE bonus matching item without extra cash!
+      if (buff?.active && buff.bonusLootChance > 0 && bonusCandidate && Math.random() < buff.bonusLootChance) {
+        if (gameStore.grantBonusLootItem(bonusCandidate)) {
+          this.spawnFlyingCartItem(bonusCandidate, aisle.pos);
+          const feastPopup = '🍲 盛宴顺手加赠 +1！';
+          bonusText = bonusText ? `${bonusText} · 🍲+1` : feastPopup;
+          this.onFloatMsg(
+            aisle.pos.clone().add(new THREE.Vector3(0, 2.1 + floatRow * 0.4, 0)),
+            feastPopup,
+            '#ffe57a'
+          );
+          floatRow += 1;
+        }
+      }
+
+      if (discoveredNames.length > 0) {
+        sfx.playFullChime();
+        const uniqueNames = Array.from(new Set(discoveredNames));
+        gameStore.notifyToast(`📖 解锁新 3D 物资图鉴：【${uniqueNames.join(' / ')}】！`);
+      }
+
       this.refreshAisle3DGoods(aisle);
       this.syncCartVisual();
       if (aisle.stockLeft <= 0) {
         sfx.playFullChime();
-        this.onFloatMsg(aisle.pos.clone().add(new THREE.Vector3(0, 2.6, 0)), '✓ 整排货架扫空！', '#8effb2');
+        this.onFloatMsg(
+          aisle.pos.clone().add(new THREE.Vector3(0, 2.1 + floatRow * 0.4, 0)),
+          '✓ 整排货架扫空！',
+          '#7df5bd'
+        );
       }
+
+      gameEvents.emit('sweep-combo', {
+        count: this.sweepCombo,
+        fever: this.sweepCombo >= 3,
+        bonusText,
+      });
     }
   }
 
@@ -3824,7 +3966,7 @@ export class NeighborhoodDiorama {
     if (!silent) {
       const def = ITEM_MAP[pack.itemId];
       sfx.playPickup();
-      this.onFloatMsg(pack.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), `✓ 捡回 ${def?.name ?? '物资'}`, '#8effb2');
+      this.onFloatMsg(pack.pos.clone().add(new THREE.Vector3(0, 1.15, 0)), `✓ 捡回 ${def?.name ?? '物资'}`, '#7df5bd');
     }
   }
 
@@ -4019,7 +4161,7 @@ export class NeighborhoodDiorama {
       this.onFloatMsg(
         z.group.position.clone().add(new THREE.Vector3(0, 1.85, 0)),
         reward.bonusItem ? `🎉 击倒！+¥${reward.bonusCash} +掉物` : `🎉 击倒！+¥${reward.bonusCash}`,
-        '#8effb2'
+        '#7df5bd'
       );
       gameStore.notifyToast(reward.message);
     } else {
@@ -4027,7 +4169,7 @@ export class NeighborhoodDiorama {
       this.onFloatMsg(
         z.group.position.clone().add(new THREE.Vector3(0, 1.65, 0)),
         label,
-        isElectric ? '#78f6ff' : '#ffe278'
+        isElectric ? '#78f6ff' : '#ffe57a'
       );
     }
   }
@@ -4193,6 +4335,8 @@ export class NeighborhoodDiorama {
         id: `lbl_${pack.id}`,
         position: pack.pos.clone().add(new THREE.Vector3(0, 1.05, 0)),
         text: `🎁 捡回 ${def?.name ?? '物资'}`,
+        compactText: `🎁 ${def?.name ?? '掉落'}`,
+        priority: 92,
         className: 'chip-door',
         clickable: true,
       });
@@ -4204,6 +4348,8 @@ export class NeighborhoodDiorama {
         id: 'lbl_home_gate',
         position: new THREE.Vector3(HOME_GATE_POS.x - 0.35, 3.08, HOME_GATE_POS.z),
         text: '⛰️ 返回山顶安全屋 [E]',
+        compactText: '⛰️ 回安全屋',
+        priority: 74,
         className: 'chip-full',
         clickable: true,
       });
@@ -4217,6 +4363,8 @@ export class NeighborhoodDiorama {
           cartCount > 0
             ? `🚡 索道发往山顶 [E] (${cartCount}件)`
             : `🚡 山顶索道装货台 (${cw.boxesCount}/${cw.maxBoxes}箱)`,
+        compactText: cartCount > 0 ? `🚡 发索道(${cartCount})` : `🚡 索道(${cw.boxesCount}/${cw.maxBoxes})`,
+        priority: cartCount > 0 ? 88 : 56,
         className: cartCount > 0 ? 'chip-door' : cw.boxesCount > 0 ? 'chip-full' : 'chip-ice',
         clickable: true,
       });
@@ -4228,6 +4376,8 @@ export class NeighborhoodDiorama {
             id: `lbl_clue_${cs.def.id}`,
             position: cs.pos.clone().add(new THREE.Vector3(0, 1.85, 0)),
             text: '🗺️ 秘宝点 [E]',
+            compactText: '🗺️ 秘宝 [E]',
+            priority: 94,
             className: 'chip-door',
             clickable: true,
           });
@@ -4238,6 +4388,8 @@ export class NeighborhoodDiorama {
               id: `lbl_clue_roof_${cs.def.id}`,
               position: new THREE.Vector3(shopDef.centerX, shopDef.wallHeight + 2.45, shopDef.centerZ),
               text: '🗺️ 线索秘宝在店内',
+              compactText: '🗺️ 秘宝',
+              priority: 94,
               className: 'chip-door',
               clickable: true,
             });
@@ -4263,6 +4415,8 @@ export class NeighborhoodDiorama {
             shop.centerZ + (isSouth ? shop.depth * 0.42 : shop.depth * 0.34)
           ),
           text: `${shop.icon} ${shop.shortName}${suffix}`,
+          compactText: `${shop.icon} ${shop.shortName}`,
+          priority: 44,
           className:
             shop.id === 'pharmacy'
               ? 'chip-full'
@@ -4280,17 +4434,22 @@ export class NeighborhoodDiorama {
           id: 'lbl_plaza_landmark',
           position: new THREE.Vector3(21.4, 3.35, 10.8),
           text: '🏮 夜市小广场 · 露天摊',
+          compactText: '🏮 夜市广场',
+          priority: 44,
           className: 'chip-door',
           clickable: true,
         });
       } else {
         for (const a of this.aisles) {
           if (a.shopId !== null) continue;
+          const empty = a.stockLeft <= 0;
           labels.push({
             id: `lbl_${a.id}`,
             position: a.pos.clone().add(new THREE.Vector3(0, 2.7, 0)),
-            text: a.stockLeft > 0 ? `🏮 ${a.label} (${a.stockLeft})` : `${a.label} [已扫空!]`,
-            className: a.stockLeft > 0 ? 'chip-door' : undefined,
+            text: empty ? `${a.label} [已空]` : `🏮 ${a.label} (${a.stockLeft})`,
+            compactText: empty ? '已空' : `🏮 ${a.label}(${a.stockLeft})`,
+            priority: empty ? 14 : 74,
+            className: empty ? undefined : 'chip-door',
             clickable: true,
           });
         }
@@ -4305,6 +4464,8 @@ export class NeighborhoodDiorama {
             id: `lbl_${st.id}`,
             position: st.pos.clone().add(new THREE.Vector3(0, 1.45, 0)),
             text: claimed ? `✓ ${st.label} (已搜)` : `🔍 ${st.label} [E]`,
+            compactText: claimed ? '✓ 已搜' : '🔍 暗格 [E]',
+            priority: claimed ? 16 : 76,
             className: claimed ? undefined : 'chip-ice',
             clickable: true,
           });
@@ -4321,6 +4482,8 @@ export class NeighborhoodDiorama {
       id: 'lbl_shop_exit',
       position: new THREE.Vector3(door.x, 1.25, door.z + (shop.facing === 'north' ? -0.18 : 0.18)),
       text: '🚪 走出门店回到商业街',
+      compactText: '🚪 走出门店',
+      priority: 72,
       className: 'chip-full',
       clickable: true,
     });
@@ -4330,6 +4493,8 @@ export class NeighborhoodDiorama {
         id: 'lbl_gear_counter',
         position: this.gearCounterPos.clone().add(new THREE.Vector3(0, 2.05, 0)),
         text: '🛠️ 防身装备铺 [E/G]',
+        compactText: '🛠️ 装备铺',
+        priority: 82,
         className: 'chip-door',
         clickable: true,
       });
@@ -4340,6 +4505,8 @@ export class NeighborhoodDiorama {
         id: 'lbl_clinic_bed',
         position: this.clinicStation.pos.clone().add(new THREE.Vector3(0, 1.75, 0)),
         text: scraped ? '🩹 急救诊室清创包扎 [E]' : used ? '✓ 社区诊室 (今日已检)' : '💊 社区急救诊室 [E]',
+        compactText: scraped ? '🩹 清创包扎' : used ? '✓ 已检' : '💊 急救诊室',
+        priority: scraped ? 82 : !used ? 76 : 26,
         className: scraped || !used ? 'chip-full' : undefined,
         clickable: true,
       });
@@ -4353,6 +4520,8 @@ export class NeighborhoodDiorama {
           : flipped
             ? '✅ 密库配电闸已合闸'
             : '⚡ 拉下配电总闸开密库 [E]',
+        compactText: !this.isApoc ? '🔒 配电闸' : flipped ? '✅ 已合闸' : '⚡ 配电闸 [E]',
+        priority: !this.isApoc ? 24 : flipped ? 28 : 82,
         className: this.isApoc && !flipped ? 'chip-door' : flipped ? 'chip-full' : undefined,
         clickable: true,
       });
@@ -4361,19 +4530,23 @@ export class NeighborhoodDiorama {
     for (const a of this.aisles) {
       if (a.shopId !== this.activeShop) continue;
       const locked = Boolean(a.backroomOnly && !this.isApoc);
+      const empty = a.stockLeft <= 0;
+      const near = p.distanceTo(a.pos) < 3.0;
       labels.push({
         id: `lbl_${a.id}`,
         position: a.pos.clone().add(new THREE.Vector3(0, 2.15, 0)),
         text: locked
           ? `🔒 ${a.label} (灾后开放)`
-          : a.stockLeft > 0
-            ? `${a.label} (${a.stockLeft})`
-            : `${a.label} [已扫空!]`,
+          : empty
+            ? `${a.label} [已空]`
+            : `${a.label} (${a.stockLeft})`,
+        compactText: locked ? '🔒 后仓' : empty ? '已空' : `${a.label}(${a.stockLeft})`,
+        priority: locked ? 24 : empty ? 14 : near ? 78 : 72,
         className: locked
           ? undefined
-          : a.stockLeft > 0 && (this.isApoc || a.kind === 'med')
+          : !empty && (this.isApoc || a.kind === 'med')
             ? 'chip-full'
-            : a.kind === 'freezer'
+            : !empty && a.kind === 'freezer'
               ? 'chip-ice'
               : undefined,
         clickable: true,
@@ -4391,6 +4564,8 @@ export class NeighborhoodDiorama {
           : claimed
             ? '✓ 今日装修蓝图已领'
             : '🎁 稀有家装蓝图箱 [E]',
+        compactText: !this.isApoc ? '🔒 蓝图箱' : claimed ? '✓ 蓝图' : '🎁 蓝图箱 [E]',
+        priority: !this.isApoc ? 24 : claimed ? 18 : 82,
         className: this.isApoc && !claimed ? 'chip-door' : undefined,
         clickable: true,
       });
@@ -4399,15 +4574,18 @@ export class NeighborhoodDiorama {
     for (const st of this.secretStashes) {
       if (st.shopId !== this.activeShop) continue;
       const claimed = Boolean(gameStore.getState().claimedStashesToday[st.id]);
+      const locked = Boolean(st.apocOnly && !this.isApoc);
       labels.push({
         id: `lbl_${st.id}`,
         position: st.pos.clone().add(new THREE.Vector3(0, 1.5, 0)),
-        text: st.apocOnly && !this.isApoc
+        text: locked
           ? `🔒 ${st.label} (灾后开放)`
           : claimed
             ? `✓ ${st.label} (已搜)`
             : `🔍 ${st.label} [E]`,
-        className: !claimed && (!st.apocOnly || this.isApoc) ? 'chip-ice' : undefined,
+        compactText: locked ? '🔒 暗格' : claimed ? '✓ 已搜' : '🔍 暗格 [E]',
+        priority: locked ? 24 : claimed ? 18 : 78,
+        className: !claimed && !locked ? 'chip-ice' : undefined,
         clickable: true,
       });
     }
@@ -4418,6 +4596,8 @@ export class NeighborhoodDiorama {
         id: `lbl_clue_${cs.def.id}`,
         position: cs.pos.clone().add(new THREE.Vector3(0, 1.85, 0)),
         text: '🗺️ 秘宝点 [E]',
+        compactText: '🗺️ 秘宝 [E]',
+        priority: 94,
         className: 'chip-door',
         clickable: true,
       });
@@ -4426,10 +4606,13 @@ export class NeighborhoodDiorama {
     for (const sd of this.sideDoors) {
       if (sd.shopId !== this.activeShop) continue;
       const passable = this.isSideDoorPassable(sd.def);
+      const lockedPreApoc = !this.isApoc && !passable;
       labels.push({
         id: `lbl_${sd.def.id}`,
         position: sd.pos.clone().add(new THREE.Vector3(0, 1.75, 0)),
         text: passable ? `🚪 ${sd.def.label} (可穿行)` : `🔓 解锁${sd.def.label} [E]`,
+        compactText: passable ? '🚪 侧门' : lockedPreApoc ? '🔒 侧门' : '🔓 侧门',
+        priority: lockedPreApoc ? 24 : passable ? 64 : 74,
         className: passable ? 'chip-full' : 'chip-door',
         clickable: true,
       });
@@ -4605,7 +4788,7 @@ export class NeighborhoodDiorama {
     return false;
   }
 
-  private computeMoveSpeed(weatherMode: WeatherVisualMode): number {
+  private computeMoveSpeed(weatherMode: WeatherVisualMode, speedMult = 1.0): number {
     let base = 5.25;
     if (this.activeShop === null) {
       if (weatherMode === 'acid_rain' && gameStore.getTotalItemCount('n95_mask') <= 0) {
@@ -4620,11 +4803,13 @@ export class NeighborhoodDiorama {
     if (this.blockTimer > 0) {
       base *= 0.72;
     }
-    return base;
+    return base * speedMult;
   }
 
   private movePlayerSmoothly(moveX: number, moveZ: number, dt: number, weatherMode: WeatherVisualMode): void {
-    const speed = this.computeMoveSpeed(weatherMode);
+    const buff = gameStore.getEstatePantryStatus().buff;
+    const speedMult = buff?.active ? buff.moveSpeedMult : 1.0;
+    const speed = this.computeMoveSpeed(weatherMode, speedMult);
     let px = this.playerGroup.position.x;
     let pz = this.playerGroup.position.z;
 
@@ -4689,7 +4874,7 @@ export class NeighborhoodDiorama {
     const nz = moveZ / len;
     const desiredCartX = px - nx * 0.9;
     const desiredCartZ = pz - nz * 0.9;
-    const lerpT = Math.min(1, dt * 6.8);
+    const lerpT = Math.min(1, dt * 6.8 * speedMult);
     this.cartCtrl.group.position.x = THREE.MathUtils.lerp(this.cartCtrl.group.position.x, desiredCartX, lerpT);
     this.cartCtrl.group.position.z = THREE.MathUtils.lerp(this.cartCtrl.group.position.z, desiredCartZ, lerpT);
     this.cartCtrl.group.rotation.y = yaw - Math.PI / 2;
@@ -5107,6 +5292,28 @@ export class NeighborhoodDiorama {
       }
     }
     if (this.playerInvuln > 0) this.playerInvuln = Math.max(0, this.playerInvuln - safeDt);
+    if (this.emptyAisleFloatCooldown > 0) {
+      this.emptyAisleFloatCooldown = Math.max(0, this.emptyAisleFloatCooldown - safeDt);
+    }
+    if (this.sweepComboTimer > 0) {
+      this.sweepComboTimer = Math.max(0, this.sweepComboTimer - safeDt);
+      if (this.sweepComboTimer <= 0 && this.sweepCombo > 0) {
+        this.sweepCombo = 0;
+        gameEvents.emit('sweep-combo', { count: 0, fever: false });
+      }
+    }
+    if (this.cartBounceTimer > 0) {
+      this.cartBounceTimer = Math.max(0, this.cartBounceTimer - safeDt);
+      if (this.cartBounceTimer <= 0) {
+        this.cartCtrl.group.scale.set(1, 1, 1);
+      } else {
+        const u = 1 - this.cartBounceTimer / 0.26;
+        const damp = 1 - u;
+        const sxz = 1 + Math.sin(u * Math.PI * 2) * 0.16 * damp;
+        const sy = 1 + Math.sin(u * Math.PI * 1.5) * 0.2 * damp;
+        this.cartCtrl.group.scale.set(sxz, sy, sxz);
+      }
+    }
 
     this.gearRig.update(safeDt);
 
@@ -5508,6 +5715,7 @@ export class NeighborhoodDiorama {
         hint: `${outdoorMaskPrefix}[E / 点击盘山道检查站] 沿盘山道推车返回山顶暖光安全屋（当前推车 ${gameStore.getCartCount()} / ${gameStore.getState().cartCapacity} 件）`,
         action: () => {
           sfx.playOpenFridge();
+          this.resetSweepCombo();
           gameEvents.emit('travel-scene', 'SafeHouseScene');
         },
       };
@@ -5607,17 +5815,27 @@ export class NeighborhoodDiorama {
         }
       }
 
-      // Nearest aisle in this shop
-      let best: Aisle3D | null = null;
-      let bestD = 2.45;
+      // Nearest aisle in this shop (prefer stocked unlocked aisles over emptied/locked ones for smooth FEVER chaining!)
+      let bestStocked: Aisle3D | null = null;
+      let bestStockedD = 2.45;
+      let bestFallback: Aisle3D | null = null;
+      let bestFallbackD = 2.45;
       for (const a of this.aisles) {
         if (a.shopId !== this.activeShop) continue;
         const d = p.distanceTo(a.pos);
-        if (d < bestD) {
-          bestD = d;
-          best = a;
+        if (d >= 2.45) continue;
+        const canSweep = a.stockLeft > 0 && !(a.backroomOnly && !this.isApoc);
+        if (canSweep) {
+          if (d < bestStockedD) {
+            bestStockedD = d;
+            bestStocked = a;
+          }
+        } else if (d < bestFallbackD) {
+          bestFallbackD = d;
+          bestFallback = a;
         }
       }
+      const best = bestStocked ?? bestFallback;
       if (best) {
         if (best.backroomOnly && !this.isApoc) {
           return { hint: `🔒 【${best.label}】位于员工后仓，推进到 Day 1 末日后即可开门免费“零元购”！` };
@@ -5680,17 +5898,26 @@ export class NeighborhoodDiorama {
       }
     }
 
-    // Plaza Stalls (sweepable just like aisles!)
-    let bestPlazaStall: Aisle3D | null = null;
-    let bestPlazaDist = 2.65;
+    // Plaza Stalls (sweepable just like aisles; prefer stocked stalls for smooth FEVER chaining!)
+    let bestStockedPlaza: Aisle3D | null = null;
+    let bestStockedPlazaDist = 2.65;
+    let bestFallbackPlaza: Aisle3D | null = null;
+    let bestFallbackPlazaDist = 2.65;
     for (const a of this.aisles) {
       if (a.shopId !== null) continue;
       const d = p.distanceTo(a.pos);
-      if (d < bestPlazaDist) {
-        bestPlazaDist = d;
-        bestPlazaStall = a;
+      if (d >= 2.65) continue;
+      if (a.stockLeft > 0) {
+        if (d < bestStockedPlazaDist) {
+          bestStockedPlazaDist = d;
+          bestStockedPlaza = a;
+        }
+      } else if (d < bestFallbackPlazaDist) {
+        bestFallbackPlazaDist = d;
+        bestFallbackPlaza = a;
       }
     }
+    const bestPlazaStall = bestStockedPlaza ?? bestFallbackPlaza;
     if (bestPlazaStall) {
       if (bestPlazaStall.stockLeft <= 0) {
         return { hint: `${outdoorMaskPrefix}🏮 【${bestPlazaStall.label}】已被搬空！去隔壁夜市摊位或进店逛逛吧` };
@@ -5833,6 +6060,9 @@ export class NeighborhoodDiorama {
     this.cableCarCurve = null;
     this.cableDispatchTimer = 0;
     this.cableAmbientPhaseOffset = 0;
+    this.resetSweepCombo();
+    this.cartBounceTimer = 0;
+    this.emptyAisleFloatCooldown = 0;
     this.ridgeMistMeshes.length = 0;
     this.ridgeMistMats.length = 0;
     this.hilltopFenceHalfX = 2.25;

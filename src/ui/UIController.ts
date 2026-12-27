@@ -209,6 +209,10 @@ export class UIController {
 
   private lastSafeDays = -1;
   private lastCozyScore = -1;
+  private sweepComboCount = 0;
+  private sweepComboFever = false;
+  private sweepComboBonusText = '';
+  private lastSynergyKey = '';
 
   private transitionHideTimer: number | null = null;
 
@@ -230,6 +234,8 @@ export class UIController {
   private elBtnClearCart = document.getElementById('btn-clear-cart') as HTMLButtonElement;
 
   private elRoomNavBar = document.getElementById('room-nav-bar')!;
+  private elSynergyStrip = document.getElementById('synergy-strip')!;
+  private elNavRoomsDivider: HTMLElement | null = null;
   private elNavRoomsGroup: HTMLElement | null = null;
   private elNavDistrictGroup: HTMLElement | null = null;
 
@@ -539,11 +545,53 @@ export class UIController {
       }
     });
 
+    gameEvents.on('estate-feast', ({ tier, label, moodGain }) => {
+      const state = gameStore.getState();
+      this.renderHUD(state, gameStore.getMetrics());
+      this.lastSynergyKey = '';
+      this.renderSynergyStrip();
+      const buffPill = this.elSynergyStrip.querySelector<HTMLElement>('.synergy-pill[data-synergy="expedition_buff"]');
+      if (buffPill) {
+        buffPill.classList.remove('synergy-pill-pop');
+        void buffPill.offsetWidth;
+        buffPill.classList.add('synergy-pill-pop');
+      }
+      if (!this.elCodexModal.classList.contains('hidden')) {
+        this.renderCodexModal();
+      }
+      // Show a clean feast toast only if the emitter did not synchronously post one via notifyToast()
+      queueMicrotask(() => {
+        const alreadyToasted = this.activeToasts.some(
+          (t) => t.msg.includes('庄园山珍全席盛宴') || t.msg.includes('丰盛农家火锅')
+        );
+        if (!alreadyToasted) {
+          this.showToast(
+            tier === 2
+              ? `🌟 庄园山珍全席盛宴开席！心情 +${moodGain}% · 已激活【${label}】`
+              : `🍲 丰盛农家火锅开锅！心情 +${moodGain}% · 已激活【${label}】`
+          );
+        }
+      });
+    });
+
+    gameEvents.on('sweep-combo', ({ count, fever, bonusText }) => {
+      const increased = count >= 2 && count !== this.sweepComboCount;
+      this.sweepComboCount = Math.max(0, count);
+      this.sweepComboFever = Boolean(fever && count >= 3);
+      this.sweepComboBonusText = bonusText ?? '';
+      this.renderSynergyStrip(increased);
+    });
+
     gameEvents.on('game-reset', () => {
+      this.sweepComboCount = 0;
+      this.sweepComboFever = false;
+      this.sweepComboBonusText = '';
+      this.lastSynergyKey = '';
       this.elRoomNavBar.querySelectorAll('.has-clue').forEach((el) => {
         el.classList.remove('has-clue');
       });
       this.updateDistrictPillHighlights();
+      this.renderSynergyStrip();
       if (this.activeRoomEventSource === 'radio') {
         this.syncRoomEventRadioClueButton();
       }
@@ -681,7 +729,7 @@ export class UIController {
     });
     gameEvents.on('perf-stats', (stats) => this.renderPerfOverlay(stats));
     gameEvents.on('context-hint', (text) => {
-      this.elContextHint.textContent = text;
+      this.elContextHint.textContent = text.replace(/顶部提示/g, '底部提示');
     });
   }
 
@@ -1275,6 +1323,9 @@ export class UIController {
       if (inHome) {
         this.currentDistrictLocation = 'home_gate';
         this.activeDistrictFocus = 'overview';
+        this.sweepComboCount = 0;
+        this.sweepComboFever = false;
+        this.sweepComboBonusText = '';
         this.combatHudState = {
           attackCdRatio: 0,
           blockCdRatio: 0,
@@ -1323,6 +1374,7 @@ export class UIController {
     this.updateSceneBadge(state);
     this.updateYardFarmNavPill();
     this.updateYardGardenNavPill();
+    this.renderSynergyStrip();
     this.elBtnTravel.textContent = inHome
       ? isApoc
         ? '⚠️ 下山零元购'
@@ -1352,6 +1404,7 @@ export class UIController {
     this.navSceneMode = inHome ? 'SafeHouseScene' : 'DistrictScene';
     this.elRoomNavBar.innerHTML = '';
     this.elRoomNavBar.classList.toggle('is-district', !inHome);
+    this.elNavRoomsDivider = null;
     this.elNavRoomsGroup = null;
     this.elNavDistrictGroup = null;
 
@@ -1508,8 +1561,9 @@ export class UIController {
 
     const div2 = document.createElement('span');
     div2.className = 'nav-divider';
+    this.elNavRoomsDivider = div2;
 
-    // Group 3: Contextual Yard / Floor Room Pills
+    // Group 3: Contextual Indoor / Basement Room Pills (hidden in Yard mode to avoid duplicating Front/Back Yard pills)
     this.elNavRoomsGroup = document.createElement('div');
     this.elNavRoomsGroup.className = 'nav-group nav-group-rooms';
 
@@ -1654,80 +1708,16 @@ export class UIController {
     this.elNavRoomsGroup.innerHTML = '';
 
     if (floor === 'ground' && zone === 'yard') {
-      const frontRoom = ROOM_MAP.front_yard;
-      const backRoom = ROOM_MAP.back_yard;
-
-      const makeYardFocusPill = (roomId: 'front_yard' | 'back_yard', labelText: string, glowHex: string, title: string, popIdx: number) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'room-nav-pill';
-        btn.dataset.room = roomId;
-        btn.style.setProperty('--room-glow', glowHex);
-        btn.title = title;
-
-        const dot = document.createElement('span');
-        dot.className = 'room-glow-dot';
-        dot.style.background = glowHex;
-
-        const label = document.createElement('span');
-        if (roomId === 'front_yard') {
-          label.className = 'yard-farm-pill-label';
-        } else if (roomId === 'back_yard') {
-          label.className = 'yard-garden-pill-label';
-        }
-        label.textContent = labelText;
-
-        btn.append(dot, label);
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          sfx.playPop(popIdx);
-          this.setActiveRoomPill(roomId);
-          gameEvents.emit('focus-room', roomId);
-          if (roomId === 'front_yard') {
-            this.openFarmModal();
-          } else if (roomId === 'back_yard') {
-            this.openGardenModal();
-          }
-        });
-        return btn;
-      };
-
-      const enterDoorBtn = document.createElement('button');
-      enterDoorBtn.type = 'button';
-      enterDoorBtn.className = 'room-nav-pill yard-enter-pill';
-      enterDoorBtn.style.setProperty('--room-glow', '#e6a640');
-      enterDoorBtn.title = '🚪 推开装甲正门并掀开屋顶，直接进入 1F+2F 安全屋室内生活层';
-      enterDoorBtn.innerHTML = '<span>🏠 堡垒正门</span>';
-      enterDoorBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        sfx.playOpenFridge();
-        this.setActiveRoomPill('overview');
-        gameEvents.emit('enter-safehouse-zone', { zone: 'interior', entry: 'front' });
-      });
-
-      this.elNavRoomsGroup.append(
-        makeYardFocusPill(
-          'front_yard',
-          '🌻 前院菜地',
-          frontRoom.glowHex,
-          `${frontRoom.icon} ${frontRoom.name} — 聚焦前院菜地、盘山闸门与堡垒外景`,
-          1
-        ),
-        enterDoorBtn,
-        makeYardFocusPill(
-          'back_yard',
-          '🎋 后院池塘',
-          backRoom.glowHex,
-          `${backRoom.icon} ${backRoom.name} — 聚焦后院山泉池塘、原木钓鱼台与盆栽露台`,
-          3
-        )
-      );
-
-      this.updateRoomPillHighlights();
+      // Single-pill Yard nav: Front Yard / Back Yard status is shown directly on the floor-group zone pills
+      this.elNavRoomsGroup.classList.add('hidden');
+      this.elNavRoomsDivider?.classList.add('hidden');
       this.updateYardFarmNavPill();
       this.updateYardGardenNavPill();
       return;
     }
+
+    this.elNavRoomsGroup.classList.remove('hidden');
+    this.elNavRoomsDivider?.classList.remove('hidden');
 
     const rooms = getRoomsByFloor(floor);
 
@@ -2485,7 +2475,7 @@ export class UIController {
     } else {
       this.elPhoneStatusLine.textContent = isApoc
         ? '⚠️ 信号中断：全城快递已停运，末日后请下山前往十字商业街（7大商铺与夜市广场）免费“零元购”补货！'
-        : '灾前倒计时极速仓配：可一键“闪电直达门口”立刻拆箱，覆盖商业街生鲜零食、医药防护、户外能源与五金百货！';
+        : '灾前倒计时极速仓配：点击下方「⚡ 闪电直达」整箱秒送家门口拆箱区，屋内按 R 即可一键入库！';
       this.elPhonePendingInfo.textContent = `门口待拆：${state.porchBoxes.length} 箱 · 次日待送：${state.pendingTomorrowBoxes.length} 箱`;
     }
     this.elPhoneCashInfo.textContent = `可用资金：¥${state.cash.toLocaleString('zh-CN')}`;
@@ -2527,7 +2517,7 @@ export class UIController {
             <div class="shop-card-price">¥${item.bulkPrice}</div>
           </div>
           <button class="px-btn px-btn-gold px-btn-sm" ${isApoc || state.cash < item.bulkPrice ? 'disabled' : ''}>
-            立即下单
+            ⚡ 闪电直达
           </button>
         `;
 
@@ -2981,33 +2971,222 @@ export class UIController {
     if (this.navSceneMode !== 'SafeHouseScene') return;
     const summary = gameStore.getFarmSummary();
     const hasRipe = summary.ripeCount > 0;
-    const isYardMode = this.activeFloor === 'ground' && this.activeZone === 'yard';
-
-    const yardFarmPill = this.elNavRoomsGroup?.querySelector<HTMLButtonElement>(
-      '.room-nav-pill[data-room="front_yard"]'
-    );
-    if (yardFarmPill) {
-      const labelEl = yardFarmPill.querySelector<HTMLSpanElement>('.yard-farm-pill-label');
-      if (labelEl) {
-        labelEl.textContent = hasRipe ? `🌻 前院菜地·${summary.ripeCount}熟` : '🌻 前院菜地';
-      }
-      yardFarmPill.classList.toggle('has-ripe', hasRipe);
-      yardFarmPill.title = hasRipe
-        ? `🌻 山顶前院菜地 — 有 ${summary.ripeCount} 块作物已成熟可采摘（待浇水 ${summary.dryCount} 块），点击聚焦并打开前院农田管理`
-        : `🌻 山顶前院菜地 — 已种 ${summary.plantedCount}/6 块（待浇水 ${summary.dryCount} 块），点击聚焦并打开前院农田管理`;
-    }
 
     const frontZonePill = this.elRoomNavBar.querySelector<HTMLButtonElement>(
       '.zone-pill[data-zone="front_yard"]'
     );
     if (frontZonePill) {
       const labelEl = frontZonePill.querySelector<HTMLSpanElement>('span');
-      const showIndoorBadge = hasRipe && !isYardMode;
       if (labelEl) {
-        labelEl.textContent = showIndoorBadge ? `🌻 前院·${summary.ripeCount}熟` : '🌻 前院';
+        labelEl.textContent = hasRipe ? `🌻 前院·${summary.ripeCount}熟` : '🌻 前院';
       }
-      frontZonePill.classList.toggle('has-ripe', showIndoorBadge);
+      frontZonePill.classList.toggle('has-ripe', hasRipe);
+      frontZonePill.title = hasRipe
+        ? `🌻 山顶前院（快捷键 0）— 有 ${summary.ripeCount} 块菜地作物成熟可采摘（已种 ${summary.plantedCount}/6 · 待浇水 ${summary.dryCount} 块）`
+        : `🌻 山顶前院（快捷键 0）— 堡垒外景、高压电网与前院菜地（已种 ${summary.plantedCount}/6 · 待浇水 ${summary.dryCount} 块）`;
     }
+  }
+
+  private renderSynergyStrip(forceComboPop = false): void {
+    const state = gameStore.getState();
+    const inHome = state.currentScene === 'SafeHouseScene';
+    const spring = gameStore.getSpringWaterStatus();
+    const cw = gameStore.getCablewayStatus();
+    const activeClues = gameStore.getActiveTreasureClues();
+    const estateFeast = gameStore.getEstatePantryStatus();
+    const { pantry, uniqueTypes, buff } = estateFeast;
+
+    const showSpring = spring.sluiceOpen;
+    const showCableway = cw.boxesCount > 0;
+    const showClues = activeClues.length > 0;
+    const showBuff = Boolean(buff?.active);
+    const showFeastReady = !showBuff && inHome && uniqueTypes >= 2;
+    const showCombo = !inHome && this.sweepComboCount >= 2;
+
+    const clueIdsKey = activeClues.map((c) => c.def.id).join(',');
+    const synergyKey = [
+      inHome ? 'H' : 'D',
+      showSpring ? `S:${spring.bonusWaterDays.toFixed(1)}:${spring.autoWaterPlots}:${spring.maintainedToday ? 1 : 0}` : 'S:0',
+      showCableway ? `C:${cw.boxesCount}:${cw.totalItems}:${cw.maxBoxes}` : 'C:0',
+      showClues ? `L:${activeClues.length}:${clueIdsKey}` : 'L:0',
+      showBuff && buff ? `B:${buff.tier}:${buff.expiresAfterDay}` : showFeastReady ? `F:${uniqueTypes}:${pantry.yardVeggies}/${pantry.greenhouseFresh}/${pantry.pondFish}` : 'F:0',
+      showCombo ? `K:${this.sweepComboCount}:${this.sweepComboFever ? 1 : 0}` : 'K:0',
+    ].join('|');
+
+    const hasAny = showSpring || showCableway || showClues || showBuff || showFeastReady || showCombo;
+    if (!hasAny) {
+      this.lastSynergyKey = '';
+      this.elSynergyStrip.innerHTML = '';
+      this.elSynergyStrip.classList.add('hidden');
+      return;
+    }
+
+    if (synergyKey === this.lastSynergyKey && !forceComboPop) {
+      this.elSynergyStrip.classList.remove('hidden');
+      return;
+    }
+    this.lastSynergyKey = synergyKey;
+    this.elSynergyStrip.innerHTML = '';
+
+    // 1. Mountain Spring Water-Cycle Pill
+    if (showSpring) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-spring';
+      btn.dataset.synergy = 'spring';
+      btn.textContent = `💧 活水 +${spring.bonusWaterDays.toFixed(1)}天`;
+      btn.title = inHome
+        ? `山泉活水循环运行中：B1 净水 +${spring.bonusWaterDays.toFixed(1)}天 · 前院晨露自灌 ${spring.autoWaterPlots} 块${
+            spring.maintainedToday ? '（满压）' : ''
+          } · 点击聚焦后院引泉闸轮`
+        : `山顶山泉活水运行中：B1 净水 +${spring.bonusWaterDays.toFixed(1)}天 · 前院晨露自灌 ${spring.autoWaterPlots} 块`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (gameStore.getState().currentScene === 'SafeHouseScene') {
+          sfx.playPop(3);
+          gameEvents.emit('focus-hilltop-target', 'spring_sluice');
+        } else {
+          sfx.playPop(2);
+          this.showToast(
+            `💧 山顶山泉活水运行中：B1 净水 +${spring.bonusWaterDays.toFixed(1)} 天、前院晨露自灌 ${spring.autoWaterPlots} 块！`
+          );
+        }
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    // 2. Cableway Unload Cargo Pill (warm butter-gold when boxes > 0)
+    if (showCableway) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-cableway';
+      btn.dataset.synergy = 'cableway';
+      btn.textContent = `🚡 索道待收 ×${cw.boxesCount}箱`;
+      btn.title = inHome
+        ? `山顶前院索道卸货台待收 ${cw.boxesCount}/${cw.maxBoxes} 箱（共 ${cw.totalItems} 件物资）· 点击聚焦索道卸货台（屋内按 R 可一键全收）`
+        : `山顶前院索道卸货台已有 ${cw.boxesCount}/${cw.maxBoxes} 箱（${cw.totalItems} 件物资），回山顶前院可一键收货！`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (gameStore.getState().currentScene === 'SafeHouseScene') {
+          sfx.playPop(4);
+          gameEvents.emit('focus-hilltop-target', 'cableway_landing');
+        } else {
+          sfx.playPop(2);
+          this.showToast(`🚡 回山顶前院可一键收货（当前待收 ${cw.boxesCount} 箱 / ${cw.totalItems} 件物资）`);
+        }
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    // 3. Active Treasure Clues Pill
+    if (showClues) {
+      const targets: string[] = [];
+      const seen = new Set<string>();
+      for (const { def } of activeClues) {
+        const locLabel = this.getDistrictLocationDisplayName(def.shopId ?? def.locationId, true);
+        if (!seen.has(locLabel)) {
+          seen.add(locLabel);
+          targets.push(locLabel);
+        }
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-clue';
+      btn.dataset.synergy = 'clues';
+      btn.textContent = `🗺️ 秘宝线索 ×${activeClues.length}`;
+      btn.title = inHome
+        ? `活跃山下秘宝线索（${targets.join('、')}）· 点击查看目标商铺清单`
+        : `活跃山下秘宝线索（${targets.join('、')}）· 点击快速定位首个线索商铺`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const liveClues = gameStore.getActiveTreasureClues();
+        if (liveClues.length === 0) {
+          this.renderSynergyStrip();
+          return;
+        }
+        if (gameStore.getState().currentScene === 'DistrictScene') {
+          const first = liveClues[0].def;
+          const targetLoc = first.shopId ?? first.locationId;
+          const locName = this.getDistrictLocationDisplayName(targetLoc, true);
+          sfx.playPop(5);
+          gameEvents.emit('focus-district-shop', targetLoc);
+          this.showToast(`🗺️ 已定位秘宝线索【${locName}】${first.title}：${first.hint}`);
+        } else {
+          const liveTargets: string[] = [];
+          const liveSeen = new Set<string>();
+          for (const { def } of liveClues) {
+            const name = this.getDistrictLocationDisplayName(def.shopId ?? def.locationId, true);
+            if (!liveSeen.has(name)) {
+              liveSeen.add(name);
+              liveTargets.push(name);
+            }
+          }
+          sfx.playPop(3);
+          this.showToast(`🗺️ 当前有 ${liveClues.length} 处山下秘宝线索待探索：${liveTargets.join('、')}（下山进镇寻宝！）`);
+        }
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    // 4. Active Expedition Buff OR Estate Feast Ready Pill
+    if (showBuff && buff) {
+      const speedPct = Math.round((buff.moveSpeedMult - 1) * 100);
+      const lootPct = Math.round(buff.bonusLootChance * 100);
+      const buffDetail = `${buff.label}：移速 +${speedPct}%${
+        buff.extraSweep > 0 ? ` · 扫货每次 +${buff.extraSweep}` : ''
+      } · 连击窗 +${buff.comboWindowBonus.toFixed(1)}s · 额外加赠 ${lootPct}%（持续至 Day ${buff.expiresAfterDay}）`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-buff';
+      btn.dataset.synergy = 'expedition_buff';
+      btn.textContent = '🌟 远征Buff生效';
+      btn.title = buffDetail;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(5);
+        this.showToast(`🌟 ${buffDetail}`);
+      });
+      this.elSynergyStrip.appendChild(btn);
+    } else if (showFeastReady) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'synergy-pill is-feast-ready';
+      btn.dataset.synergy = 'feast_ready';
+      btn.textContent = `🍲 盛宴准备 ${uniqueTypes}/3`;
+      btn.title = `庄园自产食材已备齐 ${uniqueTypes}/3 类（菜地 ${pantry.yardVeggies} / 温室 ${pantry.greenhouseFresh} / 山泉鱼 ${pantry.pondFish}）· 点击聚焦 1F 火锅开席激活远征 Buff！`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(4);
+        gameEvents.emit('focus-hilltop-target', 'hotpot');
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    // 5. District Scavenging Combo / FEVER Badge
+    if (showCombo) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `synergy-pill ${this.sweepComboFever ? 'is-fever' : 'is-combo'}${
+        forceComboPop ? ' synergy-pill-pop' : ''
+      }`;
+      btn.dataset.synergy = 'sweep_combo';
+      btn.textContent = this.sweepComboFever
+        ? `🔥 FEVER ×${this.sweepComboCount}!`
+        : `🔥 扫货连击 ×${this.sweepComboCount}`;
+      btn.title = this.sweepComboFever
+        ? `🔥 FEVER 狂热扫货中！每次扫货额外 +1 件，每 3 连白嫖加赠 1 件物资！${
+            this.sweepComboBonusText ? `（${this.sweepComboBonusText}）` : ''
+          }`
+        : '继续快速扫货达成 ×3 即可激活 🔥 FEVER 狂热连击增益！';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sfx.playPop(6);
+        this.showToast(btn.title);
+      });
+      this.elSynergyStrip.appendChild(btn);
+    }
+
+    this.elSynergyStrip.classList.remove('hidden');
   }
 
   private openFarmModal(focusPlotId?: string): void {
@@ -3517,40 +3696,22 @@ export class UIController {
     const spring = gameStore.getSpringWaterStatus();
     const fishRemaining = Math.max(0, POND_DAILY_LIMIT - state.pondFishesCaughtToday);
     const hasBloom = summary.cozyBonus > 0;
-    const isYardMode = this.activeFloor === 'ground' && this.activeZone === 'yard';
     const springHint = spring.sluiceOpen
       ? `山泉活水 +${spring.bonusWaterDays.toFixed(1)}天${
           spring.driftKind && !spring.driftClaimedToday ? ' · 有漂流宝物待捞！' : ''
         }`
       : '山泉闸门已关闭';
 
-    const yardGardenPill = this.elNavRoomsGroup?.querySelector<HTMLButtonElement>(
-      '.room-nav-pill[data-room="back_yard"]'
-    );
-    if (yardGardenPill) {
-      const labelEl = yardGardenPill.querySelector<HTMLSpanElement>('.yard-garden-pill-label');
-      if (labelEl) {
-        labelEl.textContent = hasBloom
-          ? `🎋 后院·+${summary.cozyBonus}温馨`
-          : fishRemaining > 0
-            ? `🎋 后院池塘·可钓${fishRemaining}`
-            : '🎋 后院池塘';
-      }
-      yardGardenPill.classList.toggle('has-bloom', hasBloom);
-      yardGardenPill.title = `🎋 山顶后院园林 — ${springHint} · 盛放 ${summary.bloomingCount}/6 处（常驻 +${summary.cozyBonus} 温馨度 · 待照料 ${summary.dryCount} 处）· 山泉垂钓今日剩余 ${fishRemaining}/${POND_DAILY_LIMIT} 次`;
-    }
-
     const backZonePill = this.elRoomNavBar.querySelector<HTMLButtonElement>(
       '.zone-pill[data-zone="back_yard"]'
     );
     if (backZonePill) {
       const labelEl = backZonePill.querySelector<HTMLSpanElement>('span');
-      const showIndoorCue = hasBloom && !isYardMode;
       if (labelEl) {
-        labelEl.textContent = showIndoorCue ? `🎋 后院·+${summary.cozyBonus}` : '🎋 后院';
+        labelEl.textContent = hasBloom ? `🎋 后院·+${summary.cozyBonus}温馨` : '🎋 后院';
       }
-      backZonePill.classList.toggle('has-bloom', showIndoorCue);
-      backZonePill.title = `前往静谧后院园林：盛放 ${summary.bloomingCount}/6 处（+${summary.cozyBonus} 温馨度）· 山泉垂钓余 ${fishRemaining}/${POND_DAILY_LIMIT} 次`;
+      backZonePill.classList.toggle('has-bloom', hasBloom);
+      backZonePill.title = `🎋 山顶后院园林 — ${springHint} · 盛放 ${summary.bloomingCount}/6 处（+${summary.cozyBonus} 温馨度 · 待照料 ${summary.dryCount} 处）· 山泉垂钓余 ${fishRemaining}/${POND_DAILY_LIMIT} 次`;
     }
   }
 
@@ -4201,6 +4362,10 @@ export class UIController {
     this.currentPlayerRoom = null;
     this.currentDistrictLocation = 'home_gate';
     this.activeDistrictFocus = 'overview';
+    this.sweepComboCount = 0;
+    this.sweepComboFever = false;
+    this.sweepComboBonusText = '';
+    this.lastSynergyKey = '';
     this.setActiveRoomPill('overview');
     this.syncModalLockState();
     gameStore.resetGame();
@@ -4208,6 +4373,7 @@ export class UIController {
       el.classList.remove('has-clue');
     });
     this.syncFloorAndZoneUI('ground', 'yard', true);
+    this.renderSynergyStrip();
     this.showToast('↺ 已重置存档，重新开始末日前 3 天疯狂囤货！');
     gameEvents.emit('game-reset');
   }
@@ -4610,6 +4776,7 @@ export class UIController {
     const spring = gameStore.getSpringWaterStatus();
     const cw = gameStore.getCablewayStatus();
     const activeClues = gameStore.getActiveTreasureClues();
+    const estateFeast = gameStore.getEstatePantryStatus();
     const inHome = state.currentScene === 'SafeHouseScene';
     const outdoorSlots = DECOR_SLOTS.filter((s) => Boolean(s.outdoor));
     const outdoorPlaced = outdoorSlots.filter((s) => Boolean(state.placedDecorations[s.id])).length;
@@ -4665,6 +4832,20 @@ export class UIController {
     const cablewayUnboxBtnHtml =
       cw.boxesCount > 0 && inHome
         ? `<button id="btn-codex-unbox-cableway" type="button" class="px-btn px-btn-gold px-btn-sm codex-unbox-btn">📦 一键收货入库</button>`
+        : '';
+
+    const { pantry, uniqueTypes, buff: feastBuff } = estateFeast;
+    const feastStripClass = feastBuff?.active ? ' is-buff' : uniqueTypes >= 2 ? ' is-ready' : '';
+    const feastStatusBadge = feastBuff?.active
+      ? `🌟 ${feastBuff.label}（至 Day ${feastBuff.expiresAfterDay}）`
+      : uniqueTypes >= 3
+        ? '🌟 3/3 齐备 · 1F火锅可开山珍全席!'
+        : uniqueTypes === 2
+          ? '🍲 2/3 可开农家火锅（缺1类满席）'
+          : `已集 ${uniqueTypes}/3 类 · 2类起激活远征Buff`;
+    const feastGoBtnHtml =
+      inHome && uniqueTypes >= 2 && !feastBuff?.active
+        ? `<button id="btn-codex-goto-hotpot" type="button" class="px-btn px-btn-gold px-btn-sm codex-feast-go-btn">🔥 去1F火锅开席</button>`
         : '';
 
     const clueListHtml =
@@ -4742,6 +4923,16 @@ export class UIController {
           <span class="codex-estate-pill-meta">${outdoorMetaText}</span>
         </div>
       </div>
+      <div
+        class="codex-feast-strip${feastStripClass}"
+        title="收获前院菜地、2F阳光温室与后院山泉鲜鱼自动存入庄园自产食材库；集齐 2 类在 1F 火锅开农家火锅，集齐 3 类开山珍全席盛宴激活强力远征 Buff！"
+      >
+        <span class="codex-feast-pantry">🍲 自产食材: 菜地 ${pantry.yardVeggies} / 温室 ${pantry.greenhouseFresh} / 山泉鱼 ${pantry.pondFish}</span>
+        <div class="codex-feast-right">
+          <span class="codex-feast-status">${feastStatusBadge}</span>
+          ${feastGoBtnHtml}
+        </div>
+      </div>
       <div class="codex-m2-grid">
         <div class="codex-m2-card codex-cableway-card${cw.boxesCount > 0 || cw.powerBoostActive ? ' is-active' : ''}">
           <div class="codex-m2-head">
@@ -4765,6 +4956,12 @@ export class UIController {
         </div>
       </div>
     `;
+
+    estateBanner.querySelector('#btn-codex-goto-hotpot')?.addEventListener('click', () => {
+      sfx.playPop(4);
+      this.closeCodexModal();
+      gameEvents.emit('focus-hilltop-target', 'hotpot');
+    });
 
     estateBanner.querySelector('#btn-codex-unbox-cableway')?.addEventListener('click', () => {
       const res = gameStore.unboxCablewayCargo();

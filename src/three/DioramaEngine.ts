@@ -86,6 +86,49 @@ interface CachedWorldLabel {
   y: number;
 }
 
+interface ProjectedLabelCandidate {
+  def: WorldLabelDef;
+  rec: CachedWorldLabel;
+  priority: number;
+  displayText: string;
+  estW: number;
+  estH: number;
+  baseX: number;
+  baseY: number;
+  distCenter: number;
+  order: number;
+}
+
+interface PlacedLabelRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function estimateChipWidth(text: string): number {
+  let cjkCount = 0;
+  let asciiCount = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      // Surrogate pair (emoji / supplementary ideograph)
+      cjkCount += 1.25;
+      if (i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) i++;
+      }
+    } else if (code === 0xfe0f || code === 0x200d) {
+      continue;
+    } else if (code >= 0x2600) {
+      cjkCount += 1;
+    } else {
+      asciiCount += 1;
+    }
+  }
+  return Math.min(230, Math.max(58, cjkCount * 11.5 + asciiCount * 6.5 + 22));
+}
+
 interface TransitionFlightState {
   target: ActiveScene;
   direction: 'downhill' | 'uphill';
@@ -195,6 +238,8 @@ export class DioramaEngine {
   private readonly scratchRestPos = new THREE.Vector3();
   private readonly scratchFlightLook = new THREE.Vector3();
   private readonly activeLabelIds = new Set<string>();
+  private readonly labelCandidatesScratch: ProjectedLabelCandidate[] = [];
+  private readonly placedRectsScratch: PlacedLabelRect[] = [];
 
   private keysDown = new Set<string>();
   private queuedPress = new Set<string>();
@@ -979,6 +1024,9 @@ export class DioramaEngine {
       gameEvents.on('focus-room', (target: RoomId | 'overview') => {
         this.applyRoomFocus(target);
       }),
+      gameEvents.on('focus-hilltop-target', (target) => {
+        this.applyHilltopTargetFocus(target);
+      }),
       gameEvents.on('focus-district-shop', (target: DistrictLocationId | 'overview') => {
         this.applyDistrictShopFocus(target);
       }),
@@ -1122,6 +1170,56 @@ export class DioramaEngine {
     this.temporaryFocusZoom = 0.54;
     this.targetLook.copy(this.temporaryFocusTarget);
     this.targetZoom = 0.54;
+    this.targetPanOffset.set(0, 0, 0);
+    this.forceShadowUpdate();
+  }
+
+  private applyHilltopTargetFocus(target: 'spring_sluice' | 'cableway_landing' | 'b1_utility' | 'hotpot'): void {
+    if (this.activeScene !== 'SafeHouseScene') return;
+
+    if (target === 'b1_utility') {
+      if (this.safeHouse.getActiveFloor() !== 'basement') {
+        gameStore.setSafeHouseFloor('basement');
+        this.safeHouse.setFloor('basement', false);
+        gameEvents.emit('switch-floor', 'basement');
+      }
+      this.temporaryFocusTarget = new THREE.Vector3(6.6, 0.9, -2.6);
+      this.temporaryFocusZoom = 0.54;
+      this.targetLook.copy(this.temporaryFocusTarget);
+      this.targetZoom = 0.54;
+      this.targetPanOffset.set(0, 0, 0);
+      this.forceShadowUpdate();
+      return;
+    }
+
+    if (this.safeHouse.getActiveFloor() !== 'ground') {
+      gameStore.setSafeHouseFloor('ground');
+      this.safeHouse.setFloor('ground', false);
+      gameEvents.emit('switch-floor', 'ground');
+    }
+
+    if (target === 'hotpot') {
+      if (this.safeHouse.getActiveZone() !== 'interior') {
+        this.safeHouse.setZone('interior', 'front');
+      }
+      this.temporaryFocusTarget = new THREE.Vector3(-1.5, 0.9, 2.4);
+      this.temporaryFocusZoom = 0.52;
+    } else if (target === 'spring_sluice') {
+      if (this.safeHouse.getActiveZone() !== 'yard') {
+        this.safeHouse.setZone('yard', 'back');
+      }
+      this.temporaryFocusTarget = new THREE.Vector3(15.5, 0.8, -4.6);
+      this.temporaryFocusZoom = 0.54;
+    } else {
+      if (this.safeHouse.getActiveZone() !== 'yard') {
+        this.safeHouse.setZone('yard', 'front');
+      }
+      this.temporaryFocusTarget = new THREE.Vector3(-15.15, 0.9, -5.58);
+      this.temporaryFocusZoom = 0.54;
+    }
+
+    this.targetLook.copy(this.temporaryFocusTarget);
+    this.targetZoom = this.temporaryFocusZoom;
     this.targetPanOffset.set(0, 0, 0);
     this.forceShadowUpdate();
   }
@@ -1568,46 +1666,196 @@ export class DioramaEngine {
   private syncWorldLabels(defs: WorldLabelDef[]): void {
     const activeIds = this.activeLabelIds;
     activeIds.clear();
-    for (const def of defs) {
+
+    const candidates = this.labelCandidatesScratch;
+    candidates.length = 0;
+
+    const isOverview = this.cameraMode === 'overview';
+    const vw = this.viewportWidth;
+    const vh = this.viewportHeight;
+    const halfW = vw * 0.5;
+    const halfH = vh * 0.5;
+
+    for (let i = 0; i < defs.length; i++) {
+      const def = defs[i];
       activeIds.add(def.id);
+
+      const priority = def.priority ?? 50;
+      const displayText = isOverview && priority < 75 && def.compactText ? def.compactText : def.text;
       const clickClass = def.clickable && !def.className?.includes('is-clickable') ? ' is-clickable' : '';
       const nextClass = `${def.className ? `world-chip ${def.className}` : 'world-chip'}${clickClass}`;
+
       let rec = this.labelElements.get(def.id);
       if (!rec) {
         const el = document.createElement('div');
         el.className = nextClass;
-        el.textContent = def.text;
+        el.textContent = displayText;
         el.dataset.chipId = def.id;
         el.style.left = '0px';
         el.style.top = '0px';
         el.style.willChange = 'transform';
         this.labelsLayer.appendChild(el);
-        rec = { el, className: nextClass, text: def.text, visible: true, x: NaN, y: NaN };
+        rec = { el, className: nextClass, text: displayText, visible: true, x: NaN, y: NaN };
         this.labelElements.set(def.id, rec);
       } else {
         if (rec.className !== nextClass) {
           rec.className = nextClass;
           rec.el.className = nextClass;
         }
-        if (rec.text !== def.text) {
-          rec.text = def.text;
-          rec.el.textContent = def.text;
+        if (rec.text !== displayText) {
+          rec.text = displayText;
+          rec.el.textContent = displayText;
         }
       }
 
       const pt = this.projectToScreen(def.position);
-      if (rec.visible !== pt.visible) {
-        rec.visible = pt.visible;
-        rec.el.style.display = pt.visible ? '' : 'none';
-      }
-      if (pt.visible) {
-        const rx = Math.round(pt.x * 2) * 0.5;
-        const ry = Math.round(pt.y * 2) * 0.5;
-        if (rec.x !== rx || rec.y !== ry) {
-          rec.x = rx;
-          rec.y = ry;
-          rec.el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+      const inViewBand = pt.visible && pt.x >= -80 && pt.x <= vw + 80 && pt.y >= -40 && pt.y <= vh + 60;
+      if (!inViewBand) {
+        if (rec.visible) {
+          rec.visible = false;
+          rec.el.style.display = 'none';
         }
+        continue;
+      }
+
+      const isCompactDecorPin =
+        Boolean(def.className?.includes('is-decor-pin')) && !Boolean(def.className?.includes('is-selected'));
+      const estW = isCompactDecorPin ? 24 : estimateChipWidth(displayText);
+      const estH = isCompactDecorPin ? 24 : 26;
+
+      // Safe screen clamp bounds (protecting #top-hud + #room-nav-bar + #synergy-strip at top, #bottom-bar at bottom, & left/right edges!)
+      // Note: .world-chip uses translate(-50%, -100%), so anchor (x, y) is bottom-center -> top edge = y - estH, bottom edge = y.
+      const minAnchorY = 114 + estH;
+      const maxAnchorY = Math.max(minAnchorY, vh - 66);
+      const minX = estW * 0.5 + 10;
+      const maxX = Math.max(minX, vw - estW * 0.5 - 10);
+
+      const clampedX = Math.min(maxX, Math.max(minX, pt.x));
+      const clampedY = Math.min(maxAnchorY, Math.max(minAnchorY, pt.y));
+      const distCenter = Math.hypot(clampedX - halfW, clampedY - halfH);
+
+      candidates.push({
+        def,
+        rec,
+        priority,
+        displayText,
+        estW,
+        estH,
+        baseX: clampedX,
+        baseY: clampedY,
+        distCenter,
+        order: i,
+      });
+    }
+
+    // Sort visible chips descending by priority, with jitter-resistant proximity-to-center & Y tie-breakers
+    candidates.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      const dDiff = Math.round(a.distCenter / 12) - Math.round(b.distCenter / 12);
+      if (dDiff !== 0) return dDiff;
+      const yDiff = Math.round(a.baseY / 8) - Math.round(b.baseY / 8);
+      if (yDiff !== 0) return yDiff;
+      return a.order - b.order;
+    });
+
+    const placed = this.placedRectsScratch;
+    placed.length = 0;
+
+    const GAP = 4;
+    const verticalOffsets = [0, -30, 30, -60, 60];
+
+    const hasCollision = (left: number, right: number, top: number, bottom: number): boolean => {
+      for (let j = 0; j < placed.length; j++) {
+        const r = placed[j];
+        if (!(right + GAP <= r.left || r.right + GAP <= left || bottom + GAP <= r.top || r.bottom + GAP <= top)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      const halfChipW = cand.estW * 0.5;
+      const minAnchorY = 114 + cand.estH;
+      const maxAnchorY = Math.max(minAnchorY, vh - 66);
+      const minX = halfChipW + 10;
+      const maxX = Math.max(minX, vw - halfChipW - 10);
+
+      let chosenX = cand.baseX;
+      let chosenY = cand.baseY;
+      let foundFreeSlot = false;
+
+      // Primary vertical nudge sweep (0, -30, +30, -60, +60 px) clamped inside safe viewport band
+      for (let k = 0; k < verticalOffsets.length; k++) {
+        const tryY = Math.min(maxAnchorY, Math.max(minAnchorY, cand.baseY + verticalOffsets[k]));
+        const left = cand.baseX - halfChipW;
+        const right = cand.baseX + halfChipW;
+        const top = tryY - cand.estH;
+        const bottom = tryY;
+        if (!hasCollision(left, right, top, bottom)) {
+          chosenX = cand.baseX;
+          chosenY = tryY;
+          foundFreeSlot = true;
+          break;
+        }
+      }
+
+      // If still overlapping: hide low-priority background chips (< 62) cleanly; keep urgent chips (>= 62) with extra nudges!
+      if (!foundFreeSlot) {
+        if (cand.priority < 62) {
+          if (cand.rec.visible) {
+            cand.rec.visible = false;
+            cand.rec.el.style.display = 'none';
+          }
+          continue;
+        }
+
+        const shiftX = Math.min(96, halfChipW + 24);
+        const fallbackSlots: Array<[number, number]> = [
+          [0, 90],
+          [0, -90],
+          [shiftX, 0],
+          [-shiftX, 0],
+          [shiftX, -30],
+          [-shiftX, -30],
+          [shiftX, 30],
+          [-shiftX, 30],
+        ];
+        for (let k = 0; k < fallbackSlots.length; k++) {
+          const [dx, dy] = fallbackSlots[k];
+          const tryX = Math.min(maxX, Math.max(minX, cand.baseX + dx));
+          const tryY = Math.min(maxAnchorY, Math.max(minAnchorY, cand.baseY + dy));
+          const left = tryX - halfChipW;
+          const right = tryX + halfChipW;
+          const top = tryY - cand.estH;
+          const bottom = tryY;
+          if (!hasCollision(left, right, top, bottom)) {
+            chosenX = tryX;
+            chosenY = tryY;
+            foundFreeSlot = true;
+            break;
+          }
+        }
+      }
+
+      placed.push({
+        left: chosenX - halfChipW,
+        right: chosenX + halfChipW,
+        top: chosenY - cand.estH,
+        bottom: chosenY,
+      });
+
+      if (!cand.rec.visible) {
+        cand.rec.visible = true;
+        cand.rec.el.style.display = '';
+      }
+      const rx = Math.round(chosenX * 2) * 0.5;
+      const ry = Math.round(chosenY * 2) * 0.5;
+      if (cand.rec.x !== rx || cand.rec.y !== ry) {
+        cand.rec.x = rx;
+        cand.rec.y = ry;
+        cand.rec.el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
       }
     }
 
@@ -1808,6 +2056,8 @@ export class DioramaEngine {
     this.unsubscribers.length = 0;
 
     this.clearWorldLabels();
+    this.labelCandidatesScratch.length = 0;
+    this.placedRectsScratch.length = 0;
     this.safeHouse.dispose();
     this.district.dispose();
     this.disposeComposer();

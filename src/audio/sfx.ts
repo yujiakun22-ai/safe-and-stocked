@@ -1873,6 +1873,195 @@ class CozyAudioEngine {
       osc.stop(chordStart + 0.54);
     });
   }
+
+  public playFeastFanfare(tier: 1 | 2): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+    const isGrand = tier === 2;
+
+    // 1. Gentle warm hotpot steam shimmer + comforting low chord bed
+    const steamDur = isGrand ? 0.62 : 0.46;
+    const steamNoise = ctx.createBufferSource();
+    steamNoise.buffer = this.getNoiseBuffer(ctx);
+    steamNoise.loop = true;
+
+    const steamBp = ctx.createBiquadFilter();
+    steamBp.type = 'bandpass';
+    steamBp.Q.setValueAtTime(1.8, now);
+    steamBp.frequency.setValueAtTime(1150, now);
+    steamBp.frequency.exponentialRampToValueAtTime(isGrand ? 2350 : 1850, now + steamDur);
+
+    const steamGain = ctx.createGain();
+    steamGain.gain.setValueAtTime(0.0008, now);
+    steamGain.gain.linearRampToValueAtTime(isGrand ? 0.042 : 0.032, now + 0.08);
+    steamGain.gain.exponentialRampToValueAtTime(0.0008, now + steamDur);
+
+    steamNoise.connect(steamBp);
+    steamBp.connect(steamGain);
+    steamGain.connect(out);
+    steamNoise.start(now, Math.random() * 0.25);
+    steamNoise.stop(now + steamDur + 0.04);
+
+    // Warm resonant lowpass bus for Nintendo matte clay celesta/marimba blend
+    const warmFilter = ctx.createBiquadFilter();
+    warmFilter.type = 'lowpass';
+    warmFilter.frequency.setValueAtTime(isGrand ? 4900 : 3900, now);
+    warmFilter.connect(out);
+
+    const bedNotes = isGrand ? [261.63, 329.63, 392.0] : [261.63, 392.0];
+    bedNotes.forEach((freq) => {
+      const pad = ctx.createOscillator();
+      const padGain = ctx.createGain();
+      pad.type = 'sine';
+      pad.frequency.setValueAtTime(freq, now);
+      padGain.gain.setValueAtTime(0.0008, now);
+      padGain.gain.linearRampToValueAtTime(isGrand ? 0.036 : 0.03, now + 0.06);
+      padGain.gain.exponentialRampToValueAtTime(0.0008, now + (isGrand ? 0.92 : 0.72));
+      pad.connect(padGain);
+      padGain.connect(warmFilter);
+      pad.start(now);
+      pad.stop(now + (isGrand ? 0.96 : 0.76));
+    });
+
+    // 2. Cozy jubilant major chord arpeggio (brighter & richer Cmaj9 flourish for Tier 2)
+    const arpeggio = isGrand
+      ? [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98]
+      : [523.25, 659.25, 783.99, 880.0, 1046.5];
+    const stepSec = isGrand ? 0.058 : 0.068;
+
+    arpeggio.forEach((freq, idx) => {
+      const start = now + 0.035 + idx * stepSec;
+      const isCrown = idx === arpeggio.length - 1;
+      const tail = isCrown ? (isGrand ? 0.64 : 0.5) : 0.28;
+
+      // Clay marimba fundamental
+      const marimba = ctx.createOscillator();
+      const mGain = ctx.createGain();
+      marimba.type = 'triangle';
+      marimba.frequency.setValueAtTime(freq * 1.012, start);
+      marimba.frequency.exponentialRampToValueAtTime(freq, start + 0.014);
+      mGain.gain.setValueAtTime(0.0008, start);
+      mGain.gain.linearRampToValueAtTime(isCrown ? 0.125 : 0.095, start + 0.009);
+      mGain.gain.exponentialRampToValueAtTime(0.0008, start + tail);
+      marimba.connect(mGain);
+      mGain.connect(warmFilter);
+      marimba.start(start);
+      marimba.stop(start + tail + 0.025);
+
+      // Celesta bell octave overtone
+      const celesta = ctx.createOscillator();
+      const cGain = ctx.createGain();
+      celesta.type = 'sine';
+      celesta.frequency.setValueAtTime(freq * 2, start);
+      cGain.gain.setValueAtTime(0.0008, start);
+      cGain.gain.linearRampToValueAtTime(
+        isCrown ? (isGrand ? 0.062 : 0.046) : isGrand ? 0.042 : 0.03,
+        start + 0.007
+      );
+      cGain.gain.exponentialRampToValueAtTime(0.0008, start + tail * 0.85);
+      celesta.connect(cGain);
+      cGain.connect(warmFilter);
+      celesta.start(start);
+      celesta.stop(start + tail * 0.9);
+    });
+
+    // 3. Crowning festive chord bloom
+    const crownStart = now + 0.035 + (arpeggio.length - 1) * stepSec + 0.012;
+    const crownNotes = isGrand ? [1046.5, 1318.51, 1567.98, 2093.0] : [783.99, 1046.5];
+    crownNotes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, crownStart);
+      g.gain.setValueAtTime(0.0008, crownStart);
+      g.gain.linearRampToValueAtTime(isGrand ? (idx === 3 ? 0.032 : 0.046) : 0.042, crownStart + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0008, crownStart + (isGrand ? 0.58 : 0.44));
+      osc.connect(g);
+      g.connect(warmFilter);
+      osc.start(crownStart);
+      osc.stop(crownStart + (isGrand ? 0.62 : 0.48));
+    });
+  }
+
+  public playFeverCombo(comboCount: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    const clamped = Math.max(1, Math.min(Math.trunc(Number.isFinite(comboCount) ? comboCount : 1), 10));
+    const isFever = clamped >= 3;
+    // Escalating 2-octave C-major pentatonic ladder for combo 1..10
+    const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
+    const freq = pentatonic[clamped - 1];
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isFever ? 5400 : 4200, now);
+    filter.connect(out);
+
+    // 1. Crisp escalating pentatonic clay chime
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(freq * 1.015, now);
+    body.frequency.exponentialRampToValueAtTime(freq, now + 0.01);
+    bodyGain.gain.setValueAtTime(0.0008, now);
+    bodyGain.gain.linearRampToValueAtTime(isFever ? 0.115 : 0.1, now + 0.007);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.19);
+    body.connect(bodyGain);
+    bodyGain.connect(filter);
+    body.start(now);
+    body.stop(now + 0.21);
+
+    const overtone = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    overtone.type = 'sine';
+    overtone.frequency.setValueAtTime(Math.min(freq * 2, 3135.96), now);
+    oGain.gain.setValueAtTime(0.0008, now);
+    oGain.gain.linearRampToValueAtTime(isFever ? 0.048 : 0.036, now + 0.006);
+    oGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.15);
+    overtone.connect(oGain);
+    oGain.connect(filter);
+    overtone.start(now);
+    overtone.stop(now + 0.17);
+
+    // 2. Sparkly double-bell accent when comboCount >= 3 (FEVER!)
+    if (isFever) {
+      const bonusHit = clamped % 3 === 0;
+      const bellFreqs = [Math.min(freq * 1.5, 2637.02), Math.min(freq * 2, 3135.96)];
+      bellFreqs.forEach((bFreq, idx) => {
+        const start = now + 0.044 + idx * 0.05;
+        const tail = bonusHit && idx === 1 ? 0.28 : 0.2;
+
+        const bell = ctx.createOscillator();
+        const bellGain = ctx.createGain();
+        bell.type = 'sine';
+        bell.frequency.setValueAtTime(bFreq, start);
+        bellGain.gain.setValueAtTime(0.0008, start);
+        bellGain.gain.linearRampToValueAtTime(bonusHit ? 0.068 : 0.056, start + 0.006);
+        bellGain.gain.exponentialRampToValueAtTime(0.0008, start + tail);
+        bell.connect(bellGain);
+        bellGain.connect(filter);
+        bell.start(start);
+        bell.stop(start + tail + 0.02);
+
+        const sparkle = ctx.createOscillator();
+        const sparkleGain = ctx.createGain();
+        sparkle.type = 'triangle';
+        sparkle.frequency.setValueAtTime(bFreq * 0.5, start);
+        sparkleGain.gain.setValueAtTime(0.0008, start);
+        sparkleGain.gain.linearRampToValueAtTime(0.038, start + 0.006);
+        sparkleGain.gain.exponentialRampToValueAtTime(0.0008, start + tail * 0.8);
+        sparkle.connect(sparkleGain);
+        sparkleGain.connect(filter);
+        sparkle.start(start);
+        sparkle.stop(start + tail * 0.85);
+      });
+    }
+  }
 }
 
 export const sfx = new CozyAudioEngine();

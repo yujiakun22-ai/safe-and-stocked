@@ -90,6 +90,9 @@ type EventMap = {
   'cableway-unboxed': { moved: number; overflow: number };
   'clue-discovered': { stashId: string; source: ClueSource; title: string; hint: string };
   'clue-claimed': { stashId: string; title: string; rewardSummary: string };
+  'estate-feast': { tier: 1 | 2; label: string; moodGain: number };
+  'sweep-combo': { count: number; fever: boolean; bonusText?: string };
+  'focus-hilltop-target': 'spring_sluice' | 'cableway_landing' | 'b1_utility' | 'hotpot';
 };
 
 type Handler<T> = (payload: T) => void;

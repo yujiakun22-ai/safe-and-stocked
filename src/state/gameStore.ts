@@ -111,6 +111,23 @@ export interface StockTransfer {
   targetContainerId: string;
 }
 
+export interface EstatePantry {
+  yardVeggies: number;
+  greenhouseFresh: number;
+  pondFish: number;
+}
+
+export interface ExpeditionBuff {
+  active: boolean;
+  tier: 1 | 2;
+  label: string;
+  expiresAfterDay: number;
+  moveSpeedMult: number;
+  extraSweep: number;
+  comboWindowBonus: number;
+  bonusLootChance: number;
+}
+
 export interface GameState {
   day: number; // -3, -2, -1 (Pre-apocalypse) -> 1, 2, 3... (Apocalypse)
   phase: GamePhase;
@@ -173,6 +190,8 @@ export interface GameState {
   armorShield: number;
   scraped: boolean;
   zombiesDefeatedTotal: number;
+  estatePantry: EstatePantry;
+  expeditionBuff: ExpeditionBuff | null;
   weather: WeatherState;
 }
 
@@ -392,6 +411,8 @@ function createInitialState(): GameState {
     armorShield: 0,
     scraped: false,
     zombiesDefeatedTotal: 0,
+    estatePantry: { yardVeggies: 0, greenhouseFresh: 0, pondFish: 0 },
+    expeditionBuff: null,
     weather: {
       activeDisaster: null,
       daysRemaining: 0,
@@ -882,6 +903,70 @@ class GameStore {
           disasterCycleIndex,
           lastSettlement,
         };
+      }
+
+      // Safe migration for M3 Estate Pantry & Expedition Buff fields
+      if (!parsed.estatePantry || typeof parsed.estatePantry !== 'object') {
+        parsed.estatePantry = { yardVeggies: 0, greenhouseFresh: 0, pondFish: 0 };
+      } else {
+        const rawPantry = parsed.estatePantry as Partial<EstatePantry>;
+        const cleanNonNegInt = (v: unknown): number =>
+          typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0;
+        parsed.estatePantry = {
+          yardVeggies: cleanNonNegInt(rawPantry.yardVeggies),
+          greenhouseFresh: cleanNonNegInt(rawPantry.greenhouseFresh),
+          pondFish: cleanNonNegInt(rawPantry.pondFish),
+        };
+      }
+
+      if (!parsed.expeditionBuff || typeof parsed.expeditionBuff !== 'object') {
+        parsed.expeditionBuff = null;
+      } else {
+        const rawBuff = parsed.expeditionBuff as Partial<ExpeditionBuff>;
+        const tier: 1 | 2 | null = rawBuff.tier === 2 ? 2 : rawBuff.tier === 1 ? 1 : null;
+        const expiresAfterDay =
+          typeof rawBuff.expiresAfterDay === 'number' && Number.isFinite(rawBuff.expiresAfterDay)
+            ? Math.trunc(rawBuff.expiresAfterDay)
+            : null;
+        if (tier && expiresAfterDay !== null && rawBuff.active !== false && parsed.day <= expiresAfterDay) {
+          parsed.expeditionBuff = {
+            active: true,
+            tier,
+            label:
+              typeof rawBuff.label === 'string' && rawBuff.label.trim().length > 0
+                ? rawBuff.label
+                : tier === 2
+                  ? '🌟 山珍盛宴远征 Buff'
+                  : '🍲 农家火锅远征 Buff',
+            expiresAfterDay,
+            moveSpeedMult:
+              typeof rawBuff.moveSpeedMult === 'number' && Number.isFinite(rawBuff.moveSpeedMult)
+                ? rawBuff.moveSpeedMult
+                : tier === 2
+                  ? 1.15
+                  : 1.08,
+            extraSweep:
+              typeof rawBuff.extraSweep === 'number' && Number.isFinite(rawBuff.extraSweep)
+                ? Math.max(0, Math.trunc(rawBuff.extraSweep))
+                : tier === 2
+                  ? 1
+                  : 0,
+            comboWindowBonus:
+              typeof rawBuff.comboWindowBonus === 'number' && Number.isFinite(rawBuff.comboWindowBonus)
+                ? Math.max(0, rawBuff.comboWindowBonus)
+                : tier === 2
+                  ? 1.2
+                  : 0.6,
+            bonusLootChance:
+              typeof rawBuff.bonusLootChance === 'number' && Number.isFinite(rawBuff.bonusLootChance)
+                ? Math.max(0, Math.min(1, rawBuff.bonusLootChance))
+                : tier === 2
+                  ? 0.28
+                  : 0.14,
+          };
+        } else {
+          parsed.expeditionBuff = null;
+        }
       }
 
       return parsed;
@@ -1434,6 +1519,15 @@ class GameStore {
   }
 
   /**
+   * Grants 1 free bonus loot item into the player's shopping cart (used by FEVER streaks & Estate Feast buffs).
+   */
+  public grantBonusLootItem(itemId: ItemId): boolean {
+    if (!ITEM_MAP[itemId]) return false;
+    const res = this.addToCart(itemId, 1, 0);
+    return res.ok;
+  }
+
+  /**
    * Automatically routes items in cart to matching safe-house containers.
    * If targetContainerId is provided, prioritizes stocking only matching items for that container.
    */
@@ -1563,6 +1657,221 @@ class GameStore {
     return { boxLabel: origLabel, transfers, toCart };
   }
 
+  private routeItemIntoContainers(
+    itemId: ItemId,
+    qty: number,
+    transferMap: Map<string, StockTransfer>
+  ): { moved: number; remaining: number } {
+    const itemDef = ITEM_MAP[itemId];
+    let remaining = Math.max(0, Math.trunc(Number.isFinite(qty) ? qty : 0));
+    if (!itemDef || remaining <= 0) {
+      return { moved: 0, remaining: 0 };
+    }
+
+    let moved = 0;
+    const matching = SAFE_HOUSE_CONTAINERS.filter((c) => c.kind === itemDef.category).sort((a, b) => {
+      const aHas = (this.state.containers[a.id]?.[itemId] ?? 0) > 0 ? 0 : 1;
+      const bHas = (this.state.containers[b.id]?.[itemId] ?? 0) > 0 ? 0 : 1;
+      if (aHas !== bHas) return aHas - bHas;
+      return this.getContainerCount(a.id) - this.getContainerCount(b.id);
+    });
+
+    for (const container of matching) {
+      if (remaining <= 0) break;
+      const used = this.getContainerCount(container.id);
+      const free = Math.max(0, container.capacity - used);
+      if (free <= 0) continue;
+
+      const move = Math.min(remaining, free);
+      this.state.containers[container.id][itemId] =
+        (this.state.containers[container.id][itemId] ?? 0) + move;
+      remaining -= move;
+      moved += move;
+      this.markDiscovered(itemId);
+
+      const tKey = `${itemId}::${container.id}`;
+      const existing = transferMap.get(tKey);
+      if (existing) {
+        existing.count += move;
+      } else {
+        transferMap.set(tKey, { itemId, count: move, targetContainerId: container.id });
+      }
+    }
+
+    return { moved, remaining };
+  }
+
+  /**
+   * Unifies stocking in ONE action: sweeps (1) shopping cart, (2) Hilltop cableway cargo crates,
+   * and (3) 1F porch delivery boxes into matching 1F/B1 storage containers.
+   * Overflow remains safely inside its original cart/box so ZERO items are ever lost.
+   */
+  public stockAllUnified(): {
+    moved: number;
+    overflow: number;
+    cartMoved: number;
+    cablewayMoved: number;
+    porchMoved: number;
+    transfers: StockTransfer[];
+    message: string;
+  } {
+    const transferMap = new Map<string, StockTransfer>();
+    let cartMoved = 0;
+    let cablewayMoved = 0;
+    let porchMoved = 0;
+    let cartOverflow = 0;
+    let cablewayOverflow = 0;
+    let porchOverflow = 0;
+
+    // 1. Shopping Cart
+    for (const [rawId, rawQty] of Object.entries(this.state.cart)) {
+      const itemId = rawId as ItemId;
+      const qty = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+      if (qty <= 0) {
+        delete this.state.cart[itemId];
+        continue;
+      }
+      if (!ITEM_MAP[itemId]) {
+        cartOverflow += qty;
+        continue;
+      }
+      const res = this.routeItemIntoContainers(itemId, qty, transferMap);
+      cartMoved += res.moved;
+      if (res.remaining <= 0) {
+        delete this.state.cart[itemId];
+      } else {
+        this.state.cart[itemId] = res.remaining;
+        cartOverflow += res.remaining;
+      }
+    }
+
+    // 2. Hilltop Cableway Cargo Crates
+    const nextCablewayBoxes: PorchBox[] = [];
+    for (const box of this.state.cablewayCargoBoxes) {
+      let boxMoved = 0;
+      const leftoverItems: Partial<Record<ItemId, number>> = {};
+      let leftoverTotal = 0;
+
+      for (const [rawId, rawQty] of Object.entries(box.items)) {
+        const itemId = rawId as ItemId;
+        const qty = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+        if (qty <= 0) continue;
+        if (!ITEM_MAP[itemId]) {
+          leftoverItems[itemId] = (leftoverItems[itemId] ?? 0) + qty;
+          leftoverTotal += qty;
+          continue;
+        }
+        const res = this.routeItemIntoContainers(itemId, qty, transferMap);
+        boxMoved += res.moved;
+        cablewayMoved += res.moved;
+        if (res.remaining > 0) {
+          leftoverItems[itemId] = (leftoverItems[itemId] ?? 0) + res.remaining;
+          leftoverTotal += res.remaining;
+        }
+      }
+
+      if (leftoverTotal > 0) {
+        const baseLabel = box.label.replace(/（余\d+件）$/, '');
+        nextCablewayBoxes.push({
+          id: box.id,
+          label: boxMoved > 0 ? `${baseLabel}（余${leftoverTotal}件）` : box.label,
+          items: leftoverItems,
+        });
+        cablewayOverflow += leftoverTotal;
+      }
+    }
+
+    // 3. 1F Porch Delivery Boxes
+    const nextPorchBoxes: DeliveryBox[] = [];
+    for (const box of this.state.porchBoxes) {
+      let boxMoved = 0;
+      const leftoverItems: Partial<Record<ItemId, number>> = {};
+      let leftoverTotal = 0;
+
+      for (const [rawId, rawQty] of Object.entries(box.items)) {
+        const itemId = rawId as ItemId;
+        const qty = typeof rawQty === 'number' && Number.isFinite(rawQty) ? Math.trunc(rawQty) : 0;
+        if (qty <= 0) continue;
+        if (!ITEM_MAP[itemId]) {
+          leftoverItems[itemId] = (leftoverItems[itemId] ?? 0) + qty;
+          leftoverTotal += qty;
+          continue;
+        }
+        const res = this.routeItemIntoContainers(itemId, qty, transferMap);
+        boxMoved += res.moved;
+        porchMoved += res.moved;
+        if (res.remaining > 0) {
+          leftoverItems[itemId] = (leftoverItems[itemId] ?? 0) + res.remaining;
+          leftoverTotal += res.remaining;
+        }
+      }
+
+      if (leftoverTotal > 0) {
+        const baseLabel = box.label.replace(/（余\d+件）$/, '');
+        nextPorchBoxes.push({
+          id: box.id,
+          label: boxMoved > 0 ? `${baseLabel}（余${leftoverTotal}件）` : box.label,
+          items: leftoverItems,
+        });
+        porchOverflow += leftoverTotal;
+      }
+    }
+
+    const moved = cartMoved + cablewayMoved + porchMoved;
+    const overflow = cartOverflow + cablewayOverflow + porchOverflow;
+    const transfers = Array.from(transferMap.values());
+
+    if (moved === 0 && overflow === 0) {
+      return {
+        moved: 0,
+        overflow: 0,
+        cartMoved: 0,
+        cablewayMoved: 0,
+        porchMoved: 0,
+        transfers: [],
+        message: '推车、索道卸货台与玄关快递区都是空的！快去商业街扫货或按 P 手机网购吧',
+      };
+    }
+
+    this.state.cablewayCargoBoxes = nextCablewayBoxes;
+    this.state.porchBoxes = nextPorchBoxes;
+
+    if (moved === 0) {
+      return {
+        moved: 0,
+        overflow,
+        cartMoved: 0,
+        cablewayMoved: 0,
+        porchMoved: 0,
+        transfers: [],
+        message: `对应专类货架已完全塞满爆仓！剩余 ${overflow} 件物资已完好保留在原位，点击货架享用/整理后再入库吧`,
+      };
+    }
+
+    this.emit();
+
+    const sourceParts: string[] = [];
+    if (cartMoved > 0) sourceParts.push(`推车 ${cartMoved} 件`);
+    if (cablewayMoved > 0) sourceParts.push(`索道货箱 ${cablewayMoved} 件`);
+    if (porchMoved > 0) sourceParts.push(`玄关快递 ${porchMoved} 件`);
+    const sourceText = sourceParts.join(' + ');
+
+    const message =
+      overflow > 0
+        ? `✨ 一键全域归位 ${moved} 件物资（${sourceText}）！另有 ${overflow} 件因对应货架满仓，已完好保留在原位`
+        : `✨ 一键全域归位 ${moved} 件物资（${sourceText}）！地上与 B1 地下战备库货架肉眼可见变满啦`;
+
+    return {
+      moved,
+      overflow,
+      cartMoved,
+      cablewayMoved,
+      porchMoved,
+      transfers,
+      message,
+    };
+  }
+
   public orderBulkOnline(itemId: ItemId, instantDeliver = false): { ok: boolean; reason?: string } {
     if (this.state.phase === 'apocalypse') {
       return { ok: false, reason: '末日已断网停运！快去破败超市“零元购”补货吧' };
@@ -1601,10 +1910,120 @@ class GameStore {
     return { ok: true, amount: asset.value, name: asset.name };
   }
 
-  public enjoyHotpot(): { ok: boolean; msg: string; moodGain: number } {
+  public getEstatePantryStatus(): {
+    pantry: EstatePantry;
+    uniqueTypes: number;
+    buff: ExpeditionBuff | null;
+  } {
+    const pantry: EstatePantry = {
+      yardVeggies: this.state.estatePantry.yardVeggies,
+      greenhouseFresh: this.state.estatePantry.greenhouseFresh,
+      pondFish: this.state.estatePantry.pondFish,
+    };
+    const uniqueTypes =
+      (pantry.yardVeggies > 0 ? 1 : 0) +
+      (pantry.greenhouseFresh > 0 ? 1 : 0) +
+      (pantry.pondFish > 0 ? 1 : 0);
+    const rawBuff = this.state.expeditionBuff;
+    const buff =
+      rawBuff && rawBuff.active && this.state.day <= rawBuff.expiresAfterDay
+        ? { ...rawBuff }
+        : null;
+    return { pantry, uniqueTypes, buff };
+  }
+
+  public enjoyHotpot(): {
+    ok: boolean;
+    msg: string;
+    moodGain: number;
+    feastTier?: 0 | 1 | 2;
+    buffLabel?: string;
+  } {
     if (this.state.hotpotToday) {
-      return { ok: false, msg: '今天刚炫完一顿大火锅，肚子圆滚滚的，明天再煮吧！', moodGain: 0 };
+      return {
+        ok: false,
+        msg: '今天刚炫完一顿大火锅，肚子圆滚滚的，明天再煮吧！',
+        moodGain: 0,
+        feastTier: 0,
+      };
     }
+
+    const { pantry, uniqueTypes } = this.getEstatePantryStatus();
+    const expiresAfterDay = this.state.day === -1 ? 1 : this.state.day + 1;
+
+    // Tier 2 Estate Feast: all 3 homegrown pantry categories stocked!
+    if (uniqueTypes >= 3) {
+      this.state.estatePantry.yardVeggies = Math.max(0, this.state.estatePantry.yardVeggies - 1);
+      this.state.estatePantry.greenhouseFresh = Math.max(0, this.state.estatePantry.greenhouseFresh - 1);
+      this.state.estatePantry.pondFish = Math.max(0, this.state.estatePantry.pondFish - 1);
+      this.state.hotpotToday = true;
+
+      const moodGain = 35;
+      const buffLabel = '🌟 山珍盛宴远征 Buff';
+      this.state.mood = Math.min(100, this.state.mood + moodGain);
+      this.state.expeditionBuff = {
+        active: true,
+        tier: 2,
+        label: buffLabel,
+        expiresAfterDay,
+        moveSpeedMult: 1.15,
+        extraSweep: 1,
+        comboWindowBonus: 1.2,
+        bonusLootChance: 0.28,
+      };
+      this.emit();
+
+      return {
+        ok: true,
+        msg: `🌟 庄园山珍全席盛宴开席！集齐前院鲜蔬 + 2F 温室鲜果 + 后院山泉鲜鱼（幸福度 +${moodGain}%）！激活【${buffLabel}】：持续至明日，移速 +15% · 每次扫货 +1 · 连击窗口 +1.2s · 28% 额外加赠！`,
+        moodGain,
+        feastTier: 2,
+        buffLabel,
+      };
+    }
+
+    // Tier 1 Homegrown Feast: any 2 homegrown pantry categories stocked!
+    if (uniqueTypes === 2) {
+      const usedLabels: string[] = [];
+      if (pantry.yardVeggies > 0) {
+        this.state.estatePantry.yardVeggies = Math.max(0, this.state.estatePantry.yardVeggies - 1);
+        usedLabels.push('前院鲜蔬');
+      }
+      if (pantry.greenhouseFresh > 0) {
+        this.state.estatePantry.greenhouseFresh = Math.max(0, this.state.estatePantry.greenhouseFresh - 1);
+        usedLabels.push('温室鲜果');
+      }
+      if (pantry.pondFish > 0) {
+        this.state.estatePantry.pondFish = Math.max(0, this.state.estatePantry.pondFish - 1);
+        usedLabels.push('山泉鲜鱼');
+      }
+      this.state.hotpotToday = true;
+
+      const moodGain = 22;
+      const buffLabel = '🍲 农家火锅远征 Buff';
+      this.state.mood = Math.min(100, this.state.mood + moodGain);
+      this.state.expeditionBuff = {
+        active: true,
+        tier: 1,
+        label: buffLabel,
+        expiresAfterDay,
+        moveSpeedMult: 1.08,
+        extraSweep: 0,
+        comboWindowBonus: 0.6,
+        bonusLootChance: 0.14,
+      };
+      this.emit();
+
+      return {
+        ok: true,
+        msg: `🍲 丰盛农家火锅开锅！用自家【${usedLabels.join(' + ')}】鲜炖一锅（幸福度 +${moodGain}%）！激活【${buffLabel}】：持续至明日，移速 +8% · 连击窗口 +0.6s · 14% 额外加赠！`,
+        moodGain,
+        feastTier: 1,
+        buffLabel,
+      };
+    }
+
+    // 0–1 homegrown categories: classic freezer hotpot logic (feastTier: 0)
     // Check if freezer has any hotpot ingredient
     const hotpotIds: ItemId[] = [
       'beef_rolls',
@@ -1666,7 +2085,7 @@ class GameStore {
         : `${blizzardPrefix}🍲 在安全屋美滋滋涮了一锅【${usedName}】！热气腾腾太治愈了（幸福度 +${moodGain}%${cozyNote}）`
       : `${blizzardPrefix}🍲 煮了一锅清汤热面暖暖身子（幸福度 +${moodGain}%${cozyNote}，冰柜囤满肥牛卷更爽！）`;
 
-    return { ok: true, msg, moodGain };
+    return { ok: true, msg, moodGain, feastTier: 0 };
   }
 
   public petCat(): { msg: string; moodGain: number } {
@@ -1825,6 +2244,7 @@ class GameStore {
     const toPorch = r1.toPorch + r2.toPorch;
 
     this.state.harvestedToday = true;
+    this.state.estatePantry.greenhouseFresh += 1;
     this.state.mood = Math.min(100, this.state.mood + (isAcidRain ? 7 : 4));
     this.emit();
 
@@ -2607,6 +3027,7 @@ class GameStore {
     plot.stage = 0;
     plot.wateredToday = false;
     plot.progressDays = 0;
+    this.state.estatePantry.yardVeggies += 1;
     this.state.mood = Math.min(100, this.state.mood + crop.moodBonus);
     this.emit();
 
@@ -2641,6 +3062,7 @@ class GameStore {
       plot.stage = 0;
       plot.wateredToday = false;
       plot.progressDays = 0;
+      this.state.estatePantry.yardVeggies += 1;
       harvestedPlots++;
     }
 
@@ -3508,6 +3930,7 @@ class GameStore {
 
     if (picked.edible) {
       this.state.pondFishStock += 1;
+      this.state.estatePantry.pondFish += 1;
     }
 
     let clueUnlocked = false;
@@ -4208,6 +4631,10 @@ class GameStore {
       this.state.phase = 'apocalypse';
     } else {
       this.state.day += 1;
+    }
+
+    if (this.state.expeditionBuff && this.state.day > this.state.expeditionBuff.expiresAfterDay) {
+      this.state.expeditionBuff = null;
     }
 
     this.state.hotpotToday = false;
