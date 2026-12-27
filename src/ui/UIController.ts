@@ -50,6 +50,7 @@ import {
   type DayAdvancePayload,
   type GraphicsQuality,
   type PerfStats,
+  type SceneTransitionPayload,
 } from '../events/gameEvents';
 import { gameStore, type CameraMode, type DerivedMetrics, type GameState, type SceneKey } from '../state/gameStore';
 
@@ -195,7 +196,6 @@ export class UIController {
   private lastSafeDays = -1;
   private lastCozyScore = -1;
 
-  private transitionHoldTimer: number | null = null;
   private transitionHideTimer: number | null = null;
 
   private elPhasePill = document.getElementById('phase-pill')!;
@@ -492,8 +492,8 @@ export class UIController {
       this.updateDistrictPillHighlights();
     });
 
-    gameEvents.on('scene-transition', ({ to, label }) => {
-      this.playSceneTransition(to, label);
+    gameEvents.on('scene-transition', (payload) => {
+      this.playSceneTransition(payload);
     });
 
     gameEvents.on('toggle-decor-mode', (explicit) => {
@@ -791,7 +791,6 @@ export class UIController {
     });
 
     this.elBtnTravel.addEventListener('click', () => {
-      sfx.playOpenFridge();
       if (this.decorMode) {
         gameEvents.emit('toggle-decor-mode', false);
       }
@@ -902,36 +901,44 @@ export class UIController {
     });
   }
 
-  private playSceneTransition(to: SceneKey, label: string): void {
-    if (this.transitionHoldTimer !== null) {
-      window.clearTimeout(this.transitionHoldTimer);
-      this.transitionHoldTimer = null;
-    }
+  private clearSceneTransitionUI(): void {
     if (this.transitionHideTimer !== null) {
       window.clearTimeout(this.transitionHideTimer);
       this.transitionHideTimer = null;
     }
+    this.elTransitionCurtain.classList.remove('is-active', 'visible', 'fading-out');
+    this.elTransitionCurtain.classList.add('hidden');
+    this.elTransitionCurtain.removeAttribute('data-weather');
+    this.elTransitionCurtain.removeAttribute('data-direction');
+  }
 
-    this.elTransitionIcon.textContent = to === 'SafeHouseScene' ? '⛰️' : '🏘️';
+  private playSceneTransition(payload: SceneTransitionPayload): void {
+    const { to, label, direction, durationMs, weather } = payload;
+    this.clearSceneTransitionUI();
+
+    const resolvedDirection: 'downhill' | 'uphill' =
+      direction ?? (to === 'SafeHouseScene' ? 'uphill' : 'downhill');
+    const resolvedWeather = weather ?? gameStore.getWeatherVisualMode();
+    const totalMs = Math.max(480, Math.round(durationMs ?? 1180));
+
+    this.elTransitionIcon.textContent = resolvedDirection === 'downhill' ? '🚡' : '🏔️';
     this.elTransitionLabel.textContent =
-      label || (to === 'SafeHouseScene' ? '沿盘山道上山 · 返回山顶安全屋' : '驶出山顶防护门 · 沿盘山道下山进镇');
+      label ||
+      (resolvedDirection === 'downhill'
+        ? '沿盘山峡谷下山进镇...'
+        : '沿盘山道攀登 · 返回山顶安全屋...');
 
-    this.elTransitionCurtain.classList.remove('hidden', 'fading-out', 'visible');
+    this.elTransitionCurtain.dataset.weather = resolvedWeather;
+    this.elTransitionCurtain.dataset.direction = resolvedDirection;
+    this.elTransitionCurtain.style.setProperty('--transition-duration', `${totalMs}ms`);
+
+    this.elTransitionCurtain.classList.remove('hidden');
     void this.elTransitionCurtain.offsetWidth;
-    this.elTransitionCurtain.classList.add('visible');
+    this.elTransitionCurtain.classList.add('is-active');
 
-    // Fade-in (150ms) + hold across midpoint (170ms) -> smooth fade-out (220ms)
-    this.transitionHoldTimer = window.setTimeout(() => {
-      this.elTransitionCurtain.classList.remove('visible');
-      this.elTransitionCurtain.classList.add('fading-out');
-      this.transitionHoldTimer = null;
-
-      this.transitionHideTimer = window.setTimeout(() => {
-        this.elTransitionCurtain.classList.add('hidden');
-        this.elTransitionCurtain.classList.remove('fading-out');
-        this.transitionHideTimer = null;
-      }, 230);
-    }, 320);
+    this.transitionHideTimer = window.setTimeout(() => {
+      this.clearSceneTransitionUI();
+    }, totalMs + 40);
   }
 
   private updateSceneBadge(state: GameState): void {
@@ -3738,6 +3745,7 @@ export class UIController {
     this.selectedGardenSpeciesId = 'sakura_bonsai';
     this.fishingPhase = 'idle';
     this.updateFishingPromptPill('idle', 0, POND_DAILY_LIMIT);
+    this.clearSceneTransitionUI();
     this.elDayBanner.classList.add('hidden');
     this.closeRoomEventModal();
     if (this.decorMode) {

@@ -24,6 +24,13 @@ interface ValleyLightEntry {
   baseIntensity: number;
 }
 
+interface RoadClearanceSample {
+  x: number;
+  y: number;
+  z: number;
+  halfW: number;
+}
+
 const envTexCache = new Map<string, THREE.CanvasTexture>();
 
 function makeEnvTex(
@@ -63,26 +70,27 @@ function getGraniteRockTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
+      // Warm sunlit Nintendo polymer-clay sandstone strata
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, '#a3998b');
-      grad.addColorStop(0.5, '#8f8578');
-      grad.addColorStop(1, '#786f63');
+      grad.addColorStop(0, '#c8a67e');
+      grad.addColorStop(0.5, '#b69068');
+      grad.addColorStop(1, '#9c7852');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      // Horizontal stratified clay-sandstone ledges & soft mineral lines
+      // Horizontal stratified clay-sandstone ledges & soft warm mineral bands
       for (let y = 12; y < h; y += 22) {
-        ctx.fillStyle = y % 44 === 12 ? 'rgba(244, 236, 222, 0.18)' : 'rgba(72, 62, 52, 0.18)';
+        ctx.fillStyle = y % 44 === 12 ? 'rgba(255, 244, 224, 0.22)' : 'rgba(92, 66, 44, 0.18)';
         ctx.fillRect(0, y, w, 4 + ((y * 7) % 5));
       }
 
-      // Stylized warm matte sandstone facets & soft speckles
+      // Stylized warm matte sandstone facets & soft clay speckles
       for (let i = 0; i < 320; i++) {
         const x = (i * 89 + 17) % w;
         const y = (i * 53 + 29) % h;
         const rw = 4 + (i % 14);
         const rh = 2 + (i % 6);
-        ctx.fillStyle = i % 3 === 0 ? 'rgba(250, 242, 228, 0.12)' : 'rgba(66, 56, 46, 0.12)';
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 246, 228, 0.14)' : 'rgba(84, 58, 38, 0.12)';
         ctx.fillRect(x, y, rw, rh);
       }
     },
@@ -97,7 +105,7 @@ function getAlpineGrassTexture(): THREE.CanvasTexture {
     256,
     256,
     (ctx, w, h) => {
-      ctx.fillStyle = '#66ab54';
+      ctx.fillStyle = '#6fb857';
       ctx.fillRect(0, 0, w, h);
 
       // Soft sunlit Nintendo meadow clover patches
@@ -105,7 +113,7 @@ function getAlpineGrassTexture(): THREE.CanvasTexture {
         const x = (i * 73 + 11) % w;
         const y = (i * 107 + 23) % h;
         const r = 6 + (i % 16);
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(126, 196, 104, 0.36)' : 'rgba(82, 148, 68, 0.28)';
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(142, 210, 112, 0.38)' : 'rgba(86, 156, 70, 0.28)';
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
@@ -115,13 +123,59 @@ function getAlpineGrassTexture(): THREE.CanvasTexture {
       for (let i = 0; i < 220; i++) {
         const x = (i * 41 + 9) % w;
         const y = (i * 67 + 19) % h;
-        ctx.fillStyle = i % 9 === 0 ? 'rgba(250, 245, 218, 0.35)' : 'rgba(142, 212, 118, 0.3)';
+        ctx.fillStyle = i % 9 === 0 ? 'rgba(252, 246, 218, 0.36)' : 'rgba(154, 220, 122, 0.32)';
         ctx.fillRect(x, y, 3, 5);
       }
     },
     3,
     2
   );
+}
+
+function getCanyonWaterTexture(): THREE.CanvasTexture {
+  const tex = makeEnvTex(
+    'hilltop_canyon_water',
+    256,
+    256,
+    (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, '#44b4ba');
+      grad.addColorStop(0.25, '#62ccd0');
+      grad.addColorStop(0.5, '#76d9dc');
+      grad.addColorStop(0.75, '#5cc6cc');
+      grad.addColorStop(1, '#44b4ba');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Vertical flowing turquoise-aqua streaks (tile seamlessly along V!)
+      for (let i = 0; i < 42; i++) {
+        const x = (i * 37 + 13) % w;
+        const y = (i * 59 + 7) % h;
+        const rw = 4 + (i % 9);
+        const rh = 24 + (i % 38);
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(232, 252, 255, 0.34)' : 'rgba(158, 236, 240, 0.28)';
+        ctx.fillRect(x, y, rw, rh);
+        if (y + rh > h) {
+          ctx.fillRect(x, y - h, rw, rh);
+        }
+      }
+
+      // Soft foam ripples along bank edges
+      for (let i = 0; i < 28; i++) {
+        const edgeX = i % 2 === 0 ? 4 + (i % 16) : w - 12 - (i % 16);
+        const y = (i * 29 + 11) % h;
+        ctx.fillStyle = 'rgba(244, 253, 255, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(edgeX, y, 5 + (i % 4), 10 + (i % 6), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+    1,
+    1
+  );
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
 }
 
 function getValleyAsphaltTexture(): THREE.CanvasTexture {
@@ -252,6 +306,20 @@ function getValleyMistTexture(): THREE.CanvasTexture {
   });
 }
 
+const AERIAL_MIST_COLOR = new THREE.Color(0xc4e2f5);
+const _aerialScratch = new THREE.Color();
+
+/**
+ * Blends an sRGB hex color toward soft sky-mist blue (0xc4e2f5) so lower canyon
+ * terraces, the distant Valley Town, and far pastel hills recede convincingly in atmosphere.
+ */
+function applyAerialTint(hex: number, amount: number): number {
+  const clamped = THREE.MathUtils.clamp(amount, 0, 1);
+  if (clamped <= 0.001) return hex;
+  _aerialScratch.setHex(hex).lerp(AERIAL_MIST_COLOR, clamped);
+  return _aerialScratch.getHex();
+}
+
 /**
  * Stamps a uniform linear RGB vertex-color attribute onto a BufferGeometry so
  * multi-colored static scenery meshes can share a single batched draw call.
@@ -295,6 +363,8 @@ export class HilltopEnvironment {
   private mossVertexMat!: THREE.MeshLambertMaterial;
   private matteVertexMat!: THREE.MeshLambertMaterial;
   private metalVertexMat!: THREE.MeshStandardMaterial;
+  private waterVertexMat!: THREE.MeshLambertMaterial;
+  private waterTex!: THREE.CanvasTexture;
   private hazardMat!: THREE.MeshLambertMaterial;
   private snowMat!: THREE.MeshLambertMaterial;
 
@@ -312,11 +382,18 @@ export class HilltopEnvironment {
   private valleyMistUpperMat!: THREE.MeshBasicMaterial;
   private valleyMistMesh!: THREE.Mesh;
   private valleyMistUpperMesh!: THREE.Mesh;
-  private readonly valleyMistUpperBaseX = -4.0;
-  private readonly valleyMistUpperBaseZ = 11.55;
+  private waterfallMistMesh!: THREE.Mesh;
+  private readonly valleyMistUpperBaseX = -35.2;
+  private readonly valleyMistUpperBaseZ = -10.2;
+  private readonly waterfallMistBaseX = -29.2;
+  private readonly waterfallMistBaseZ = -2.8;
 
-  // Animated nodes & electric pulse loop
+  // Animated nodes, supply cableway & electric pulse loop
   private watchtowerHead!: THREE.Group;
+  private cableCarGroup: THREE.Group | null = null;
+  private cableCarCurve: THREE.CatmullRomCurve3 | null = null;
+  private readonly cableCarPosTmp = new THREE.Vector3();
+  private readonly cableCarTanTmp = new THREE.Vector3();
   private readonly pulseBeads: THREE.Mesh[] = [];
   private readonly fenceLoopPoints: THREE.Vector3[] = [];
   private readonly fenceLoopCumLen: number[] = [];
@@ -358,10 +435,16 @@ export class HilltopEnvironment {
     terrainAndValleyGroup.name = 'HilltopTerrainAndValley';
     const pendingSnowMeshes: THREE.Mesh[] = [];
 
-    this.buildGraniteCliffAndAlpineSummit(terrainAndValleyGroup, pendingSnowMeshes);
+    // Build switchback road curve & dense clearance samples FIRST so every cliff/moss block respects the road corridor!
+    const roadCurve = this.createSwitchbackRoadCurve();
+    const roadSamples = this.sampleRoadClearance(roadCurve);
+
+    this.buildGraniteCliffAndAlpineSummit(terrainAndValleyGroup, pendingSnowMeshes, roadSamples);
     this.buildElectricPerimeterFence();
     const towerGroup = this.buildFortifiedGateAndWatchtower(pendingSnowMeshes);
-    this.buildSwitchbackRoadAndValleyTown(terrainAndValleyGroup, pendingSnowMeshes);
+    this.buildCanyonWaterfallAndRiver(terrainAndValleyGroup);
+    this.buildSwitchbackRoadAndValleyTown(terrainAndValleyGroup, pendingSnowMeshes, roadCurve);
+    this.buildSupplyCableway(terrainAndValleyGroup, pendingSnowMeshes);
 
     this.group.add(terrainAndValleyGroup, this.snowGroup, this.zapGroup);
 
@@ -414,6 +497,17 @@ export class HilltopEnvironment {
       roughness: 0.6,
       metalness: 0.18,
     });
+    this.waterTex = getCanyonWaterTexture();
+    this.waterVertexMat = this.markDynamic(
+      new THREE.MeshLambertMaterial({
+        map: this.waterTex,
+        color: 0xffffff,
+        emissive: 0x226872,
+        emissiveIntensity: 0.16,
+        vertexColors: true,
+        side: THREE.DoubleSide,
+      })
+    );
     this.hazardMat = new THREE.MeshLambertMaterial({
       map: getHazardStripeTexture(),
     });
@@ -550,14 +644,112 @@ export class HilltopEnvironment {
     return mat;
   }
 
-  // ============================================================================
-  // 1. MULTI-TIERED GRANITE CLIFF SUMMIT, ALPINE MOSS & 16 STYLIZED PINE TREES
-  // ============================================================================
-  private buildGraniteCliffAndAlpineSummit(parent: THREE.Group, pendingSnowMeshes: THREE.Mesh[]): void {
-    const cliffGroup = new THREE.Group();
-    const rockColors = [0xd8cfc2, 0xc4baab, 0xb0a698];
+  private createSwitchbackRoadCurve(): THREE.CatmullRomCurve3 {
+    return new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-19.55, -0.05, 4.45), // West gate apron (cleanly clear of zombie patrol!)
+      new THREE.Vector3(-20.95, -0.48, 6.75), // Sweep SW around cliff shoulder
+      new THREE.Vector3(-20.25, -1.15, 8.55), // Hairpin 1 lead-in
+      new THREE.Vector3(-18.2, -1.9, 9.4), // Hairpin 1 apex
+      new THREE.Vector3(-21.2, -3.05, 9.55), // Hairpin 1 exit west
+      new THREE.Vector3(-25.2, -4.0, 7.6), // West cliff traverse
+      new THREE.Vector3(-28.4, -6.0, 3.6), // Descend sandstone ridge
+      new THREE.Vector3(-27.2, -6.78, 0.65), // Curve cleanly onto east bridge approach
+      new THREE.Vector3(-27.55, -7.05, -0.95), // Straight Stone Arch Bridge east abutment
+      new THREE.Vector3(-28.8, -7.4, -1.2), // Stone Arch Bridge center! (straight E-W span!)
+      new THREE.Vector3(-30.1, -7.78, -1.45), // Straight Stone Arch Bridge west abutment
+      new THREE.Vector3(-32.1, -8.55, 0.05), // Sweep SW toward Hairpin 2
+      new THREE.Vector3(-33.8, -9.4, 1.8), // Hairpin 2 apex
+      new THREE.Vector3(-33.5, -10.35, -1.5), // North leg toward Hairpin 3
+      new THREE.Vector3(-32.1, -11.2, -4.8), // Hairpin 3 apex (cleanly west of basin river!)
+      new THREE.Vector3(-34.4, -12.05, -4.9), // West traverse to Hairpin 4
+      new THREE.Vector3(-36.4, -12.7, -4.2), // Hairpin 4 apex
+      new THREE.Vector3(-37.4, -13.15, -7.4), // Lower descent (2.0m+ cleanly west of Pylon 3!)
+      new THREE.Vector3(-37.1, -13.36, -9.2), // Checkpoint Archway approach (clear of Pylon 3!)
+      new THREE.Vector3(-35.8, -13.45, -10.4), // Stone Foothill Checkpoint Archway!
+      new THREE.Vector3(-37.4, -13.47, -11.8), // Sweep into Valley Town Cross-Street
+      new THREE.Vector3(-38.65, -13.47, -12.1), // Join Valley Town Main Boulevard!
+    ]);
+  }
 
-    // Helper for beveled granite strata blocks (low-poly segment=1 bevels, vertex-colored Lambert!)
+  private sampleRoadClearance(roadCurve: THREE.CatmullRomCurve3): RoadClearanceSample[] {
+    const samples: RoadClearanceSample[] = [];
+    const count = 240;
+    const pts = roadCurve.getSpacedPoints(count);
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      const p = pts[i];
+      samples.push({
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        halfW: THREE.MathUtils.lerp(1.56, 0.92, t) * 0.5,
+      });
+    }
+    // Also protect the west gate departure apron footprint
+    samples.push(
+      { x: -19.55, y: -0.05, z: 4.45, halfW: 1.35 },
+      { x: -20.1, y: -0.22, z: 5.5, halfW: 1.05 }
+    );
+    return samples;
+  }
+
+  // ============================================================================
+  // 1. MULTI-TIERED SANDSTONE CANYON, CLEAN SOUTH CLIFF & DIMINISHING PINES
+  // ============================================================================
+  private buildGraniteCliffAndAlpineSummit(
+    parent: THREE.Group,
+    pendingSnowMeshes: THREE.Mesh[],
+    roadSamples: RoadClearanceSample[]
+  ): void {
+    const cliffGroup = new THREE.Group();
+    const rockColors = [0xf2dcc0, 0xe4c7a0, 0xd4b186];
+
+    // Clamps any terrain rock/moss block overlapping the switchback corridor strictly below minRoadY - 0.28!
+    const clampYBelowRoad = (
+      x: number,
+      z: number,
+      w: number,
+      d: number,
+      rotY: number,
+      requestedYTop: number,
+      margin = 0.48
+    ): { yTop: number; clipped: boolean } => {
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      const halfW = w * 0.5;
+      const halfD = d * 0.5;
+      let minRoadY = Infinity;
+
+      for (let i = 0; i < roadSamples.length; i++) {
+        const s = roadSamples[i];
+        const dx = s.x - x;
+        const dz = s.z - z;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        const pad = s.halfW + margin;
+        if (Math.abs(lx) <= halfW + pad && Math.abs(lz) <= halfD + pad) {
+          if (s.y < minRoadY) minRoadY = s.y;
+        }
+      }
+
+      if (minRoadY < Infinity && requestedYTop > minRoadY - 0.28) {
+        return { yTop: minRoadY - 0.28, clipped: true };
+      }
+      return { yTop: requestedYTop, clipped: false };
+    };
+
+    const isPointNearRoad = (px: number, pz: number, extraMargin: number): boolean => {
+      for (let i = 0; i < roadSamples.length; i++) {
+        const s = roadSamples[i];
+        const r = s.halfW + extraMargin;
+        const dx = px - s.x;
+        const dz = pz - s.z;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
+      return false;
+    };
+
+    // Helper for beveled warm-sandstone strata blocks (low-poly segment=1 bevels, vertex-colored Lambert!)
     const addRockBlock = (
       x: number,
       yTop: number,
@@ -569,20 +761,32 @@ export class HilltopEnvironment {
       rotY = 0,
       rotZ = 0,
       rotX = 0,
-      withSnowCap = false
+      withSnowCap = false,
+      aerialTint = 0,
+      clampToRoad = false
     ) => {
-      const h = Math.max(0.2, yTop - yBot);
+      let effectiveTop = yTop;
+      let allowSnow = withSnowCap;
+      if (clampToRoad) {
+        const clamped = clampYBelowRoad(x, z, w, d, rotY, yTop, 0.5);
+        effectiveTop = clamped.yTop;
+        if (clamped.clipped) allowSnow = false;
+      }
+      if (effectiveTop <= yBot + 0.18) return;
+
+      const h = Math.max(0.2, effectiveTop - yBot);
+      const tinted = applyAerialTint(colorHex, aerialTint);
       const mesh = new THREE.Mesh(
-        paintGeometry(optimizeRoundedBox(w, h, d, 1, Math.min(0.18, h * 0.2)), colorHex),
+        paintGeometry(optimizeRoundedBox(w, h, d, 1, Math.min(0.22, h * 0.18)), tinted),
         this.graniteVertexMat
       );
       mesh.position.set(x, yBot + h * 0.5, z);
       mesh.rotation.set(rotX, rotY, rotZ);
       cliffGroup.add(mesh);
 
-      if (withSnowCap) {
+      if (allowSnow) {
         const snow = new THREE.Mesh(optimizeRoundedBox(w * 0.92, 0.1, d * 0.92, 1, 0.04), this.snowMat);
-        snow.position.set(x, yTop + 0.02, z);
+        snow.position.set(x, effectiveTop + 0.02, z);
         snow.rotation.set(rotX, rotY, rotZ);
         snow.userData.noMerge = true;
         cliffGroup.add(snow);
@@ -590,107 +794,223 @@ export class HilltopEnvironment {
       }
     };
 
-    // --- A. Solid Mountain Summit Bedrock Core (36m×13.05m estate + west approach road; strictly below y = -0.77!) ---
-    // Top core spans x ∈ [-21.2, +19.2], z ∈ [-7.2, +7.2], safely under Safe House plinth (-0.76) & Yard slabs (-0.72)
-    addRockBlock(-1.0, -0.77, -4.24, 0.0, 40.4, 14.4, 0xb0a698);
-    addRockBlock(-1.0, -1.78, -4.26, 0.15, 42.2, 15.0, 0xc4baab);
-    addRockBlock(-1.0, -2.98, -4.28, 0.25, 43.8, 15.3, 0xb0a698);
+    // Helper for sunlit alpine meadow grass shelves with optional blizzard snow blanket
+    const addMossStrip = (
+      x: number,
+      yTop: number,
+      z: number,
+      w: number,
+      d: number,
+      rotY = 0,
+      aerialTint = 0,
+      withSnow = true,
+      thickness = 0.16,
+      clampToRoad = false
+    ) => {
+      let effectiveTop = yTop;
+      if (clampToRoad) {
+        const clamped = clampYBelowRoad(x, z, w, d, rotY, yTop, 0.52);
+        effectiveTop = clamped.yTop;
+        if (effectiveTop <= -13.52) return;
+      }
+
+      const strip = new THREE.Mesh(
+        paintGeometry(
+          optimizeRoundedBox(w, thickness, d, 1, Math.min(0.06, thickness * 0.4)),
+          applyAerialTint(0xffffff, aerialTint)
+        ),
+        this.mossVertexMat
+      );
+      strip.position.set(x, effectiveTop - thickness * 0.5, z);
+      strip.rotation.y = rotY;
+      cliffGroup.add(strip);
+
+      if (withSnow) {
+        const snowStrip = new THREE.Mesh(optimizeRoundedBox(w * 0.95, 0.075, d * 0.94, 1, 0.03), this.snowMat);
+        snowStrip.position.set(x, effectiveTop + 0.025, z);
+        snowStrip.rotation.y = rotY;
+        snowStrip.userData.noMerge = true;
+        cliffGroup.add(snowStrip);
+        pendingSnowMeshes.push(snowStrip);
+      }
+    };
+
+    // --- A. Solid Mountain Summit Bedrock Core (strictly clear of SW switchback departure & Hairpin 1!) ---
+    // Main Estate Bedrock Core (x ∈ [-18.2, +19.2], z ∈ [-7.2, +7.0], strictly below Safe House -0.76 & Yard -0.72!)
+    addRockBlock(0.5, -0.77, -14.2, -0.1, 37.4, 14.2, 0xd4b186);
+    // Stepped lower bedrock cores staying strictly east of Hairpin 1 (x >= -17.0 on south side!)
+    addRockBlock(1.4, -2.4, -14.2, 0.15, 37.6, 15.2, 0xe4c7a0);
+    addRockBlock(2.2, -5.6, -14.2, 0.45, 38.4, 16.4, 0xc8a378, 0, 0, 0, false, 0.08);
+    addRockBlock(3.2, -9.8, -14.2, 0.8, 39.2, 18.0, 0xb89268, 0, 0, 0, false, 0.16);
+    // West Approach Road Bedrock Core (supports cobble approach road & watchtower, stopping cleanly north of z = +5.45!)
+    addRockBlock(-19.65, -0.77, -14.2, -0.85, 3.1, 12.6, 0xd4b186);
+
+    // Deep continuous base plinth neatly tucked beneath the full meadow floor (ZERO exposed brown slab behind SafeHouse!)
+    const basinBase = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(96.0, 2.2, 62.0), applyAerialTint(0x9a8872, 0.28)),
+      this.graniteVertexMat
+    );
+    basinBase.position.set(-25.0, -15.2, -14.0);
+    cliffGroup.add(basinBase);
+
+    // Continuous Lush Meadow Floor covering 100% of basinBase (yTop = -13.70, cleanly below river -13.63 & town plinth -13.50!)
+    const basinMeadow = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(96.2, 0.42, 62.2), applyAerialTint(0xd4ebd0, 0.24)),
+      this.mossVertexMat
+    );
+    basinMeadow.position.set(-25.0, -13.91, -14.0);
+    cliffGroup.add(basinMeadow);
 
     // --- B. Upper Summit Rim Shelves (framing expanded perimeter edges with ZERO yard/road Z-fighting!) ---
     // North rim shelf along z ≈ -7.15 (z ∈ [-7.95, -6.35], x ∈ [-20.6, +19.6])
-    addRockBlock(-0.5, -0.1, -2.15, -7.15, 40.2, 1.6, 0xd8cfc2, 0, 0, 0, true);
+    addRockBlock(-0.5, -0.1, -3.4, -7.15, 40.2, 1.6, 0xf2dcc0, 0, 0, 0, true);
     // East rim shelf along x ≈ +18.88 (x ∈ [+17.97, +19.79], z ∈ [-7.1, +7.2])
-    addRockBlock(18.88, -0.1, -2.25, 0.05, 1.82, 14.3, 0xd8cfc2, 0, 0, 0, true);
+    addRockBlock(18.88, -0.1, -3.8, 0.05, 1.82, 14.3, 0xf2dcc0, 0, 0, 0, true);
     // South rim ledge along z ≈ +7.06 (z ∈ [+6.53, +7.59], x ∈ [-18.5, +19.0], strictly below y = -0.14!)
-    addRockBlock(0.25, -0.14, -1.85, 7.06, 37.5, 1.06, 0xd8cfc2, 0, 0, 0, true);
-    // West cliff shoulder along x ≈ -21.72 (x ∈ [-22.47, -20.97], framing exterior approach road x ∈ [-21.0, -18.2]!)
-    addRockBlock(-21.72, -0.14, -2.45, -0.6, 1.5, 13.6, 0xc4baab, 0, 0, 0, true);
-    // Dedicated granite footing plinth beneath relocated Guard Watchtower (-18.75, -2.2)
-    addRockBlock(ESTATE_BOUNDS.watchtowerX, -0.055, -0.77, ESTATE_BOUNDS.watchtowerZ, 1.42, 1.42, 0xd8cfc2);
+    addRockBlock(0.25, -0.14, -3.2, 7.06, 37.5, 1.06, 0xf2dcc0, 0, 0, 0, true);
+    // West cliff shoulder along x ≈ -21.72 (z ∈ [-7.2, +4.2], cleanly north of west switchback departure at z = +4.45!)
+    addRockBlock(-21.72, -0.14, -4.4, -1.5, 1.5, 11.4, 0xe4c7a0, 0, 0, 0, true);
+    // Dedicated sandstone footing plinth beneath relocated Guard Watchtower (-18.75, -2.2)
+    addRockBlock(ESTATE_BOUNDS.watchtowerX, -0.055, -0.77, ESTATE_BOUNDS.watchtowerZ, 1.42, 1.42, 0xf2dcc0);
 
-    // --- C. Sculpted Jagged Mid-Cliff Strata Buttresses & Angled Shelves ---
-    const buttresses: [number, number, number, number, number, number, number, number, boolean][] = [
-      // South cliff face overlooking the shifted miniature Valley Town (z ≈ +7.25..+7.55, stopping east of switchback!)
-      [-15.8, -0.62, -4.24, 7.28, 3.6, 1.15, 0.08, 0.04, true],
-      [-11.8, -0.46, -4.24, 7.36, 4.1, 1.22, -0.06, -0.03, true],
-      [-7.4, -0.58, -4.24, 7.4, 4.3, 1.24, 0.07, 0.04, true],
-      [-2.8, -0.42, -4.24, 7.42, 4.5, 1.25, -0.07, -0.03, true],
-      [1.8, -0.52, -4.24, 7.4, 4.3, 1.22, 0.06, 0.03, true],
-      [6.4, -0.4, -4.24, 7.36, 4.4, 1.24, -0.08, -0.04, true],
-      [11.0, -0.56, -4.24, 7.32, 4.2, 1.2, 0.09, 0.05, true],
-      [15.6, -0.6, -4.24, 7.22, 4.0, 1.26, -0.12, 0.05, true],
-      // Secondary lower projecting granite crags along the south cliff foot (southmost edge <= 8.12, clear of valley shops!)
-      [-13.8, -1.85, -4.26, 7.56, 3.4, 1.05, -0.12, 0.06, false],
-      [-9.2, -1.64, -4.26, 7.62, 3.8, 1.08, 0.1, -0.05, true],
-      [-4.6, -1.78, -4.26, 7.65, 4.0, 1.08, -0.09, 0.04, false],
-      [0.2, -1.58, -4.26, 7.66, 4.1, 1.1, 0.11, -0.05, true],
-      [5.0, -1.76, -4.26, 7.62, 3.9, 1.08, -0.1, 0.05, false],
-      [9.8, -1.62, -4.26, 7.58, 3.8, 1.06, 0.12, -0.06, true],
-      [14.4, -1.9, -4.26, 7.5, 3.6, 1.12, -0.15, 0.06, false],
-      // East cliff face cascading shelves (x ≈ +19.5..+19.9)
-      [19.55, -1.15, -4.24, -4.8, 1.65, 4.3, 0.12, -0.08, true],
-      [19.78, -1.0, -4.24, -0.1, 1.7, 4.7, -0.08, -0.06, true],
-      [19.58, -1.25, -4.24, 4.4, 1.75, 4.4, 0.11, -0.09, true],
-      // North back cliff shelves (z ≈ -7.8..-8.0)
-      [-17.2, -1.18, -4.24, -7.82, 6.2, 1.45, -0.06, 0, false],
-      [-10.2, -1.02, -4.24, -7.94, 6.6, 1.5, 0.05, 0, false],
-      [-3.2, -0.96, -4.24, -7.96, 6.8, 1.5, -0.05, 0, false],
-      [3.8, -1.06, -4.24, -7.94, 6.6, 1.5, 0.06, 0, false],
-      [10.8, -1.12, -4.24, -7.88, 6.4, 1.45, -0.07, 0, false],
-      [17.2, -1.26, -4.24, -7.66, 4.2, 1.55, 0.14, 0, false],
-      // West cliff shoulders framing the exterior approach road & switchback drop-off (x ≈ -22.2..-22.5)
-      [-22.25, -1.1, -4.24, -5.2, 1.65, 4.0, -0.14, 0.09, true],
-      [-22.45, -1.35, -4.24, -1.0, 1.6, 4.2, 0.1, 0.1, true],
-      [-22.28, -1.65, -4.24, 3.0, 1.55, 3.8, -0.12, 0.08, false],
+    // --- C. Clean Sculpted South Cliff Face (+Z, NO foreground town!), East/North Clifftops & Back Mountain Peak ---
+    const buttresses: [number, number, number, number, number, number, number, number, boolean, number][] = [
+      // Clean multi-tiered warm-sandstone South Cliff Face (x >= -15.2, cleanly east of Hairpin 1!)
+      [-13.8, -0.56, -14.1, 7.45, 4.4, 1.45, 0.08, 0.03, true, 0.0],
+      [-9.2, -0.44, -14.1, 7.55, 4.8, 1.55, -0.06, -0.03, true, 0.0],
+      [-4.2, -0.52, -14.1, 7.62, 5.0, 1.6, 0.07, 0.03, true, 0.0],
+      [1.0, -0.42, -14.1, 7.62, 5.0, 1.6, -0.07, -0.03, true, 0.0],
+      [6.2, -0.48, -14.1, 7.56, 4.8, 1.55, 0.06, 0.03, true, 0.0],
+      [11.4, -0.54, -14.1, 7.48, 4.6, 1.5, -0.08, -0.03, true, 0.0],
+      [16.2, -0.62, -14.1, 7.36, 4.4, 1.52, -0.12, 0.04, true, 0.0],
+      // Secondary stepped warm-sandstone ledges down the South drop (sculpted diagonal crags!)
+      [-11.8, -3.2, -14.1, 8.45, 5.2, 1.85, -0.1, 0.04, true, 0.06],
+      [-5.6, -3.5, -14.1, 8.65, 5.8, 1.95, 0.08, -0.03, false, 0.06],
+      [0.8, -3.1, -14.1, 8.7, 5.8, 1.95, -0.09, 0.04, true, 0.06],
+      [7.2, -3.4, -14.1, 8.6, 5.6, 1.9, 0.1, -0.04, false, 0.06],
+      [13.8, -3.6, -14.1, 8.4, 5.4, 1.95, -0.12, 0.05, true, 0.06],
+      [-8.5, -7.2, -14.1, 9.85, 7.4, 2.35, 0.06, 0.02, false, 0.14],
+      [-0.5, -7.0, -14.1, 10.1, 8.2, 2.45, -0.07, -0.02, false, 0.14],
+      [8.2, -7.4, -14.1, 9.9, 8.0, 2.4, 0.08, 0.03, false, 0.14],
+      [16.2, -6.8, -14.1, 9.2, 6.2, 2.4, -0.14, 0.04, false, 0.14],
+
+      // East cliff face cascading shelves (x ≈ +19.6..+21.6)
+      [19.75, -1.15, -14.1, -4.8, 2.1, 4.6, 0.1, -0.06, true, 0.0],
+      [19.95, -1.0, -14.1, 0.1, 2.2, 5.0, -0.08, -0.05, true, 0.0],
+      [19.75, -1.25, -14.1, 4.8, 2.1, 4.8, 0.1, -0.07, true, 0.0],
+      [21.45, -4.6, -14.1, -1.5, 2.6, 12.6, -0.05, -0.04, false, 0.08],
+
+      // North back cliff shelves behind summit perimeter (z ≈ -8.0..-9.8)
+      [-14.5, -1.12, -14.1, -8.1, 6.8, 1.8, -0.05, 0, false, 0.04],
+      [-7.2, -1.02, -14.1, -8.25, 7.2, 1.9, 0.05, 0, false, 0.04],
+      [0.4, -0.96, -14.1, -8.3, 7.6, 1.95, -0.04, 0, false, 0.04],
+      [8.2, -1.06, -14.1, -8.22, 7.2, 1.9, 0.05, 0, false, 0.04],
+      [15.8, -1.22, -14.1, -8.0, 5.6, 1.9, 0.12, 0, false, 0.04],
+
+      // Upper NW Dramatic Back Mountain Peak flanking the Upper Waterfall Spring cleft at (-23.5, -0.8, -12.0)!
+      // East peak massif (behind NW yard & Pylon 0, rising boldly like the concept art backdrop!)
+      [-17.2, 3.8, -14.1, -14.2, 8.6, 7.2, -0.14, 0.04, true, 0.08],
+      [-12.6, 2.6, -14.1, -13.6, 7.2, 6.4, 0.1, -0.03, true, 0.08],
+      [-19.6, 1.8, -14.1, -11.4, 5.4, 4.6, -0.1, 0.05, true, 0.06],
+      [-15.8, 5.4, -14.1, -18.8, 9.8, 7.6, 0.12, -0.04, true, 0.14],
+      [-21.2, 4.2, -14.1, -19.2, 6.6, 6.8, -0.18, 0.05, true, 0.14],
+      // West peak shoulder framing the opposite side of the upper waterfall notch (x ≈ -27..-32, z ≈ -14..-20)
+      [-28.2, 2.4, -14.1, -15.4, 6.4, 6.2, 0.16, -0.05, true, 0.12],
+      [-26.5, 0.2, -14.1, -12.8, 4.4, 4.2, -0.12, 0.04, true, 0.1],
+      [-31.6, -1.8, -14.1, -14.6, 5.8, 5.6, 0.14, -0.04, true, 0.16],
+      [-26.2, -3.2, -14.1, -17.6, 7.8, 5.4, -0.08, 0.03, false, 0.18],
     ];
 
-    buttresses.forEach(([x, yTop, yBot, z, w, d, rotY, rotZ, snow], idx) => {
-      addRockBlock(x, yTop, yBot, z, w, d, rockColors[idx % 3], rotY, rotZ, 0, snow);
+    buttresses.forEach(([x, yTop, yBot, z, w, d, rotY, rotZ, snow, aerial], idx) => {
+      addRockBlock(x, yTop, yBot, z, w, d, rockColors[idx % 3], rotY, rotZ, 0, snow, aerial);
     });
 
-    // Faceted stylized talus rock boulders tucked around expanded cliff corners & foothills
-    const boulderGeoMid = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0xd8cfc2);
-    const boulderGeoDark = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0xc4baab);
-    const boulders: [number, number, number, number, number, number][] = [
-      [-21.8, -3.95, 5.4, 1.45, 0.92, 1.2],
-      [-15.6, -3.96, 7.95, 1.25, 0.82, 1.05],
-      [-10.8, -3.98, 7.95, 1.3, 0.78, 0.95],
-      [-5.8, -3.96, 7.95, 1.2, 0.82, 1.0],
-      [-0.8, -3.98, 7.95, 1.35, 0.76, 1.02],
-      [6.5, -3.96, 7.95, 1.4, 0.85, 1.1],
-      [12.2, -3.94, 7.9, 1.5, 0.96, 1.18],
-      [18.6, -3.9, 7.35, 1.7, 1.18, 1.38],
-      [19.4, -2.55, 6.25, 1.15, 0.82, 1.05],
-      [-21.8, -0.35, -6.9, 1.05, 0.74, 0.98],
-      [19.0, -0.25, -7.0, 1.1, 0.78, 0.95],
+    // --- D. Extended Multi-Tiered West & North-West Canyon Terrain (x ∈ [-46, -20], y = 0 -> -13.5m!) ---
+    const canyonBlocks: [number, number, number, number, number, number, number, number, boolean, number][] = [
+      // TIER 1: Upper West Cliff Lip & Pylon 1 Shelf (-22.8, -0.55, -2.6) + East Gorge Wall
+      [-22.8, -0.58, -14.1, -2.6, 3.1, 3.6, -0.06, 0.03, true, 0.02],
+      [-22.9, -0.92, -14.1, -6.2, 2.6, 3.8, 0.08, 0.04, true, 0.04],
+      [-23.2, -1.25, -14.1, 1.2, 2.8, 4.2, -0.1, 0.05, true, 0.04],
+      [-24.8, -2.65, -14.1, -4.4, 2.8, 4.6, 0.12, 0.05, false, 0.06],
+      [-25.1, -3.2, -14.1, 0.2, 3.0, 4.4, -0.09, 0.04, false, 0.06],
+      [-25.6, -4.85, -14.1, -8.2, 3.8, 4.6, 0.14, 0.05, false, 0.08],
+      // Upper spring & Waterfall 1 stepped sandstone lip (cleanly north of Waterfall 1 face at z = -5.1!)
+      [-24.6, -0.92, -14.1, -10.2, 4.2, 4.6, 0.24, 0, false, 0.06],
+      [-26.3, -0.96, -14.1, -6.8, 2.7, 3.0, 0.14, 0, false, 0.08],
+
+      // TIER 1B: SW Hairpin 1 Headland & Ridge Shoulder (road-clamped strictly below Hairpin 1!)
+      [-20.6, -1.8, -14.1, 6.9, 4.4, 3.2, 0.14, 0.03, false, 0.02],
+      [-18.8, -2.55, -14.1, 9.2, 4.8, 3.4, -0.12, 0.02, false, 0.04],
+      [-23.2, -4.15, -14.1, 8.7, 5.2, 3.8, 0.1, 0.04, false, 0.06],
+      [-26.2, -5.05, -14.1, 6.8, 4.2, 4.0, -0.14, 0.04, false, 0.08],
+
+      // TIER 2: Mid-Canyon Rock Spur for Pylon 2 (-29.2, -6.2, -6.2) & Bridge Gorge Shoulders
+      [-29.2, -6.24, -14.1, -6.2, 2.25, 2.25, 0.12, 0, true, 0.12],
+      [-29.1, -7.8, -14.1, -6.2, 2.75, 2.85, -0.08, 0.03, false, 0.14],
+      // Bridge South Ridge & Gorge East Bank (road-clamped strictly below Bridge approach!)
+      [-28.2, -6.95, -14.1, 3.4, 3.4, 3.8, 0.08, 0.03, false, 0.1],
+      [-25.6, -5.6, -14.1, 2.6, 2.8, 3.4, -0.1, 0.04, false, 0.1],
+      // Mid-Upper Pool 1 sandstone shelf cleanly behind Waterfall 2 lip (zMax = -2.45!)
+      [-27.5, -4.74, -14.1, -3.75, 2.5, 2.5, 0.08, 0, false, 0.1],
+      // Gorge Pool 2 bed shelf cleanly east/south of Waterfall 3 lip (xMin = -29.45, zMin = -2.65!)
+      [-28.3, -9.35, -14.1, -1.45, 2.3, 2.4, 0.04, 0, false, 0.14],
+      // North Canyon Wall framing the north side of the waterfall gorge
+      [-31.2, -6.2, -14.1, -10.8, 5.2, 4.4, -0.18, 0.04, true, 0.16],
+      [-28.4, -4.4, -14.1, -11.4, 4.6, 4.0, 0.14, 0.04, true, 0.14],
+
+      // Foreground SW Lush Canyon Shoulder framing the bottom-center canyon rim (just like the concept art!)
+      [-24.4, -6.2, -14.1, 12.6, 7.6, 4.6, 0.16, 0.03, true, 0.1],
+      [-30.6, -8.2, -14.1, 10.8, 7.4, 5.2, -0.12, 0.03, true, 0.14],
+      [-36.4, -10.8, -14.1, 8.8, 7.6, 5.6, 0.14, 0.02, true, 0.18],
+      [-41.5, -12.4, -14.1, 6.2, 7.4, 6.0, -0.1, 0.02, false, 0.22],
+
+      // TIER 3: Lower Canyon Foothill Shoulders (cleanly clear of Hairpins 2, 3, 4; road sits on crisp retaining walls!)
+      [-36.6, -10.8, -14.1, 3.6, 3.8, 3.4, 0.12, 0.02, true, 0.18],
+      [-39.4, -12.4, -14.1, -1.6, 4.2, 4.6, -0.1, 0.02, true, 0.22],
+      [-38.8, -13.1, -14.1, -5.8, 3.2, 3.6, 0.08, 0, false, 0.22],
     ];
-    boulders.forEach(([bx, by, bz, sx, sy, sz], i) => {
-      const b = new THREE.Mesh(i % 2 === 0 ? boulderGeoMid : boulderGeoDark, this.graniteVertexMat);
+
+    canyonBlocks.forEach(([x, yTop, yBot, z, w, d, rotY, rotZ, snow, aerial], idx) => {
+      addRockBlock(x, yTop, yBot, z, w, d, rockColors[idx % 3], rotY, rotZ, 0, snow, aerial, true);
+    });
+
+    // Dedicated crisp sandstone spire for Pylon 3 (-35.2, -11.2, -9.2), perched cleanly between road (x=-37.1) & valley river (x=-32.5)!
+    addRockBlock(-35.2, -11.24, -14.1, -9.2, 1.48, 1.48, rockColors[0], -0.12, 0, 0, true, 0.22, false);
+    addRockBlock(-35.15, -12.25, -14.1, -9.2, 1.92, 1.92, rockColors[1], 0.08, 0, 0, false, 0.24, false);
+
+    // Faceted stylized warm-sandstone talus boulders tucked around cliff feet & canyon gorge
+    const boulderGeoWarm = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0xf0d8ba);
+    const boulderGeoMid = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), 0xdcb890);
+    const boulderGeoHaze = paintGeometry(new THREE.DodecahedronGeometry(0.65, 0), applyAerialTint(0xdcb890, 0.24));
+    const boulders: [number, number, number, number, number, number, number][] = [
+      // Summit corners & clean south cliff foot
+      [-21.8, -0.35, -6.9, 1.05, 0.74, 0.98, 0],
+      [19.0, -0.25, -7.0, 1.1, 0.78, 0.95, 0],
+      [19.4, -2.55, 6.25, 1.25, 0.88, 1.1, 1],
+      [-11.2, -13.4, 11.4, 1.65, 1.0, 1.35, 1],
+      [-2.4, -13.4, 11.8, 1.85, 1.12, 1.45, 0],
+      [7.8, -13.4, 11.5, 1.75, 1.05, 1.4, 1],
+      [16.8, -13.3, 10.6, 1.9, 1.2, 1.5, 0],
+      // Canyon waterfall & gorge boulders
+      [-25.4, -0.8, -9.6, 0.92, 0.68, 0.85, 0],
+      [-26.6, -4.5, -4.6, 0.88, 0.62, 0.82, 1],
+      [-27.4, -9.1, -2.4, 0.95, 0.7, 0.9, 1],
+      [-29.6, -13.5, -5.8, 1.15, 0.78, 1.02, 2],
+      [-31.6, -13.55, -8.4, 0.96, 0.66, 0.88, 2],
+      [-32.8, -13.6, -12.4, 0.84, 0.56, 0.78, 2],
+      [-34.6, -13.6, -18.2, 0.88, 0.58, 0.82, 2],
+    ];
+    boulders.forEach(([bx, by, bz, sx, sy, sz, tier], i) => {
+      if (isPointNearRoad(bx, bz, Math.max(sx, sz) * 0.7 + 0.35)) return;
+      const geo = tier === 2 ? boulderGeoHaze : tier === 1 ? boulderGeoMid : boulderGeoWarm;
+      const b = new THREE.Mesh(geo, this.graniteVertexMat);
       b.position.set(bx, by, bz);
       b.scale.set(sx, sy, sz);
       b.rotation.set(i * 0.4, i * 0.9, i * 0.25);
       cliffGroup.add(b);
     });
 
-    // --- D. Dark Mossy Alpine Grass Summit Strips (cleanly outside the 360° concrete security wall!) ---
-    const addMossStrip = (x: number, yTop: number, z: number, w: number, d: number, rotY = 0) => {
-      const strip = new THREE.Mesh(
-        paintGeometry(optimizeRoundedBox(w, 0.14, d, 1, 0.05), 0xffffff),
-        this.mossVertexMat
-      );
-      strip.position.set(x, yTop - 0.07, z);
-      strip.rotation.y = rotY;
-      cliffGroup.add(strip);
-
-      // Matching thin frost-snow blanket when blizzard hits!
-      const snowStrip = new THREE.Mesh(optimizeRoundedBox(w * 0.96, 0.075, d * 0.94, 1, 0.03), this.snowMat);
-      snowStrip.position.set(x, yTop + 0.025, z);
-      snowStrip.rotation.y = rotY;
-      snowStrip.userData.noMerge = true;
-      cliffGroup.add(snowStrip);
-      pendingSnowMeshes.push(snowStrip);
-    };
-
+    // --- E. Alpine Meadow Grass Summit Strips & Terraced Canyon Grassy Ledges ---
     // North moss rim (z ∈ [-7.87, -6.49], flush outside north security wall at z = -6.4!)
     addMossStrip(-0.5, -0.05, -7.18, 39.6, 1.38);
     // East moss rim (x ∈ [+18.14, +19.70], flush outside east security wall at x = +18.0!)
@@ -700,50 +1020,134 @@ export class HilltopEnvironment {
     // West cliff shoulder moss (x ∈ [-22.30, -21.06], cleanly west of approach road!)
     addMossStrip(-21.68, -0.09, -1.65, 1.24, 10.6);
 
-    // --- E. 16 Stylized Blind-Box Pine Trees (ALL cleanly outside the expanded perimeter!) ---
-    const trunkGeo = paintGeometry(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 6), 0x8c6142);
-    const coneBotGeo = paintGeometry(new THREE.ConeGeometry(0.68, 0.95, 7), 0x4c9655);
-    const coneMidGeo = paintGeometry(new THREE.ConeGeometry(0.54, 0.84, 7), 0x5eaa62);
-    const coneTopGeo = paintGeometry(new THREE.ConeGeometry(0.39, 0.72, 7), 0x72bd72);
+    // Canyon terraced meadow shelves (giving lush green polymer-clay tops to the sandstone cliffs!)
+    const canyonMossLedges: [number, number, number, number, number, number, number][] = [
+      // Upper NW peak & cliff lip shelves
+      [-17.2, 3.84, -14.2, 7.8, 6.4, -0.14, 0.08],
+      [-12.6, 2.64, -13.6, 6.5, 5.6, 0.1, 0.08],
+      [-28.2, 2.44, -15.4, 5.8, 5.4, 0.16, 0.12],
+      [-22.8, -0.54, -2.6, 2.8, 3.2, -0.06, 0.02],
+      [-22.9, -0.88, -6.2, 2.3, 3.4, 0.08, 0.04],
+      [-23.2, -1.21, 1.2, 2.5, 3.7, -0.1, 0.04],
+      // Mid-canyon Pylon 2 spur, north gorge rim & foreground SW canyon ledges
+      [-29.2, -6.19, -6.2, 2.05, 2.05, 0.12, 0.12],
+      [-31.2, -6.16, -10.8, 4.6, 3.8, -0.18, 0.16],
+      [-24.4, -6.15, 12.6, 7.2, 4.2, 0.16, 0.1],
+      [-30.6, -8.15, 10.8, 7.0, 4.8, -0.12, 0.14],
+      [-36.4, -10.75, 8.8, 7.2, 5.2, 0.14, 0.18],
+      [-41.5, -12.35, 6.2, 7.0, 5.6, -0.1, 0.22],
+      // Lower canyon flanking green terraces (cleanly OUTSIDE Hairpins 2–4, zero overlap with asphalt!)
+      [-36.6, -10.76, 3.6, 3.4, 3.0, 0.12, 0.18],
+      [-39.4, -12.36, -1.6, 3.8, 4.2, -0.1, 0.22],
+      // South cliff stepped grass pocket ledges
+      [-11.8, -3.16, 8.45, 4.6, 1.45, -0.1, 0.06],
+      [0.8, -3.06, 8.7, 5.1, 1.5, -0.09, 0.06],
+      [13.8, -3.56, 8.4, 4.8, 1.5, -0.12, 0.06],
+    ];
+    for (const [mx, my, mz, mw, md, rotY, aerial] of canyonMossLedges) {
+      addMossStrip(mx, my, mz, mw, md, rotY, aerial, true, 0.14, true);
+    }
+    // Crisp grassy cap atop Pylon 3 spire (-35.2, -11.2, -9.2)
+    addMossStrip(-35.2, -11.2, -9.2, 1.32, 1.32, -0.12, 0.22, true, 0.12, false);
+
+    // --- F. Strictly Diminishing Stylized Blind-Box Pine Trees (1.05x -> 0.78x -> 0.55x -> 0.36x -> 0.22x!) ---
+    // Reuse 4 aerial-tint pine geometry tiers so all ~60 pines batch cleanly into 1 single draw call!
+    const pineTiers = [0.0, 0.12, 0.22, 0.36].map((aerial) => ({
+      trunkGeo: paintGeometry(new THREE.CylinderGeometry(0.09, 0.15, 0.62, 6), applyAerialTint(0x8c6142, aerial)),
+      coneBotGeo: paintGeometry(new THREE.ConeGeometry(0.68, 0.95, 7), applyAerialTint(0x4c9655, aerial)),
+      coneMidGeo: paintGeometry(new THREE.ConeGeometry(0.54, 0.84, 7), applyAerialTint(0x5eaa62, aerial)),
+      coneTopGeo: paintGeometry(new THREE.ConeGeometry(0.39, 0.72, 7), applyAerialTint(0x72bd72, aerial)),
+    }));
     const snowTopGeo = new THREE.ConeGeometry(0.415, 0.44, 7);
     const snowMidGeo = new THREE.ConeGeometry(0.555, 0.24, 7);
 
-    const pineSpecs: [number, number, number, number][] = [
-      // North Summit Rim (6 trees, z <= -7.32 so cones stay strictly north of z = -6.54!)
-      [-19.8, -0.06, -7.35, 1.08],
-      [-13.4, -0.06, -7.42, 1.15],
-      [-6.8, -0.06, -7.45, 1.18],
-      [0.8, -0.06, -7.42, 1.12],
-      [8.6, -0.06, -7.38, 1.06],
-      [16.8, -0.06, -7.32, 1.04],
-      // East Summit Slope (3 trees, x >= +19.18 so cones stay strictly east of x = +18.14!)
-      [19.25, -0.06, -4.2, 1.08],
-      [19.32, -0.06, 0.8, 0.98],
-      [19.18, -0.06, 5.1, 0.88],
-      // West Cliff Shoulders (3 trees, x <= -21.62, clear of approach road, watchtower & zombie patrol zone!)
-      [-21.65, -0.1, -5.6, 1.1],
-      [-21.78, -0.1, -2.4, 0.96],
-      [-21.62, -0.1, 1.2, 0.88],
-      // Lower Slope Corners & Shifted Valley Foothills (4 trees, zero storefront or road obstruction!)
-      [18.65, -0.62, 7.15, 0.82],
-      [8.48, -4.2, 9.35, 0.88],
-      [8.42, -4.2, 14.35, 0.78],
-      [-16.35, -4.2, 13.85, 0.86],
+    // [x, y, z, scale, aerialTierIndex (0..3)]
+    const pineSpecs: [number, number, number, number, number][] = [
+      // TIER 0 — Summit Rim (~1.05x, ALL strictly outside perimeter fence & clear of cableway/road!)
+      [-16.4, -0.06, -7.38, 1.06, 0],
+      [-11.6, -0.06, -7.42, 1.12, 0],
+      [-5.8, -0.06, -7.45, 1.14, 0],
+      [1.2, -0.06, -7.42, 1.08, 0],
+      [8.8, -0.06, -7.38, 1.05, 0],
+      [16.6, -0.06, -7.34, 1.02, 0],
+      [19.25, -0.06, -4.2, 1.06, 0],
+      [19.32, -0.06, 0.8, 0.98, 0],
+      [19.18, -0.06, 5.1, 0.9, 0],
+      // Sparse clean SE South Cliff perimeter pines (bottom edge stays crisp and uncluttered!)
+      [18.65, -0.62, 7.15, 0.84, 0],
+      [15.4, -3.55, 8.5, 0.78, 0],
+      // West summit rim (cleanly clear of Watchtower, Pylon 0 (-19.2,-5.8) & Pylon 1 (-22.8,-2.6))
+      [-21.72, -0.1, -4.5, 0.96, 0],
+      [-21.75, -0.1, 0.9, 0.9, 0],
+
+      // TIER 1 — Upper Cliff Shoulders & Back Mountain Crag (~0.78x)
+      [-15.6, 3.84, -12.6, 0.82, 1],
+      [-18.4, 3.84, -14.8, 0.78, 1],
+      [-12.2, 2.64, -12.8, 0.84, 1],
+      [-27.8, 2.44, -14.6, 0.74, 1],
+      [-29.6, 2.44, -16.2, 0.7, 1],
+      [-23.6, -0.88, -7.2, 0.78, 1],
+      [-23.9, -1.21, 2.4, 0.76, 1],
+      [-16.4, -2.15, 9.8, 0.78, 1],
+      [-24.2, -3.55, 10.1, 0.74, 1],
+
+      // TIER 2 — Mid-Canyon Ledges & Foreground Canyon Rim (~0.55x)
+      [-30.4, -6.16, -9.8, 0.54, 1],
+      [-32.4, -6.16, -11.4, 0.5, 1],
+      [-28.2, -6.18, -5.6, 0.52, 1],
+      [-26.2, -6.15, 11.4, 0.62, 1],
+      [-22.8, -6.15, 12.8, 0.6, 1],
+      [-28.8, -8.15, 11.2, 0.56, 2],
+      [-32.4, -8.15, 10.2, 0.52, 2],
+      [-27.0, -6.25, 4.8, 0.54, 1],
+      [-30.2, -7.2, 2.4, 0.5, 1],
+
+      // TIER 3 — Lower Canyon Slopes & Flanking Green Terraces (~0.36x, cleanly outside switchback corridor!)
+      [-36.4, -10.76, 3.6, 0.38, 2],
+      [-37.2, -10.76, 2.8, 0.36, 2],
+      [-35.4, -10.75, 8.2, 0.42, 2],
+      [-38.2, -10.75, 9.2, 0.38, 2],
+      [-40.4, -12.35, 5.4, 0.36, 2],
+      [-42.8, -12.35, 7.2, 0.34, 2],
+      [-39.6, -12.36, -1.8, 0.36, 2],
+      [-38.8, -12.36, -0.4, 0.35, 2],
+      [-39.2, -13.1, -6.0, 0.33, 2],
+      [-34.7, -11.2, -8.8, 0.32, 2],
+
+      // TIER 4 — Deep Valley Basin Perimeter & Far Pastel Foothills (~0.22x, aerial-tinted!)
+      [-32.6, -13.7, -14.8, 0.24, 3],
+      [-32.2, -13.7, -11.2, 0.24, 3],
+      [-33.2, -13.7, -18.4, 0.22, 3],
+      [-35.2, -13.7, -21.2, 0.22, 3],
+      [-38.6, -13.7, -23.4, 0.21, 3],
+      [-42.8, -13.7, -21.6, 0.22, 3],
+      [-45.8, -13.7, -17.8, 0.22, 3],
+      [-46.2, -13.7, -13.2, 0.23, 3],
+      [-44.5, -13.7, -9.4, 0.24, 3],
+      [-41.8, -13.7, -8.2, 0.24, 3],
+      [-37.6, -13.7, -26.8, 0.2, 3],
+      [-43.5, -13.7, -27.4, 0.19, 3],
+      [-49.5, -13.7, -24.0, 0.2, 3],
+      [-51.8, -13.7, -18.5, 0.21, 3],
+      [-33.0, -13.7, -25.2, 0.2, 3],
+      [-28.5, -13.7, -22.5, 0.22, 3],
     ];
 
-    pineSpecs.forEach(([px, py, pz, scale], idx) => {
+    pineSpecs.forEach(([px, py, pz, scale, tierIdx], idx) => {
+      if (isPointNearRoad(px, pz, 0.55 * scale + 0.35)) return;
+      const tier = pineTiers[tierIdx];
       const tree = new THREE.Group();
       tree.position.set(px, py, pz);
       tree.scale.setScalar(scale);
       tree.rotation.y = idx * 1.17;
 
-      const trunk = new THREE.Mesh(trunkGeo, this.matteVertexMat);
+      const trunk = new THREE.Mesh(tier.trunkGeo, this.matteVertexMat);
       trunk.position.y = 0.31;
-      const c1 = new THREE.Mesh(coneBotGeo, this.matteVertexMat);
+      const c1 = new THREE.Mesh(tier.coneBotGeo, this.matteVertexMat);
       c1.position.y = 0.86;
-      const c2 = new THREE.Mesh(coneMidGeo, this.matteVertexMat);
+      const c2 = new THREE.Mesh(tier.coneMidGeo, this.matteVertexMat);
       c2.position.y = 1.38;
-      const c3 = new THREE.Mesh(coneTopGeo, this.matteVertexMat);
+      const c3 = new THREE.Mesh(tier.coneTopGeo, this.matteVertexMat);
       c3.position.y = 1.86;
 
       // Top & mid thin snow-cap cone overlays (collected into single snowGroup batch!)
@@ -1540,9 +1944,352 @@ export class HilltopEnvironment {
   }
 
   // ============================================================================
-  // 4. WINDING S-CURVE SWITCHBACK ROAD & MINIATURE VALLEY TOWN BELOW (y = -4.2)
+  // 4. TURQUOISE CASCADING CANYON WATERFALL STREAM & WINDING VALLEY RIVER
   // ============================================================================
-  private buildSwitchbackRoadAndValleyTown(parent: THREE.Group, pendingSnowMeshes: THREE.Mesh[]): void {
+  private buildCanyonWaterfallAndRiver(parent: THREE.Group): void {
+    const waterGroup = new THREE.Group();
+    waterGroup.name = 'CanyonWaterfallAndRiver';
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+
+    // Helper: builds a smooth horizontal ribbon mesh along a curve with downstream UV scrolling
+    const addWaterRibbon = (
+      points: THREE.Vector3[],
+      segments: number,
+      widthStart: number,
+      widthEnd: number,
+      uvScale: number,
+      colorHex: number,
+      mat: THREE.Material,
+      yOffset = 0
+    ) => {
+      const curve = new THREE.CatmullRomCurve3(points);
+      const pts = curve.getSpacedPoints(segments);
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      let accDist = 0;
+
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const p = pts[i];
+        if (i > 0) accDist += p.distanceTo(pts[i - 1]);
+        const tan = curve.getTangentAt(t);
+        const tanH = new THREE.Vector3(tan.x, 0, tan.z);
+        if (tanH.lengthSq() < 1e-5) tanH.set(0, 0, -1);
+        tanH.normalize();
+        const side = new THREE.Vector3().crossVectors(tanH, upVec).normalize();
+        const halfW = THREE.MathUtils.lerp(widthStart, widthEnd, t) * 0.5;
+
+        const left = p.clone().addScaledVector(side, -halfW);
+        const right = p.clone().addScaledVector(side, halfW);
+        positions.push(left.x, left.y + yOffset, left.z, right.x, right.y + yOffset, right.z);
+        normals.push(0, 1, 0, 0, 1, 0);
+        // Decreasing V downstream ensures increasing waterTex.offset.y scrolls water strictly downhill!
+        const vCoord = -accDist / uvScale;
+        uvs.push(0, vCoord, 1, vCoord);
+
+        if (i < segments) {
+          const base = i * 2;
+          // Upward (+Y) counter-clockwise winding: (left, right, nextLeft) & (right, nextRight, nextLeft)
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      paintGeometry(geo, colorHex);
+      waterGroup.add(new THREE.Mesh(geo, mat));
+    };
+
+    // Helper: sculpted matte-clay foam puffs for waterfall crests & splash pools
+    const addFoamCluster = (
+      cx: number,
+      cy: number,
+      cz: number,
+      spreadX: number,
+      spreadZ: number,
+      count: number,
+      scaleBase: number,
+      aerialAmt: number
+    ) => {
+      const foamColor = applyAerialTint(0xf4fcff, aerialAmt);
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + cx * 0.7;
+        const rad = i === 0 ? 0 : 0.45 + ((i * 37) % 10) * 0.06;
+        const r = scaleBase * (0.72 + ((i * 53) % 10) * 0.06);
+        const puff = new THREE.Mesh(
+          paintGeometry(new THREE.DodecahedronGeometry(r, 0), foamColor),
+          this.matteVertexMat
+        );
+        puff.position.set(
+          cx + Math.cos(ang) * spreadX * rad,
+          cy + (i % 2 === 0 ? 0.04 : -0.02),
+          cz + Math.sin(ang) * spreadZ * rad
+        );
+        puff.scale.set(1.25, 0.56, 1.15);
+        puff.rotation.set(i * 0.3, i * 1.1, i * 0.2);
+        waterGroup.add(puff);
+      }
+    };
+
+    // Helper: thick curved clay waterfall cascade from pTop -> pBot with foam crest & plunge splashes
+    const addWaterfallCascade = (
+      pTop: THREE.Vector3,
+      pBot: THREE.Vector3,
+      widthTop: number,
+      widthBot: number,
+      aerialAmt: number
+    ) => {
+      const steps = 6;
+      const dx = pBot.x - pTop.x;
+      const dy = pBot.y - pTop.y;
+      const dz = pBot.z - pTop.z;
+      const horizDir = new THREE.Vector3(dx, 0, dz);
+      if (horizDir.lengthSq() < 1e-4) horizDir.set(-0.6, 0, 0.8);
+      horizDir.normalize();
+      const side = new THREE.Vector3().crossVectors(horizDir, upVec).normalize();
+
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const arcPts: THREE.Vector3[] = [];
+
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        // Parabolic water fall arc bulging gently outward like a lush clay waterfall
+        const horizEase = Math.pow(u, 0.72);
+        const vertEase = Math.pow(u, 1.38);
+        const pt = new THREE.Vector3(
+          pTop.x + dx * horizEase + horizDir.x * Math.sin(u * Math.PI) * 0.24,
+          pTop.y + dy * vertEase,
+          pTop.z + dz * horizEase + horizDir.z * Math.sin(u * Math.PI) * 0.24
+        );
+        arcPts.push(pt);
+      }
+
+      const dropLen = Math.hypot(Math.hypot(dx, dz), dy);
+      for (let s = 0; s <= steps; s++) {
+        const u = s / steps;
+        const p = arcPts[s];
+        const prev = arcPts[Math.max(0, s - 1)];
+        const next = arcPts[Math.min(steps, s + 1)];
+        const tang = new THREE.Vector3().subVectors(next, prev).normalize();
+        const norm = new THREE.Vector3().crossVectors(side, tang).normalize();
+        const halfW = THREE.MathUtils.lerp(widthTop, widthBot, u) * 0.5;
+
+        const left = p.clone().addScaledVector(side, -halfW);
+        const right = p.clone().addScaledVector(side, halfW);
+        positions.push(left.x, left.y, left.z, right.x, right.y, right.z);
+        normals.push(norm.x, norm.y, norm.z, norm.x, norm.y, norm.z);
+        // V decreases from top (dropLen/2.6) to bottom (0) so increasing offset.y scrolls water DOWNWARD!
+        const vCoord = ((1 - u) * dropLen) / 2.6;
+        uvs.push(0, vCoord, 1, vCoord);
+
+        if (s < steps) {
+          const base = s * 2;
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      paintGeometry(geo, applyAerialTint(0xffffff, aerialAmt));
+      waterGroup.add(new THREE.Mesh(geo, this.waterVertexMat));
+
+      // Secondary glowing white-aqua foam ribbon inset cleanly across waterfall face for clay texture pop
+      const foamStrip = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(widthTop * 0.22, dropLen * 0.88, 0.14), applyAerialTint(0xe8fbff, aerialAmt)),
+        this.matteVertexMat
+      );
+      const mid = new THREE.Vector3().addVectors(pTop, pBot).multiplyScalar(0.5);
+      foamStrip.position.copy(mid).addScaledVector(horizDir, 0.14);
+      const fallDir = new THREE.Vector3().subVectors(pBot, pTop).normalize();
+      foamStrip.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), fallDir);
+      waterGroup.add(foamStrip);
+
+      // White clay crest lip foam + billowing plunge splash rings
+      addFoamCluster(pTop.x, pTop.y + 0.04, pTop.z, widthTop * 0.45, widthTop * 0.35, 5, 0.24, aerialAmt);
+      addFoamCluster(pBot.x, pBot.y + 0.06, pBot.z, widthBot * 0.62, widthBot * 0.56, 8, 0.32, aerialAmt);
+    };
+
+    // 1. High Back-Mountain Feeder Waterfall tumbling into the Upper Spring (-23.5, -0.8, -12.0)!
+    addWaterfallCascade(
+      new THREE.Vector3(-22.5, 2.2, -14.8),
+      new THREE.Vector3(-23.5, -0.78, -12.0),
+      1.35,
+      1.68,
+      0.06
+    );
+
+    // 2. Upper Mountain Spring Pool & Canyon Channel (y = -0.80, flowing SW from (-23.5, -12.0) -> (-26.8, -5.5))
+    const upperPool = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(1.45, 1.55, 0.16, 12), applyAerialTint(0xffffff, 0.04)),
+      this.waterVertexMat
+    );
+    upperPool.position.set(-23.6, -0.86, -11.9);
+    waterGroup.add(upperPool);
+
+    addWaterRibbon(
+      [
+        new THREE.Vector3(-23.5, -0.78, -12.0),
+        new THREE.Vector3(-24.8, -0.8, -9.4),
+        new THREE.Vector3(-26.1, -0.83, -7.2),
+        new THREE.Vector3(-26.8, -0.85, -5.5),
+      ],
+      14,
+      1.75,
+      1.48,
+      2.6,
+      applyAerialTint(0xffffff, 0.05),
+      this.waterVertexMat
+    );
+
+    // 3. Waterfall 1 (y = -0.85 -> -4.60) cascading cleanly off the upper cliff lip (z = -5.15) into Pool 1!
+    addWaterfallCascade(
+      new THREE.Vector3(-26.8, -0.85, -5.15),
+      new THREE.Vector3(-27.3, -4.6, -4.05),
+      1.5,
+      1.85,
+      0.08
+    );
+
+    const pool1 = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(1.32, 1.42, 0.16, 12), applyAerialTint(0xffffff, 0.1)),
+      this.waterVertexMat
+    );
+    pool1.position.set(-27.5, -4.66, -3.55);
+    waterGroup.add(pool1);
+
+    addWaterRibbon(
+      [
+        new THREE.Vector3(-27.3, -4.58, -4.0),
+        new THREE.Vector3(-27.6, -4.59, -3.2),
+        new THREE.Vector3(-28.05, -4.6, -2.45),
+      ],
+      8,
+      1.82,
+      1.56,
+      2.4,
+      applyAerialTint(0xffffff, 0.1),
+      this.waterVertexMat
+    );
+
+    // 4. Waterfall 2 (y = -4.60 -> -9.20) cascading off Pool 1 lip (z = -2.45) into Gorge Pool 2 above Stone Arch Bridge!
+    addWaterfallCascade(
+      new THREE.Vector3(-28.1, -4.6, -2.42),
+      new THREE.Vector3(-28.55, -9.2, -1.52),
+      1.58,
+      1.92,
+      0.12
+    );
+
+    // Gorge Pool 2 & Under-Bridge Turquoise Channel (y = -9.20, flowing cleanly beneath straight Bridge at (-28.8, -7.4, -1.2)!)
+    const pool2 = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(1.38, 1.48, 0.16, 12), applyAerialTint(0xffffff, 0.14)),
+      this.waterVertexMat
+    );
+    pool2.position.set(-28.65, -9.26, -1.38);
+    waterGroup.add(pool2);
+
+    addWaterRibbon(
+      [
+        new THREE.Vector3(-28.5, -9.18, -1.5),
+        new THREE.Vector3(-28.8, -9.19, -1.2), // Directly under Stone Arch Bridge (1.8m clearance!)
+        new THREE.Vector3(-29.2, -9.2, -1.95),
+        new THREE.Vector3(-29.55, -9.22, -2.7),
+      ],
+      12,
+      1.88,
+      1.56,
+      2.4,
+      applyAerialTint(0xffffff, 0.14),
+      this.waterVertexMat
+    );
+
+    // 5. Waterfall 3 (y = -9.22 -> -13.63) tumbling cleanly off Gorge Pool 2 west lip into Deep Basin Plunge Pool!
+    addWaterfallCascade(
+      new THREE.Vector3(-29.55, -9.22, -2.7),
+      new THREE.Vector3(-30.55, -13.63, -4.2),
+      1.56,
+      2.1,
+      0.18
+    );
+
+    // Deep Basin Plunge Pool (y = -13.63, nestled cleanly above the basin meadow at -13.70!)
+    const plungeBank = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(2.02, 2.18, 0.1, 14), applyAerialTint(0xd8c39e, 0.22)),
+      this.matteVertexMat
+    );
+    plungeBank.position.set(-30.55, -13.72, -4.65);
+    const plungePool = new THREE.Mesh(
+      paintGeometry(new THREE.CylinderGeometry(1.58, 1.68, 0.12, 14), applyAerialTint(0xffffff, 0.2)),
+      this.waterVertexMat
+    );
+    plungePool.position.set(-30.55, -13.68, -4.65);
+    waterGroup.add(plungeBank, plungePool);
+
+    // 6. Winding Valley Basin River (z = -4.5 -> -34, curving along east & north edge of Valley Town into far hills!)
+    const basinRiverPts = [
+      new THREE.Vector3(-30.55, -13.63, -4.45),
+      new THREE.Vector3(-30.65, -13.63, -7.4),
+      new THREE.Vector3(-32.5, -13.63, -9.8),
+      new THREE.Vector3(-33.3, -13.63, -13.0),
+      new THREE.Vector3(-34.2, -13.63, -16.8),
+      new THREE.Vector3(-36.6, -13.63, -20.2),
+      new THREE.Vector3(-40.2, -13.63, -23.0),
+      new THREE.Vector3(-38.6, -13.63, -27.8),
+      new THREE.Vector3(-35.4, -13.63, -34.0),
+    ];
+
+    // Warm sandy clay riverbank bed sitting cleanly at y = -13.68 (0.02m above meadow, 0.05m below water!)
+    addWaterRibbon(
+      basinRiverPts,
+      46,
+      2.55,
+      1.9,
+      3.0,
+      applyAerialTint(0xd8c39e, 0.24),
+      this.matteVertexMat,
+      -0.05
+    );
+    // Flowing turquoise river water ribbon cleanly on top at y = -13.63!
+    addWaterRibbon(
+      basinRiverPts,
+      46,
+      1.85,
+      1.22,
+      2.8,
+      applyAerialTint(0xffffff, 0.22),
+      this.waterVertexMat,
+      0.0
+    );
+
+    // Gentle foam sparkles along the gorge rapids & riverbank bends
+    addFoamCluster(-30.55, -13.6, -6.2, 0.65, 0.55, 4, 0.16, 0.2);
+    addFoamCluster(-32.6, -13.6, -10.2, 0.55, 0.45, 3, 0.13, 0.24);
+    addFoamCluster(-34.5, -13.6, -17.2, 0.5, 0.4, 3, 0.12, 0.28);
+
+    setShadowFlags(waterGroup, false, true);
+    parent.add(waterGroup);
+  }
+
+  // ============================================================================
+  // 5. MULTI-HAIRPIN SWITCHBACK ROAD, ARCH BRIDGE, DISTANT VALLEY TOWN & FAR HILLS
+  // ============================================================================
+  private buildSwitchbackRoadAndValleyTown(
+    parent: THREE.Group,
+    pendingSnowMeshes: THREE.Mesh[],
+    roadCurve: THREE.CatmullRomCurve3
+  ): void {
     const worldGroup = new THREE.Group();
 
     const valleyRoadMat = new THREE.MeshLambertMaterial({
@@ -1596,32 +2343,166 @@ export class HilltopEnvironment {
       })
     );
 
-    // --- A. Winding S-Curve Mountain Switchback Road (relocated West Gate x ≈ -19.5 -> Valley Town y = -4.16) ---
-    const valleyShiftZ = 0.8; // Shifts miniature Valley Town plinth north edge to z = +7.90, safely clear of expanded south cliff!
-    const vz = (z: number) => z + valleyShiftZ;
+    const upVec = new THREE.Vector3(0, 1, 0);
 
-    const apron = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 0.16, 2.8, 1, 0.04), 0x646e7a), this.matteVertexMat);
+    // --- A. Multi-Hairpin S-Curve Switchback Road (West Gate Apron -> 4 Hairpins -> Arch Bridge -> Checkpoint -> Valley Town!) ---
+    const apron = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(2.4, 0.16, 2.8, 1, 0.04), 0x646e7a),
+      this.matteVertexMat
+    );
     apron.position.set(-19.55, -0.125, 4.45);
     apron.rotation.y = 0.2;
     worldGroup.add(apron);
 
-    const roadCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-19.55, -0.05, 4.65),
-      new THREE.Vector3(-20.75, -0.78, 6.45),
-      new THREE.Vector3(-19.35, -1.82, 7.95),
-      new THREE.Vector3(-20.25, -2.88, 9.45),
-      new THREE.Vector3(-18.65, -3.72, 10.75),
-      new THREE.Vector3(-15.6, -4.16, vz(10.6)),
-    ]);
-
-    const segCount = 26;
-    const roadWidth = 1.56;
+    const bridgeCenter = new THREE.Vector3(-28.8, -7.4, -1.2);
+    const archwayCenter = new THREE.Vector3(-35.8, -13.45, -10.4);
+    const segCount = 72;
     const curvePts = roadCurve.getSpacedPoints(segCount);
-    const outerRailPts: THREE.Vector3[] = [];
-    const upVec = new THREE.Vector3(0, 1, 0);
+
+    // Find exact closest curve indices for Stone Arch Bridge & Checkpoint Archway alignment
+    let bridgeIdx = 0;
+    let bestBridgeDist = Infinity;
+    let archIdx = 0;
+    let bestArchDist = Infinity;
+    for (let i = 0; i <= segCount; i++) {
+      const bd = Math.hypot(curvePts[i].x - bridgeCenter.x, curvePts[i].z - bridgeCenter.z);
+      if (bd < bestBridgeDist) {
+        bestBridgeDist = bd;
+        bridgeIdx = i;
+      }
+      const ad = Math.hypot(curvePts[i].x - archwayCenter.x, curvePts[i].z - archwayCenter.z);
+      if (ad < bestArchDist) {
+        bestArchDist = ad;
+        archIdx = i;
+      }
+    }
+
+    // Build ONE continuous sloped battered warm-sandstone retaining-wall curtain (strictly <= p.y - 0.12, ZERO zebra pokethrough!)
+    {
+      const wallBot = -14.15;
+      const wallPositions: number[] = [];
+      const wallNormals: number[] = [];
+      const wallUvs: number[] = [];
+      const wallColors: number[] = [];
+      const tmpColor = new THREE.Color();
+
+      const sideRightAt: THREE.Vector3[] = [];
+      const cumDistAt: number[] = [0];
+      for (let i = 0; i <= segCount; i++) {
+        if (i > 0) cumDistAt.push(cumDistAt[i - 1] + curvePts[i].distanceTo(curvePts[i - 1]));
+        const pPrev = curvePts[Math.max(0, i - 1)];
+        const pNext = curvePts[Math.min(segCount, i + 1)];
+        const tanH = new THREE.Vector3(pNext.x - pPrev.x, 0, pNext.z - pPrev.z);
+        if (tanH.lengthSq() < 1e-5) tanH.set(0, 0, 1);
+        tanH.normalize();
+        sideRightAt.push(new THREE.Vector3().crossVectors(tanH, upVec).normalize());
+      }
+
+      const pushTri = (
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        c: THREE.Vector3,
+        ua: number,
+        va: number,
+        ub: number,
+        vb: number,
+        uc: number,
+        vc: number,
+        col: THREE.Color
+      ) => {
+        const e1 = new THREE.Vector3().subVectors(b, a);
+        const e2 = new THREE.Vector3().subVectors(c, a);
+        const n = new THREE.Vector3().crossVectors(e1, e2);
+        if (n.lengthSq() < 1e-8) return;
+        n.normalize();
+        wallPositions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        wallNormals.push(n.x, n.y, n.z, n.x, n.y, n.z, n.x, n.y, n.z);
+        wallUvs.push(ua, va, ub, vb, uc, vc);
+        wallColors.push(col.r, col.g, col.b, col.r, col.g, col.b, col.r, col.g, col.b);
+      };
+
+      const pushQuad = (
+        a: THREE.Vector3,
+        b: THREE.Vector3,
+        c: THREE.Vector3,
+        d: THREE.Vector3,
+        u0: number,
+        vTop0: number,
+        u1: number,
+        vTop1: number,
+        vBot: number,
+        col: THREE.Color
+      ) => {
+        pushTri(a, b, c, u0, vTop0, u1, vTop1, u0, vBot, col);
+        pushTri(b, d, c, u1, vTop1, u1, vBot, u0, vBot, col);
+      };
+
+      const hasWallSeg = new Array<boolean>(segCount).fill(false);
+      for (let i = 0; i < segCount; i++) {
+        const mid = new THREE.Vector3().addVectors(curvePts[i], curvePts[i + 1]).multiplyScalar(0.5);
+        const onBridgeSpan = Math.hypot(mid.x - bridgeCenter.x, mid.z - bridgeCenter.z) < 1.55;
+        hasWallSeg[i] = !onBridgeSpan && mid.y > -13.36;
+      }
+
+      const cornerPair = (idx: number) => {
+        const t = idx / segCount;
+        const p = curvePts[idx];
+        const s = sideRightAt[idx];
+        const halfTop = THREE.MathUtils.lerp(1.56, 0.92, t) * 0.455;
+        const halfBot = halfTop + 0.14;
+        const yTop = p.y - 0.125;
+        return {
+          tl: new THREE.Vector3(p.x - s.x * halfTop, yTop, p.z - s.z * halfTop),
+          tr: new THREE.Vector3(p.x + s.x * halfTop, yTop, p.z + s.z * halfTop),
+          bl: new THREE.Vector3(p.x - s.x * halfBot, wallBot, p.z - s.z * halfBot),
+          br: new THREE.Vector3(p.x + s.x * halfBot, wallBot, p.z + s.z * halfBot),
+          yTop,
+        };
+      };
+
+      const vBot = wallBot / 3.2;
+      for (let i = 0; i < segCount; i++) {
+        if (!hasWallSeg[i]) continue;
+        const t = (i + 0.5) / segCount;
+        const aerial = THREE.MathUtils.smoothstep(t, 0.3, 1.0) * 0.26;
+        tmpColor.setHex(applyAerialTint(0xdab68e, aerial));
+
+        const c0 = cornerPair(i);
+        const c1 = cornerPair(i + 1);
+        const u0 = cumDistAt[i] / 3.2;
+        const u1 = cumDistAt[i + 1] / 3.2;
+        const vt0 = c0.yTop / 3.2;
+        const vt1 = c1.yTop / 3.2;
+
+        // Outward Left battered wall face (-side)
+        pushQuad(c0.tl, c1.tl, c0.bl, c1.bl, u0, vt0, u1, vt1, vBot, tmpColor);
+        // Outward Right battered wall face (+side)
+        pushQuad(c1.tr, c0.tr, c1.br, c0.br, u1, vt1, u0, vt0, vBot, tmpColor);
+        // End caps wherever a wall run starts or ends (e.g. beside Stone Arch Bridge abutments!)
+        if (i === 0 || !hasWallSeg[i - 1]) {
+          pushQuad(c0.tr, c0.tl, c0.br, c0.bl, 0, vt0, 0.5, vt0, vBot, tmpColor);
+        }
+        if (i === segCount - 1 || !hasWallSeg[i + 1]) {
+          pushQuad(c1.tl, c1.tr, c1.bl, c1.br, 0, vt1, 0.5, vt1, vBot, tmpColor);
+        }
+      }
+
+      if (wallPositions.length > 0) {
+        const wallGeo = new THREE.BufferGeometry();
+        wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
+        wallGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wallNormals, 3));
+        wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUvs, 2));
+        wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallColors, 3));
+        worldGroup.add(new THREE.Mesh(wallGeo, this.graniteVertexMat));
+      }
+    }
+
+    // Separate guardrail spans on outer cliff edges so rails stay crisp around every hairpin without crossing!
+    const railSpans: THREE.Vector3[][] = [[], [], [], []];
     const guardrailPostGeo = paintGeometry(new THREE.CylinderGeometry(0.024, 0.028, 0.34, 5), 0xc2d0de);
 
     for (let i = 0; i < segCount; i++) {
+      const t = (i + 0.5) / segCount;
       const p0 = curvePts[i];
       const p1 = curvePts[i + 1];
       const mid = new THREE.Vector3().addVectors(p0, p1).multiplyScalar(0.5);
@@ -1631,80 +2512,314 @@ export class HilltopEnvironment {
       const yaw = Math.atan2(segVec.x, segVec.z);
       const pitch = -Math.atan2(segVec.y, Math.max(0.001, horizLen));
 
-      // Solid stone retaining embankment beneath each road segment down to valley floor y = -4.28!
-      const wallH = Math.max(0.18, mid.y - -4.28);
-      const support = new THREE.Mesh(
-        paintGeometry(new THREE.BoxGeometry(roadWidth * 0.96, wallH, segLen + 0.24), 0xc4baab),
-        this.graniteVertexMat
-      );
-      support.position.set(mid.x, -4.28 + wallH * 0.5, mid.z);
-      support.rotation.y = yaw;
-      worldGroup.add(support);
+      // Forced-perspective road width narrowing smoothly from 1.56m at summit -> 0.92m at valley!
+      const roadW = THREE.MathUtils.lerp(1.56, 0.92, t);
+      const aerial = THREE.MathUtils.smoothstep(t, 0.3, 1.0) * 0.26;
 
-      // Sloped asphalt road slab
+      // Sloped asphalt road slab + crisp light curbs + dashed butter-yellow centerline
       const slabHolder = new THREE.Group();
       slabHolder.position.copy(mid);
       slabHolder.rotation.order = 'YXZ';
       slabHolder.rotation.y = yaw;
       slabHolder.rotation.x = pitch;
 
+      const asphaltColor = applyAerialTint(0x646e7a, aerial);
       const deck = new THREE.Mesh(
-        paintGeometry(optimizeRoundedBox(roadWidth, 0.14, segLen + 0.2, 1, 0.025), 0x646e7a),
+        paintGeometry(optimizeRoundedBox(roadW, 0.13, segLen + 0.2, 1, 0.022), asphaltColor),
         this.matteVertexMat
       );
       deck.position.y = -0.05;
       slabHolder.add(deck);
 
-      // Dashed yellow centerline markings on alternating road segments
-      if (i % 2 === 0) {
-        const dash = new THREE.Mesh(
-          paintGeometry(new THREE.BoxGeometry(0.09, 0.016, segLen * 0.62), 0xf2c64b),
+      // Subtle concrete edge curbs
+      const curbColor = applyAerialTint(0xd8d2c6, aerial);
+      for (const sideSign of [-1, 1]) {
+        const curb = new THREE.Mesh(
+          paintGeometry(new THREE.BoxGeometry(0.08 * (roadW / 1.56), 0.045, segLen + 0.16), curbColor),
           this.matteVertexMat
         );
-        dash.position.y = 0.026;
+        curb.position.set(sideSign * (roadW * 0.47), 0.022, 0);
+        slabHolder.add(curb);
+      }
+
+      // Dashed butter-yellow centerline markings scaling proportionally with road width
+      if (i % 2 === 0) {
+        const dash = new THREE.Mesh(
+          paintGeometry(
+            new THREE.BoxGeometry(0.088 * (roadW / 1.56), 0.016, segLen * 0.6),
+            applyAerialTint(0xf2c64b, aerial * 0.7)
+          ),
+          this.matteVertexMat
+        );
+        dash.position.y = 0.024;
         slabHolder.add(dash);
       }
 
-      // Outer drop-off silver metal guardrail stanchions (tz > 0 monotonically, so sideRight hugs outer cliff edge!)
-      const tangentHoriz = new THREE.Vector3(segVec.x, 0, segVec.z).normalize();
-      const sideRight = new THREE.Vector3().crossVectors(tangentHoriz, upVec).normalize();
-      const railAnchor = mid.clone().addScaledVector(sideRight, roadWidth * 0.46);
-      railAnchor.y += 0.24;
-      outerRailPts.push(railAnchor);
+      worldGroup.add(slabHolder);
 
-      if (i % 3 === 0) {
-        const post = new THREE.Mesh(guardrailPostGeo, this.metalVertexMat);
-        post.position.set(railAnchor.x, mid.y + 0.14, railAnchor.z);
-        worldGroup.add(post);
+      // Outer cliff-edge silver guardrails (broken cleanly at bridge & hairpin inflection points)
+      const tanH = new THREE.Vector3(segVec.x, 0, segVec.z).normalize();
+      const sideRight = new THREE.Vector3().crossVectors(tanH, upVec).normalize();
+      let spanIdx = -1;
+      let sideSign = -1;
+      if (t >= 0.02 && i < bridgeIdx - 2) {
+        spanIdx = 0; // Apron -> Hairpin 1 -> West Traverse -> Ridge -> Bridge approach (outer south/west edge!)
+        sideSign = -1;
+      } else if (i > bridgeIdx + 2 && t <= 0.63) {
+        spanIdx = 1; // Bridge exit -> Hairpin 2 outer bend -> Hairpin 3 climb
+        sideSign = -1;
+      } else if (t >= 0.66 && t <= 0.77) {
+        spanIdx = 2; // Hairpin 3 outer bend overlooking canyon gorge
+        sideSign = 1;
+      } else if (t >= 0.79 && t <= 0.91) {
+        spanIdx = 3; // Hairpin 4 outer bend descending toward valley archway
+        sideSign = -1;
       }
 
-      worldGroup.add(slabHolder);
+      if (spanIdx >= 0) {
+        const railScale = THREE.MathUtils.lerp(1.0, 0.56, t);
+        const railAnchor = mid.clone().addScaledVector(sideRight, sideSign * roadW * 0.46);
+        railAnchor.y += 0.22 * railScale;
+        railSpans[spanIdx].push(railAnchor);
+
+        if (i % 3 === 0) {
+          const post = new THREE.Mesh(guardrailPostGeo, this.metalVertexMat);
+          post.position.set(railAnchor.x, mid.y + 0.13 * railScale, railAnchor.z);
+          post.scale.setScalar(railScale);
+          worldGroup.add(post);
+        }
+      }
     }
 
-    // Continuous sleek silver metal guardrail ribbon along outer cliff edge of switchback
-    if (outerRailPts.length >= 2) {
-      const railCurve = new THREE.CatmullRomCurve3(outerRailPts);
+    // Continuous sleek silver metal guardrail ribbons along each outer cliff span
+    railSpans.forEach((pts, idx) => {
+      if (pts.length < 2) return;
+      const railCurve = new THREE.CatmullRomCurve3(pts);
+      const rScale = idx === 0 ? 0.032 : idx === 1 ? 0.026 : 0.022;
+      const aerial = idx * 0.06;
       const railTube = new THREE.Mesh(
-        paintGeometry(new THREE.TubeGeometry(railCurve, 26, 0.032, 5, false), 0xc2d0de),
+        paintGeometry(
+          new THREE.TubeGeometry(railCurve, Math.max(10, pts.length * 2), rScale, 5, false),
+          applyAerialTint(0xc8d6e4, aerial)
+        ),
         this.metalVertexMat
       );
       worldGroup.add(railTube);
+    });
+
+    // --- A2. Sculpted Stone Arch Bridge at (-28.8, -7.4, -1.2) spanning the cascading gorge stream! ---
+    {
+      const bPt = curvePts[bridgeIdx];
+      const bPrev = curvePts[Math.max(0, bridgeIdx - 1)];
+      const bNext = curvePts[Math.min(segCount, bridgeIdx + 1)];
+      const bTan = new THREE.Vector3().subVectors(bNext, bPrev);
+      const bYaw = Math.atan2(bTan.x, bTan.z);
+      const bGroup = new THREE.Group();
+      bGroup.position.set(bPt.x, bPt.y, bPt.z);
+      bGroup.rotation.y = bYaw;
+
+      const bridgeAerial = 0.12;
+      const stoneLight = applyAerialTint(0xebd4b4, bridgeAerial);
+      const stoneMid = applyAerialTint(0xd4b28a, bridgeAerial);
+      const stoneTrim = applyAerialTint(0xb5916a, bridgeAerial);
+      const bW = 1.38;
+
+      // Twin battered sandstone abutments rooted firmly down to gorge bedrock (y = -10.6 -> local -3.2)
+      for (const az of [-1.58, 1.58]) {
+        const abutment = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(bW + 0.24, 3.15, 0.88, 1, 0.06), stoneMid),
+          this.graniteVertexMat
+        );
+        abutment.position.set(0, -1.68, az);
+        bGroup.add(abutment);
+      }
+
+      // 9-segment curved semicircular stone masonry arch barrel & raised keystone voussoirs (open 1.8m clearance!)
+      const archRad = 1.24;
+      const archSteps = 9;
+      for (let s = 0; s < archSteps; s++) {
+        const a = Math.PI * (0.08 + (s / (archSteps - 1)) * 0.84);
+        const vz = Math.cos(a) * archRad;
+        const vy = -1.72 + Math.sin(a) * archRad;
+        const isKeystone = s === Math.floor(archSteps * 0.5);
+        const voussoir = new THREE.Mesh(
+          paintGeometry(
+            optimizeRoundedBox(bW + (isKeystone ? 0.14 : 0.04), isKeystone ? 0.34 : 0.26, 0.44, 1, 0.03),
+            isKeystone ? stoneLight : stoneMid
+          ),
+          this.graniteVertexMat
+        );
+        voussoir.position.set(0, vy, vz);
+        voussoir.rotation.x = a - Math.PI * 0.5;
+        bGroup.add(voussoir);
+
+        // Spandrel wall fill connecting arch ring smoothly up to bridge road deck
+        const fillH = Math.max(0.12, -0.1 - vy);
+        const spandrel = new THREE.Mesh(
+          paintGeometry(new THREE.BoxGeometry(bW - 0.06, fillH, 0.36), stoneTrim),
+          this.graniteVertexMat
+        );
+        spandrel.position.set(0, vy + fillH * 0.5, vz);
+        bGroup.add(spandrel);
+      }
+
+      // Sculpted stone side parapets, coping caps & 4 cozy warm bridge lanterns
+      for (const sx of [-1, 1]) {
+        const parapet = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.16, 0.34, 3.25, 1, 0.03), stoneLight),
+          this.graniteVertexMat
+        );
+        parapet.position.set(sx * (bW * 0.52), 0.16, 0);
+        const coping = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.22, 0.07, 3.35, 1, 0.02), stoneTrim),
+          this.graniteVertexMat
+        );
+        coping.position.set(sx * (bW * 0.52), 0.35, 0);
+        bGroup.add(parapet, coping);
+
+        for (const pz of [-1.52, 1.52]) {
+          const post = new THREE.Mesh(
+            paintGeometry(optimizeRoundedBox(0.24, 0.46, 0.24, 1, 0.03), stoneLight),
+            this.graniteVertexMat
+          );
+          post.position.set(sx * (bW * 0.52), 0.22, pz);
+          const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 5), this.roadLampMat);
+          lantern.position.set(sx * (bW * 0.52), 0.51, pz);
+          bGroup.add(post, lantern);
+        }
+      }
+
+      worldGroup.add(bGroup);
     }
 
-    // 5 Tiny Glowing Warm Roadside Streetlamps along the switchback curve!
-    const lampFracs = [0.13, 0.31, 0.5, 0.71, 0.89];
+    // --- A3. Stone Foothill Checkpoint Archway at (-35.8, -13.45, -10.4) welcoming travelers into Valley Town! ---
+    {
+      const aPt = curvePts[archIdx];
+      const aPrev = curvePts[Math.max(0, archIdx - 1)];
+      const aNext = curvePts[Math.min(segCount, archIdx + 1)];
+      const aTan = new THREE.Vector3().subVectors(aNext, aPrev);
+      const aYaw = Math.atan2(aTan.x, aTan.z);
+
+      const archGroup = new THREE.Group();
+      archGroup.position.set(aPt.x, aPt.y, aPt.z);
+      archGroup.rotation.y = aYaw;
+
+      const archAerial = 0.24;
+      const pierStone = applyAerialTint(0xe8d0ae, archAerial);
+      const trimStone = applyAerialTint(0xc8a47c, archAerial);
+      const roofTile = applyAerialTint(0xc47358, archAerial);
+
+      for (const sx of [-1, 1]) {
+        const base = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.42, 0.24, 0.44, 1, 0.03), trimStone),
+          this.graniteVertexMat
+        );
+        base.position.set(sx * 0.68, 0.12, 0);
+        const pier = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.32, 0.98, 0.34, 1, 0.03), pierStone),
+          this.graniteVertexMat
+        );
+        pier.position.set(sx * 0.68, 0.66, 0);
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), this.roadLampMat);
+        lamp.position.set(sx * 0.68, 1.24, 0.16);
+        archGroup.add(base, pier, lamp);
+      }
+
+      // Curved stone arch spanning overhead across the valley entrance road
+      const spanSteps = 7;
+      for (let s = 0; s < spanSteps; s++) {
+        const ang = Math.PI * (0.08 + (s / (spanSteps - 1)) * 0.84);
+        const vx = Math.cos(ang) * 0.66;
+        const vy = 0.96 + Math.sin(ang) * 0.48;
+        const seg = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.28, 0.22, 0.34, 1, 0.025), s === 3 ? pierStone : trimStone),
+          this.graniteVertexMat
+        );
+        seg.position.set(vx, vy, 0);
+        seg.rotation.z = ang - Math.PI * 0.5;
+        archGroup.add(seg);
+      }
+
+      // Cozy terracotta clay pediment cap & town plaque beam
+      const pediment = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(1.82, 0.14, 0.44, 1, 0.03), roofTile),
+        this.matteVertexMat
+      );
+      pediment.position.set(0, 1.54, 0);
+      const archSnow = new THREE.Mesh(optimizeRoundedBox(1.76, 0.06, 0.38, 1, 0.02), this.snowMat);
+      archSnow.position.set(0, 1.63, 0);
+      archSnow.userData.noMerge = true;
+      pendingSnowMeshes.push(archSnow);
+      archGroup.add(pediment, archSnow);
+
+      worldGroup.add(archGroup);
+    }
+
+    // --- A4. Tiny Convex Safety Curve Mirrors & Chevron Warning Signs at Hairpins 1, 2, 3 & 4! ---
+    const hairpinMirrors: [number, number, number, number, number, number][] = [
+      // [x, y, z, yawToRoad, scale, aerial]
+      [-17.25, -1.92, 9.65, -2.4, 0.96, 0.04], // Hairpin 1
+      [-34.65, -9.42, 2.35, 0.65, 0.58, 0.16], // Hairpin 2
+      [-31.1, -11.22, -5.35, -2.6, 0.46, 0.18], // Hairpin 3
+      [-37.1, -12.72, -3.75, 0.72, 0.38, 0.22], // Hairpin 4
+    ];
+    for (const [mx, my, mz, myaw, mScale, aerial] of hairpinMirrors) {
+      const mg = new THREE.Group();
+      mg.position.set(mx, my, mz);
+      mg.rotation.y = myaw;
+      mg.scale.setScalar(mScale);
+
+      const post = new THREE.Mesh(
+        paintGeometry(new THREE.CylinderGeometry(0.024, 0.028, 0.92, 6), applyAerialTint(0xd8e0e8, aerial)),
+        this.metalVertexMat
+      );
+      post.position.y = 0.46;
+      const rim = new THREE.Mesh(
+        paintGeometry(new THREE.CylinderGeometry(0.19, 0.19, 0.045, 10), applyAerialTint(0xe87434, aerial)),
+        this.matteVertexMat
+      );
+      rim.rotation.x = Math.PI * 0.5;
+      rim.position.set(0, 0.88, 0.02);
+      const lens = new THREE.Mesh(
+        paintGeometry(new THREE.SphereGeometry(0.15, 8, 6), applyAerialTint(0xd8f0fa, aerial)),
+        this.metalVertexMat
+      );
+      lens.scale.set(1, 1, 0.35);
+      lens.position.set(0, 0.88, 0.045);
+
+      // Tiny yellow chevron sign plate perched cleanly beside the curve mirror
+      const chevron = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(0.24, 0.24, 0.035), applyAerialTint(0xf4c842, aerial)),
+        this.matteVertexMat
+      );
+      chevron.position.set(0.22, 0.56, 0);
+      mg.add(post, rim, lens, chevron);
+      worldGroup.add(mg);
+    }
+
+    // --- A5. Forced-Perspective Diminishing Roadside Streetlamps (1.0x -> 0.72x -> 0.50x -> 0.34x -> 0.26x!) ---
+    const lampSpecs: [number, number, number][] = [
+      // [curveFrac, scale, sideSign (-1 = outer left, +1 = outer right)]
+      [0.11, 1.0, -1],
+      [0.31, 0.72, -1],
+      [0.54, 0.5, -1],
+      [0.72, 0.34, 1],
+      [0.88, 0.26, -1],
+    ];
     const lampPoleGeo = paintGeometry(new THREE.CylinderGeometry(0.028, 0.038, 1.05, 6), 0x293340);
     const lampArmGeo = paintGeometry(new THREE.BoxGeometry(0.055, 0.05, 0.28), 0x293340);
     const lampGlobeGeo = new THREE.SphereGeometry(0.088, 7, 6);
-    for (const frac of lampFracs) {
+    for (const [frac, lScale, sideSign] of lampSpecs) {
       const pt = roadCurve.getPointAt(frac);
       const tan = roadCurve.getTangentAt(frac);
       const tanH = new THREE.Vector3(tan.x, 0, tan.z).normalize();
-      const sideOut = new THREE.Vector3().crossVectors(tanH, upVec).normalize();
-      const lp = pt.clone().addScaledVector(sideOut, roadWidth * 0.52);
+      const sideOut = new THREE.Vector3().crossVectors(tanH, upVec).normalize().multiplyScalar(sideSign);
+      const roadW = THREE.MathUtils.lerp(1.56, 0.92, frac);
+      const lp = pt.clone().addScaledVector(sideOut, roadW * 0.54);
 
       const lamp = new THREE.Group();
       lamp.position.set(lp.x, pt.y, lp.z);
+      lamp.scale.setScalar(lScale);
       const pole = new THREE.Mesh(lampPoleGeo, this.matteVertexMat);
       pole.position.y = 0.52;
       const armYaw = Math.atan2(-sideOut.x, -sideOut.z);
@@ -1717,120 +2832,115 @@ export class HilltopEnvironment {
       worldGroup.add(lamp);
     }
 
-    // --- B. Expanded Miniature Crossroads Valley Terrace Plinth (y = -4.2, x ∈ [-17.6, +9.1], z ∈ [+7.9, +15.5]) ---
-    const valleyY = -4.2;
+    // --- B. Distant Miniature Crossroads Valley Town (y = -13.5, centered near (-41.0, -13.5, -14.0), rotated ~18°!) ---
+    const valleyY = -13.5;
+    const townAerial = 0.27;
+    const tintTown = (hex: number, extra = 0) => applyAerialTint(hex, townAerial + extra);
 
-    const valleyPlinth = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.7, 0.64, 7.6, 1, 0.08), 0x6e7884), this.matteVertexMat);
-    valleyPlinth.position.set(-4.25, valleyY - 0.32, vz(10.9));
-    const valleyLip = new THREE.Mesh(paintGeometry(optimizeRoundedBox(26.88, 0.12, 7.78, 1, 0.03), 0x86909c), this.matteVertexMat);
-    valleyLip.position.set(-4.25, valleyY - 0.6, vz(10.9));
-    const valleyGrassBed = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(26.4, 0.06, 7.3), 0xd4ebd0), this.mossVertexMat);
-    valleyGrassBed.position.set(-4.25, valleyY + 0.01, vz(10.9));
-    worldGroup.add(valleyPlinth, valleyLip, valleyGrassBed);
+    const townGroup = new THREE.Group();
+    townGroup.name = 'DistantValleyTown';
+    townGroup.position.set(-39.8, valleyY, -14.0);
+    townGroup.rotation.y = 0.314; // +18° aligning seamlessly with the diagonal valley corridor & river!
 
-    // Valley grass snow blankets in blizzard (sit cleanly below asphalt/sidewalks/plaza tops!)
-    const valleyNorthSnow = new THREE.Mesh(new THREE.BoxGeometry(26.2, 0.035, 2.2), this.snowMat);
-    valleyNorthSnow.position.set(-4.25, valleyY + 0.045, vz(8.35));
-    valleyNorthSnow.userData.noMerge = true;
-    const valleySouthSnow = new THREE.Mesh(new THREE.BoxGeometry(26.2, 0.035, 2.55), this.snowMat);
-    valleySouthSnow.position.set(-4.25, valleyY + 0.045, vz(13.22));
-    valleySouthSnow.userData.noMerge = true;
-    pendingSnowMeshes.push(valleyNorthSnow, valleySouthSnow);
-    worldGroup.add(valleyNorthSnow, valleySouthSnow);
+    // Compact rounded valley town plinth & sunlit meadow terrace (cleanly west of river & enclosing Pylon 4 depot!)
+    const townPlinth = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(10.6, 0.44, 7.8, 1, 0.08), tintTown(0x8a867e)),
+      this.matteVertexMat
+    );
+    townPlinth.position.set(0.45, -0.22, -0.35);
+    const townGrassBed = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(10.3, 0.05, 7.5), tintTown(0xd6ecd0)),
+      this.mossVertexMat
+    );
+    townGrassBed.position.set(0.45, 0.005, -0.35);
+    townGroup.add(townPlinth, townGrassBed);
 
-    // Wet Dark Asphalt Valley Main Boulevard (z = +11.40, aligned seamlessly with relocated switchback mouth!)
-    const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(26.0, 0.07, 1.26), valleyRoadMat);
-    mainStreet.position.set(-4.25, valleyY + 0.035, vz(10.6));
-    worldGroup.add(mainStreet);
+    // Blizzard snow blankets on valley town grass margins (cleanly below roads/sidewalks!)
+    const townNorthSnow = new THREE.Mesh(new THREE.BoxGeometry(10.1, 0.03, 2.9), this.snowMat);
+    townNorthSnow.position.set(0.45, 0.032, -2.55);
+    townNorthSnow.userData.noMerge = true;
+    const townSouthSnow = new THREE.Mesh(new THREE.BoxGeometry(10.1, 0.03, 2.3), this.snowMat);
+    townSouthSnow.position.set(0.45, 0.032, 2.15);
+    townSouthSnow.userData.noMerge = true;
+    pendingSnowMeshes.push(townNorthSnow, townSouthSnow);
+    townGroup.add(townNorthSnow, townSouthSnow);
 
-    // Raised North & South Town Sidewalks (segmented cleanly around Central Cross-Street, East Side Street & West Switchback!)
+    // Main Boulevard (running E-W through the crossroads at local z = 0)
+    const mainStreet = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.06, 0.86), valleyRoadMat);
+    mainStreet.position.set(0.45, 0.025, 0.0);
+    townGroup.add(mainStreet);
+
+    // Central North-South Cross-Street (local x = +0.55, meeting incoming switchback road at south mouth!)
+    const crossRoadS = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(0.9, 0.062, 3.3), tintTown(0x66707c)),
+      this.matteVertexMat
+    );
+    crossRoadS.position.set(0.55, 0.026, 2.05);
+    const crossRoadN = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(0.9, 0.062, 3.8), tintTown(0x66707c)),
+      this.matteVertexMat
+    );
+    crossRoadN.position.set(0.55, 0.026, -2.3);
+    const crossHub = new THREE.Mesh(
+      paintGeometry(new THREE.BoxGeometry(0.94, 0.014, 0.88), tintTown(0x606976)),
+      this.matteVertexMat
+    );
+    crossHub.position.set(0.55, 0.056, 0.0);
+    townGroup.add(crossRoadS, crossRoadN, crossHub);
+
+    // Raised Town Sidewalks flanking Main Boulevard
     const sidewalkSpans: [number, number][] = [
-      [-9.825, 10.75], // West block: x ∈ [-15.2, -4.45]
-      [-1.05, 3.0], // Mid-East block: x ∈ [-2.55, +0.45]
-      [5.15, 7.2], // East block: x ∈ [+1.55, +8.75]
+      [-2.05, 4.25], // West block: lx ∈ [-4.175, +0.075]
+      [3.12, 4.2], // East block: lx ∈ [+1.02, +5.22]
     ];
     for (const [sx, sw] of sidewalkSpans) {
-      const nWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0xbbb6ad), this.matteVertexMat);
-      nWalk.position.set(sx, valleyY + 0.055, vz(9.72));
-      const sWalk = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(sw, 0.11, 0.5), 0xbbb6ad), this.matteVertexMat);
-      sWalk.position.set(sx, valleyY + 0.055, vz(11.48));
-      worldGroup.add(nWalk, sWalk);
-    }
-
-    // Central North-South Cross-Street (十字步行街, x = -3.50, cutting cleanly across Main Street!)
-    const addCrossRoadArm = (cx: number, width: number, zMin: number, zMax: number, paverHex: number) => {
-      const len = zMax - zMin;
-      const cz = (zMin + zMax) * 0.5;
-      const base = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(width, 0.076, len), 0x67707c), this.matteVertexMat);
-      base.position.set(cx, valleyY + 0.038, cz);
-      const centerPaver = new THREE.Mesh(
-        paintGeometry(new THREE.BoxGeometry(width * 0.56, 0.014, len - 0.12), paverHex),
+      const nWalk = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(sw, 0.08, 0.28), tintTown(0xc0bab0)),
         this.matteVertexMat
       );
-      centerPaver.position.set(cx, valleyY + 0.078, cz);
-      worldGroup.add(base, centerPaver);
-    };
-    // Central Cross-Street (x = -3.50, width = 1.90; south arm butts cleanly into southPromenade)
-    addCrossRoadArm(-3.5, 1.9, vz(7.45), vz(9.97), 0xb8b2a6);
-    addCrossRoadArm(-3.5, 1.9, vz(11.23), vz(14.02), 0xb8b2a6);
-    // Crossroads Intersection Pad (sits crisp on Main Street with zero Z-fighting)
-    const crossHub = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.94, 0.014, 1.24), 0x626b78), this.matteVertexMat);
-    crossHub.position.set(-3.5, valleyY + 0.073, vz(10.6));
-    worldGroup.add(crossHub);
+      nWalk.position.set(sx, 0.04, -0.57);
+      const sWalk = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(sw, 0.08, 0.28), tintTown(0xc0bab0)),
+        this.matteVertexMat
+      );
+      sWalk.position.set(sx, 0.04, 0.57);
+      townGroup.add(nWalk, sWalk);
+    }
 
-    // East Side Street (东侧商业辅道, x = +1.00, width = 1.10; south arm butts cleanly into southPromenade)
-    addCrossRoadArm(1.0, 1.1, vz(7.55), vz(9.97), 0xa8a49c);
-    addCrossRoadArm(1.0, 1.1, vz(11.23), vz(14.02), 0xa8a49c);
-
-    // West Shortcut Alley (西侧小巷, x = -7.50, width = 0.66)
-    addCrossRoadArm(-7.5, 0.66, vz(7.65), vz(9.52), 0xa29e96);
-    addCrossRoadArm(-7.5, 0.66, vz(11.68), vz(14.22), 0xa29e96);
-
-    // South Night-Market Promenade (南侧夜市步道, z = +15.04, linking Cross-Street to SE Night-Market Plaza!)
-    const southPromenade = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(12.5, 0.088, 0.44), 0xb2aba0), this.matteVertexMat);
-    southPromenade.position.set(1.85, valleyY + 0.044, vz(14.24));
-    worldGroup.add(southPromenade);
-
-    // Crisp 4-Way Crossroads & Street Zebra Crosswalks!
-    const zebraEWGeo = paintGeometry(new THREE.BoxGeometry(0.48, 0.014, 0.14), 0xdce4ee);
-    for (const cx of [-11.15, -4.72, -2.28]) {
+    // Crisp miniature 4-way crossroads zebra crosswalks
+    const zebraEWGeo = paintGeometry(new THREE.BoxGeometry(0.32, 0.012, 0.095), tintTown(0xe4ecf4, -0.06));
+    for (const cx of [-0.15, 1.25]) {
       for (let s = 0; s < 4; s++) {
         const stripe = new THREE.Mesh(zebraEWGeo, this.matteVertexMat);
-        stripe.position.set(cx, valleyY + 0.076, vz(10.18 + s * 0.28));
-        worldGroup.add(stripe);
+        stripe.position.set(cx, 0.06, -0.28 + s * 0.185);
+        townGroup.add(stripe);
       }
     }
-    const zebraNSGeo = paintGeometry(new THREE.BoxGeometry(0.14, 0.014, 0.42), 0xdce4ee);
-    for (const cz of [vz(9.74), vz(11.46)]) {
+    const zebraNSGeo = paintGeometry(new THREE.BoxGeometry(0.095, 0.012, 0.28), tintTown(0xe4ecf4, -0.06));
+    for (const cz of [-0.62, 0.62]) {
       for (let s = 0; s < 4; s++) {
         const stripe = new THREE.Mesh(zebraNSGeo, this.matteVertexMat);
-        stripe.position.set(-3.98 + s * 0.32, valleyY + 0.088, cz);
-        worldGroup.add(stripe);
-      }
-      // East Side Street mini crosswalks
-      for (let s = 0; s < 3; s++) {
-        const stripe = new THREE.Mesh(zebraNSGeo, this.matteVertexMat);
-        stripe.position.set(0.74 + s * 0.26, valleyY + 0.088, cz);
-        worldGroup.add(stripe);
+        stripe.position.set(0.28 + s * 0.18, 0.064, cz);
+        townGroup.add(stripe);
       }
     }
 
-    // Helper for overhead festive lantern wire spans (reused by Cross-Street portals & Night-Market Plaza!)
-    const lanternBeadGeo = new THREE.SphereGeometry(0.068, 6, 5);
+    // Helper for overhead festive lantern wire strings inside townGroup
+    const lanternBeadGeo = new THREE.SphereGeometry(0.044, 6, 5);
     const lanternPalette = [valleyWarmAmberMat, valleyOrangeMarqueeMat, valleyCrimsonMat];
-    const addCordSeg = (a: THREE.Vector3, b: THREE.Vector3) => {
+    const addTownCordSeg = (a: THREE.Vector3, b: THREE.Vector3) => {
       const dir = new THREE.Vector3().subVectors(b, a);
       const len = dir.length();
       if (len < 0.01) return;
       const wire = new THREE.Mesh(
-        paintGeometry(new THREE.CylinderGeometry(0.01, 0.01, len, 4), 0x1e2630),
+        paintGeometry(new THREE.CylinderGeometry(0.008, 0.008, len, 4), tintTown(0x222a34)),
         this.matteVertexMat
       );
       wire.position.copy(a).addScaledVector(dir, 0.5);
-      wire.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      worldGroup.add(wire);
+      wire.quaternion.setFromUnitVectors(upVec, dir.normalize());
+      townGroup.add(wire);
     };
-    const addLanternString = (
+    const addTownLanternString = (
       p1: THREE.Vector3,
       p2: THREE.Vector3,
       beadCount: number,
@@ -1839,55 +2949,62 @@ export class HilltopEnvironment {
     ) => {
       const midSag = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
       midSag.y -= sag;
-      addCordSeg(p1, midSag);
-      addCordSeg(midSag, p2);
+      addTownCordSeg(p1, midSag);
+      addTownCordSeg(midSag, p2);
       for (let i = 1; i <= beadCount; i++) {
         const t = i / (beadCount + 1);
         const drop = Math.sin(t * Math.PI) * sag;
-        const bx = THREE.MathUtils.lerp(p1.x, p2.x, t);
-        const by = THREE.MathUtils.lerp(p1.y, p2.y, t) - drop - 0.045;
-        const bz = THREE.MathUtils.lerp(p1.z, p2.z, t);
         const bead = new THREE.Mesh(lanternBeadGeo, lanternPalette[(i + colorOffset) % lanternPalette.length]);
-        bead.position.set(bx, by, bz);
-        worldGroup.add(bead);
+        bead.position.set(
+          THREE.MathUtils.lerp(p1.x, p2.x, t),
+          THREE.MathUtils.lerp(p1.y, p2.y, t) - drop - 0.028,
+          THREE.MathUtils.lerp(p1.z, p2.z, t)
+        );
+        townGroup.add(bead);
       }
     };
 
-    // Festive Overhead Cross-Street Lantern Portals (North & South mouths of Central Cross-Street!)
-    const portalPostGeo = paintGeometry(new THREE.CylinderGeometry(0.03, 0.04, 1.38, 6), 0x322826);
+    // Festive Overhead Cross-Street Lantern Portals
+    const portalPostGeo = paintGeometry(new THREE.CylinderGeometry(0.022, 0.028, 0.9, 6), tintTown(0x3a2e2a));
     for (const [pz, offset] of [
-      [vz(9.42), 0],
-      [vz(11.86), 1],
+      [-0.78, 0],
+      [0.82, 1],
     ] as [number, number][]) {
       const postL = new THREE.Mesh(portalPostGeo, this.matteVertexMat);
-      postL.position.set(-4.36, valleyY + 0.72, pz);
+      postL.position.set(0.08, 0.48, pz);
       const postR = new THREE.Mesh(portalPostGeo, this.matteVertexMat);
-      postR.position.set(-2.64, valleyY + 0.72, pz);
-      worldGroup.add(postL, postR);
-      addLanternString(
-        new THREE.Vector3(-4.36, valleyY + 1.36, pz),
-        new THREE.Vector3(-2.64, valleyY + 1.36, pz),
+      postR.position.set(1.02, 0.48, pz);
+      townGroup.add(postL, postR);
+      addTownLanternString(
+        new THREE.Vector3(0.08, 0.9, pz),
+        new THREE.Vector3(1.02, 0.9, pz),
         4,
-        0.12,
+        0.08,
         offset
       );
     }
 
-    // --- C. 0.44-Scale Recognizable Crossroads Valley Town Landmarks ---
-    const landmarkBaseY = valleyY + 0.05;
-    const northRowZ = vz(8.65);
-    const southRowZ = vz(12.66);
+    // --- C. ALL 7 Recognizable Miniature Landmarks at 0.62x of previous miniature scale (~0.27x real scale!) ---
+    const bScale = 0.62;
+    const landmarkBaseY = 0.04;
+    const northRowZ = -1.32;
+    const southRowZ = 1.36;
 
-    // ==================== NORTH ROW (facing +Z along z = +8.65) ====================
-
-    // 1. Miniature Supermarket (x = -9.3): orange-white striped awning, dual rooftop AC fans, warm amber storefront & marquee!
+    // 1. Miniature Supermarket (lx = -2.95, northRowZ): orange-white awning, dual rooftop spinning AC fans & warm amber marquee!
     {
       const g = new THREE.Group();
-      g.position.set(-9.3, landmarkBaseY, northRowZ);
+      g.position.set(-2.95, landmarkBaseY, northRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.75, 1.48, 1.88, 1, 0.05), 0xf5efe2), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.75, 1.48, 1.88, 1, 0.05), tintTown(0xf5efe2)),
+        this.matteVertexMat
+      );
       body.position.y = 0.74;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.85, 0.2, 1.98, 1, 0.03), 0x6d7c8c), this.matteVertexMat);
+      const parapet = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.85, 0.2, 1.98, 1, 0.03), tintTown(0x6d7c8c)),
+        this.matteVertexMat
+      );
       parapet.position.y = 1.54;
 
       const awning = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.09, 0.48), miniAwningMat);
@@ -1901,20 +3018,29 @@ export class HilltopEnvironment {
       const door = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.78, 0.06), valleyWarmAmberMat);
       door.position.set(0, 0.44, 0.94);
 
-      const marqueeFrame = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.26, 0.34, 0.12), 0x354354), this.matteVertexMat);
+      const marqueeFrame = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.26, 0.34, 0.12), tintTown(0x354354)),
+        this.matteVertexMat
+      );
       marqueeFrame.position.set(0, 1.66, 0.96);
       const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 0.06), valleyOrangeMarqueeMat);
       marqueeFace.position.set(0, 1.66, 1.01);
 
-      // Dual rooftop AC units with spinning fans (2 blades merged per rotor -> 2 DCs total!)
-      const bladeMat = new THREE.MeshLambertMaterial({ color: 0xe2ecf5 });
+      // Dual rooftop AC units with spinning fans (2 blades merged per rotor, preserved unmerged inside g!)
+      const bladeMat = new THREE.MeshLambertMaterial({ color: tintTown(0xe2ecf5) });
       for (const [hx, hz] of [
         [-0.72, -0.34],
         [0.64, -0.4],
       ]) {
-        const hBox = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(0.66, 0.28, 0.54), 0x9aa9ba), this.metalVertexMat);
+        const hBox = new THREE.Mesh(
+          paintGeometry(new THREE.BoxGeometry(0.66, 0.28, 0.54), tintTown(0x9aa9ba)),
+          this.metalVertexMat
+        );
         hBox.position.set(hx, 1.74, hz);
-        const ring = new THREE.Mesh(paintGeometry(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 8), 0x26303b), this.metalVertexMat);
+        const ring = new THREE.Mesh(
+          paintGeometry(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 8), tintTown(0x26303b)),
+          this.metalVertexMat
+        );
         ring.position.set(hx, 1.89, hz);
         const rotor = new THREE.Group();
         rotor.position.set(hx, 1.93, hz);
@@ -1933,20 +3059,30 @@ export class HilltopEnvironment {
       pendingSnowMeshes.push(snowCap);
 
       g.add(body, parapet, awning, winL, winR, door, marqueeFrame, marqueeFace, snowCap);
-      worldGroup.add(g);
+      townGroup.add(g);
     }
 
-    // 2. Miniature 24H Pharmacy (x = -5.8): mint-white clinic facade, glowing turquoise windows & blooming neon green cross `+`!
+    // 2. Miniature 24H Pharmacy (lx = -1.05, northRowZ): mint-white clinic facade, turquoise windows & glowing green cross `+`!
     {
       const g = new THREE.Group();
-      g.position.set(-5.8, landmarkBaseY, northRowZ);
+      g.position.set(-1.05, landmarkBaseY, northRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.38, 1.44, 1.84, 1, 0.05), 0xedf9f4), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.38, 1.44, 1.84, 1, 0.05), tintTown(0xedf9f4)),
+        this.matteVertexMat
+      );
       body.position.y = 0.72;
-      const topTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.48, 0.18, 1.92, 1, 0.03), 0x2ec486), this.matteVertexMat);
+      const topTrim = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.48, 0.18, 1.92, 1, 0.03), tintTown(0x2ec486)),
+        this.matteVertexMat
+      );
       topTrim.position.y = 1.48;
 
-      const canopy = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.26, 0.08, 0.4), 0xedf9f4), this.matteVertexMat);
+      const canopy = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.26, 0.08, 0.4), tintTown(0xedf9f4)),
+        this.matteVertexMat
+      );
       canopy.position.set(0, 1.04, 1.04);
       const canopyLed = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.04, 0.05), valleyTurquoiseMat);
       canopyLed.position.set(0, 1.01, 1.22);
@@ -1960,7 +3096,10 @@ export class HilltopEnvironment {
 
       const crossGroup = new THREE.Group();
       crossGroup.position.set(0, 2.02, 0.54);
-      const stand = new THREE.Mesh(paintGeometry(new THREE.CylinderGeometry(0.045, 0.06, 0.36, 6), 0x2ec486), this.matteVertexMat);
+      const stand = new THREE.Mesh(
+        paintGeometry(new THREE.CylinderGeometry(0.045, 0.06, 0.36, 6), tintTown(0x2ec486)),
+        this.matteVertexMat
+      );
       stand.position.y = -0.36;
       const vBar = new THREE.Mesh(optimizeRoundedBox(0.2, 0.64, 0.13, 1, 0.03), this.pharmacyCrossMat);
       const hBar = new THREE.Mesh(optimizeRoundedBox(0.64, 0.2, 0.13, 1, 0.03), this.pharmacyCrossMat);
@@ -1972,24 +3111,30 @@ export class HilltopEnvironment {
       pendingSnowMeshes.push(snowCap);
 
       g.add(body, topTrim, canopy, canopyLed, winL, winR, door, crossGroup, snowCap);
-      worldGroup.add(g);
+      townGroup.add(g);
     }
 
-    // 3. Miniature Hardware Store (x = -1.05): sloped corrugated bronze roof, warm-orange marquee & hazard-striped roller door!
+    // 3. Miniature Hardware Store (lx = +1.95, northRowZ): sloped corrugated bronze roof, orange marquee & hazard roller door!
     {
       const g = new THREE.Group();
-      g.position.set(-1.05, landmarkBaseY, northRowZ);
+      g.position.set(1.95, landmarkBaseY, northRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.58, 1.42, 1.86, 1, 0.05), 0xd6c4ae), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.58, 1.42, 1.86, 1, 0.05), tintTown(0xd6c4ae)),
+        this.matteVertexMat
+      );
       body.position.y = 0.71;
 
-      // Sloped corrugated terracotta-bronze tin roof!
       const roofPivot = new THREE.Group();
       roofPivot.position.set(0, 1.56, 0);
       roofPivot.rotation.x = 0.12;
-      const roofDeck = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.74, 0.11, 2.02), 0xc27a57), this.metalVertexMat);
+      const roofDeck = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.74, 0.11, 2.02), tintTown(0xc27a57)),
+        this.metalVertexMat
+      );
       roofPivot.add(roofDeck);
-      const ribGeo = paintGeometry(new THREE.BoxGeometry(0.06, 0.055, 1.96), 0xd69370);
+      const ribGeo = paintGeometry(new THREE.BoxGeometry(0.06, 0.055, 1.96), tintTown(0xd69370));
       for (let rx = -1.16; rx <= 1.16; rx += 0.29) {
         const rib = new THREE.Mesh(ribGeo, this.metalVertexMat);
         rib.position.set(rx, 0.065, 0);
@@ -2002,12 +3147,18 @@ export class HilltopEnvironment {
       pendingSnowMeshes.push(snowCap);
       roofPivot.add(snowCap);
 
-      const marqueeBox = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.14, 0.32, 0.12), 0x3b4450), this.metalVertexMat);
+      const marqueeBox = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.14, 0.32, 0.12), tintTown(0x3b4450)),
+        this.metalVertexMat
+      );
       marqueeBox.position.set(0, 1.56, 0.96);
       const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.22, 0.06), valleyOrangeMarqueeMat);
       marqueeFace.position.set(0, 1.56, 1.01);
 
-      const rollerDoor = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(0.96, 0.9, 0.08), 0x3b4450), this.metalVertexMat);
+      const rollerDoor = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(0.96, 0.9, 0.08), tintTown(0x3b4450)),
+        this.metalVertexMat
+      );
       rollerDoor.position.set(0, 0.46, 0.92);
       const rollerHazard = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.16, 0.1), this.hazardMat);
       rollerHazard.position.set(0, 0.92, 0.94);
@@ -2017,73 +3168,83 @@ export class HilltopEnvironment {
       winR.position.set(0.88, 0.62, 0.93);
 
       g.add(body, roofPivot, marqueeBox, marqueeFace, rollerDoor, rollerHazard, winL, winR);
-      worldGroup.add(g);
+      townGroup.add(g);
     }
 
-    // 4. Miniature Aurora Outdoor Solar Depot (x = +3.15): arctic-blue showroom, slanted cyan solar roof array & glowing cyan marquee!
+    // 4. Miniature Aurora Outdoor Solar Depot (lx = +3.85, northRowZ): arctic-blue showroom & slanted photovoltaic solar roof!
     {
       const g = new THREE.Group();
-      g.position.set(3.15, landmarkBaseY, northRowZ);
+      g.position.set(3.85, landmarkBaseY, northRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 1.44, 1.84, 1, 0.05), 0xe6eff5), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.72, 1.44, 1.84, 1, 0.05), tintTown(0xe6eff5)),
+        this.matteVertexMat
+      );
       body.position.y = 0.72;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.82, 0.18, 1.94, 1, 0.03), 0x5c7c94), this.metalVertexMat);
+      const parapet = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.82, 0.18, 1.94, 1, 0.03), tintTown(0x5c7c94)),
+        this.metalVertexMat
+      );
       parapet.position.y = 1.5;
 
-      // Slanted dual photovoltaic solar panel array with metallic silver grid + cyan energy trim!
       const solarPivot = new THREE.Group();
       solarPivot.position.set(0, 1.72, -0.06);
       solarPivot.rotation.x = 0.22;
 
-      const rackBase = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.44, 0.05, 1.3), 0x2d4354), this.metalVertexMat);
+      const rackBase = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.44, 0.05, 1.3), tintTown(0x2d4354)),
+        this.metalVertexMat
+      );
       solarPivot.add(rackBase);
 
-      const cellMatGeo = paintGeometry(new THREE.BoxGeometry(1.06, 0.045, 1.16), 0x164278);
+      const cellMatGeo = paintGeometry(new THREE.BoxGeometry(1.06, 0.045, 1.16), tintTown(0x164278));
       for (const sx of [-0.6, 0.6]) {
         const panel = new THREE.Mesh(cellMatGeo, this.metalVertexMat);
         panel.position.set(sx, 0.038, 0);
         solarPivot.add(panel);
       }
-      // Silver aluminum panel frame & divider ribs
-      const frameBarH = paintGeometry(new THREE.BoxGeometry(2.38, 0.025, 0.045), 0xb8d2e6);
+      const frameBarH = paintGeometry(new THREE.BoxGeometry(2.38, 0.025, 0.045), tintTown(0xb8d2e6));
       for (const fz of [-0.58, 0, 0.58]) {
         const bar = new THREE.Mesh(frameBarH, this.metalVertexMat);
         bar.position.set(0, 0.064, fz);
         solarPivot.add(bar);
       }
-      const frameBarV = paintGeometry(new THREE.BoxGeometry(0.045, 0.025, 1.2), 0xb8d2e6);
+      const frameBarV = paintGeometry(new THREE.BoxGeometry(0.045, 0.025, 1.2), tintTown(0xb8d2e6));
       for (const fx of [-1.14, 0, 1.14]) {
         const bar = new THREE.Mesh(frameBarV, this.metalVertexMat);
         bar.position.set(fx, 0.064, 0);
         solarPivot.add(bar);
       }
-      // Glowing cyan solar energy rim strip along south edge of solar array
       const solarLed = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.05, 0.065), valleyCyanMat);
       solarLed.position.set(0, 0.045, 0.65);
       solarPivot.add(solarLed);
 
-      // Blizzard snow cap tilted cleanly over the solar roof array
       const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.075, 1.32), this.snowMat);
       snowCap.position.y = 0.095;
       snowCap.userData.noMerge = true;
       pendingSnowMeshes.push(snowCap);
       solarPivot.add(snowCap);
 
-      // Rear steel support legs under raised back edge of solar array
-      const legGeo = paintGeometry(new THREE.BoxGeometry(0.08, 0.28, 0.08), 0x263948);
+      const legGeo = paintGeometry(new THREE.BoxGeometry(0.08, 0.28, 0.08), tintTown(0x263948));
       for (const lx of [-0.88, 0.88]) {
         const leg = new THREE.Mesh(legGeo, this.metalVertexMat);
         leg.position.set(lx, 1.66, -0.58);
         g.add(leg);
       }
 
-      // Sleek awning canopy + glowing cyan marquee & wide expedition showroom windows
-      const canopy = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.46, 0.08, 0.4), 0x264152), this.metalVertexMat);
+      const canopy = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.46, 0.08, 0.4), tintTown(0x264152)),
+        this.metalVertexMat
+      );
       canopy.position.set(0, 1.04, 1.04);
       const canopyLed = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.042, 0.05), valleyCyanMat);
       canopyLed.position.set(0, 1.01, 1.22);
 
-      const marqueeBox = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.2, 0.3, 0.12), 0x264152), this.metalVertexMat);
+      const marqueeBox = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.2, 0.3, 0.12), tintTown(0x264152)),
+        this.metalVertexMat
+      );
       marqueeBox.position.set(0, 1.56, 0.96);
       const marqueeFace = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.2, 0.06), valleyCyanMat);
       marqueeFace.position.set(0, 1.56, 1.01);
@@ -2094,98 +3255,112 @@ export class HilltopEnvironment {
       winR.position.set(0.78, 0.56, 0.92);
       const door = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.76, 0.06), valleyWarmAmberMat);
       door.position.set(0, 0.42, 0.92);
-      // West side showroom glass facing East Side Street!
       const westWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 0.72), valleyCyanMat);
       westWin.position.set(-1.36, 0.56, 0.24);
 
       g.add(body, parapet, solarPivot, canopy, canopyLed, marqueeBox, marqueeFace, winL, winR, door, westWin);
-      worldGroup.add(g);
+      townGroup.add(g);
     }
 
-    // ==================== SOUTH ROW (facing -Z toward Main Street, with hillside-visible roofs, signs & back windows!) ====================
-
-    // 5. Miniature Late-Night Snack Diner (x = -9.3, z = 12.66): crimson eaved roof, glowing red hanging lanterns & warm diner glow!
+    // 5. Miniature Late-Night Snack Diner (lx = -2.95, southRowZ): crimson eaved roof & glowing red hanging lanterns!
     {
       const g = new THREE.Group();
-      g.position.set(-9.3, landmarkBaseY, southRowZ);
+      g.position.set(-2.95, landmarkBaseY, southRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.66, 1.22, 1.56, 1, 0.05), 0xf8efe2), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.66, 1.22, 1.56, 1, 0.05), tintTown(0xf8efe2)),
+        this.matteVertexMat
+      );
       body.position.y = 0.61;
-      const eaveTrim = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.84, 0.16, 1.78, 1, 0.03), 0xc45e58), this.matteVertexMat);
+      const eaveTrim = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.84, 0.16, 1.78, 1, 0.03), tintTown(0xc45e58)),
+        this.matteVertexMat
+      );
       eaveTrim.position.y = 1.25;
-      const roofCrown = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.56, 0.26, 1.42, 1, 0.06), 0xd9736b), this.matteVertexMat);
+      const roofCrown = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.56, 0.26, 1.42, 1, 0.06), tintTown(0xd9736b)),
+        this.matteVertexMat
+      );
       roofCrown.position.y = 1.44;
-      const roofRidge = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.44, 0.08, 0.14), 0xa84844), this.matteVertexMat);
+      const roofRidge = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.44, 0.08, 0.14), tintTown(0xa84844)),
+        this.matteVertexMat
+      );
       roofRidge.position.y = 1.6;
 
-      // Double-sided glowing crimson rooftop marquee sign (crisp from hilltop & main street!)
-      const signFrame = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(1.96, 0.28, 0.12), 0x3b1e25), this.matteVertexMat);
+      const signFrame = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(1.96, 0.28, 0.12), tintTown(0x3b1e25)),
+        this.matteVertexMat
+      );
       signFrame.position.set(0, 1.74, -0.18);
       const signFront = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.2, 0.05), valleyCrimsonMat);
       signFront.position.set(0, 1.74, -0.23);
       const signBack = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.2, 0.05), valleyCrimsonMat);
       signBack.position.set(0, 1.74, -0.13);
 
-      // Glowing crimson hanging lantern eaves on BOTH North (street) & South (hilltop-facing!) eaves!
       const miniLanternGeo = new THREE.SphereGeometry(0.08, 6, 5);
       for (let i = 0; i < 5; i++) {
-        const lx = -0.96 + i * 0.48;
         const nLantern = new THREE.Mesh(miniLanternGeo, valleyCrimsonMat);
-        nLantern.position.set(lx, 1.1, -0.84);
+        nLantern.position.set(-0.96 + i * 0.48, 1.1, -0.84);
         g.add(nLantern);
       }
       for (let i = 0; i < 4; i++) {
-        const lx = -0.78 + i * 0.52;
         const sLantern = new THREE.Mesh(miniLanternGeo, valleyCrimsonMat);
-        sLantern.position.set(lx, 1.1, 0.84);
+        sLantern.position.set(-0.78 + i * 0.52, 1.1, 0.84);
         g.add(sLantern);
       }
 
-      // Warm amber diner storefront (North -Z) + cozy visible kitchen/corner windows (South +Z & West -X)
       const nWinL = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.48, 0.06), valleyWarmAmberMat);
       nWinL.position.set(-0.74, 0.54, -0.78);
       const nWinR = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.48, 0.06), valleyWarmAmberMat);
       nWinR.position.set(0.74, 0.54, -0.78);
       const nDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.72, 0.06), valleyWarmAmberMat);
       nDoor.position.set(0, 0.4, -0.78);
-
       const sWinL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.06), valleyWarmAmberMat);
       sWinL.position.set(-0.62, 0.58, 0.78);
       const sWinR = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.06), valleyWarmAmberMat);
       sWinR.position.set(0.62, 0.58, 0.78);
-      const wWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.58), valleyWarmAmberMat);
-      wWin.position.set(-1.33, 0.58, 0);
 
       const snowCap = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.085, 1.46), this.snowMat);
       snowCap.position.y = 1.59;
       snowCap.userData.noMerge = true;
       pendingSnowMeshes.push(snowCap);
 
-      g.add(body, eaveTrim, roofCrown, roofRidge, signFrame, signFront, signBack, nWinL, nWinR, nDoor, sWinL, sWinR, wWin, snowCap);
-      worldGroup.add(g);
+      g.add(body, eaveTrim, roofCrown, roofRidge, signFrame, signFront, signBack, nWinL, nWinR, nDoor, sWinL, sWinR, snowCap);
+      townGroup.add(g);
     }
 
-    // 6. Miniature Orange Cat Pet Café (x = -5.8, z = 12.66): warm amber glow, striped café awning & iconic glowing rooftop cat ears!
+    // 6. Miniature Orange Cat Pet Café (lx = -1.05, southRowZ): striped awning & iconic glowing rooftop cat ears!
     {
       const g = new THREE.Group();
-      g.position.set(-5.8, landmarkBaseY, southRowZ);
+      g.position.set(-1.05, landmarkBaseY, southRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.4, 1.22, 1.56, 1, 0.05), 0xfbf3e4), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.4, 1.22, 1.56, 1, 0.05), tintTown(0xfbf3e4)),
+        this.matteVertexMat
+      );
       body.position.y = 0.61;
-      const roofParapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.52, 0.18, 1.66, 1, 0.04), 0xa37c58), this.matteVertexMat);
+      const roofParapet = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.52, 0.18, 1.66, 1, 0.04), tintTown(0xa37c58)),
+        this.matteVertexMat
+      );
       roofParapet.position.y = 1.28;
 
-      // Iconic Rooftop Orange-Cat Ear Neon Sign (visible from both Hilltop & Boulevard!)
       const catSignGroup = new THREE.Group();
       catSignGroup.position.set(0, 1.54, 0.04);
-      const headBoard = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.24, 0.34, 0.16, 1, 0.04), 0x4d3826), this.matteVertexMat);
+      const headBoard = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(1.24, 0.34, 0.16, 1, 0.04), tintTown(0x4d3826)),
+        this.matteVertexMat
+      );
       const headGlowFront = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.22, 0.05), valleyOrangeMarqueeMat);
       headGlowFront.position.z = -0.075;
       const headGlowBack = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.22, 0.05), valleyOrangeMarqueeMat);
       headGlowBack.position.z = 0.075;
       catSignGroup.add(headBoard, headGlowFront, headGlowBack);
 
-      const outerEarGeo = paintGeometry(new THREE.ConeGeometry(0.18, 0.34, 4), 0x5c4632);
+      const outerEarGeo = paintGeometry(new THREE.ConeGeometry(0.18, 0.34, 4), tintTown(0x5c4632));
       const innerEarGeo = new THREE.ConeGeometry(0.11, 0.22, 4);
       for (const side of [-1, 1]) {
         const earWrap = new THREE.Group();
@@ -2206,7 +3381,6 @@ export class HilltopEnvironment {
         catSignGroup.add(earWrap);
       }
 
-      // Cozy café awning on North (-Z) street face + glowing warm-amber windows wrapping North, South & Cross-Street East sides!
       const nAwning = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.08, 0.4), miniAwningMat);
       nAwning.position.set(0, 0.94, -0.94);
       nAwning.rotation.x = -0.24;
@@ -2217,7 +3391,6 @@ export class HilltopEnvironment {
       nWinR.position.set(0.68, 0.54, -0.78);
       const nDoor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.06), valleyWarmAmberMat);
       nDoor.position.set(0, 0.4, -0.78);
-
       const sWinL = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.44, 0.06), valleyWarmAmberMat);
       sWinL.position.set(-0.56, 0.58, 0.78);
       const sWinR = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.44, 0.06), valleyWarmAmberMat);
@@ -2231,41 +3404,50 @@ export class HilltopEnvironment {
       pendingSnowMeshes.push(snowCap);
 
       g.add(body, roofParapet, catSignGroup, nAwning, nWinL, nWinR, nDoor, sWinL, sWinR, eWin, snowCap);
-      worldGroup.add(g);
+      townGroup.add(g);
     }
 
-    // 7. Miniature Home & Bath Living Boutique (x = -1.05, z = 12.66): lilac-ivory walls, glowing lavender skylight & boutique windows!
+    // 7. Miniature Home & Bath Living Boutique (lx = +1.95, southRowZ): lilac-ivory walls & glowing lavender skylight!
     {
       const g = new THREE.Group();
-      g.position.set(-1.05, landmarkBaseY, southRowZ);
+      g.position.set(1.95, landmarkBaseY, southRowZ);
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.6, 1.24, 1.56, 1, 0.05), 0xf6f0fb), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.6, 1.24, 1.56, 1, 0.05), tintTown(0xf6f0fb)),
+        this.matteVertexMat
+      );
       body.position.y = 0.62;
-      const parapet = new THREE.Mesh(paintGeometry(optimizeRoundedBox(2.72, 0.18, 1.66, 1, 0.03), 0x8a79a8), this.matteVertexMat);
+      const parapet = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(2.72, 0.18, 1.66, 1, 0.03), tintTown(0x8a79a8)),
+        this.matteVertexMat
+      );
       parapet.position.y = 1.3;
 
-      // Glowing lavender rooftop skylight pavilion (super crisp from hilltop isometric angle!)
-      const skyFrame = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.48, 0.16, 0.72, 1, 0.03), 0x372c4d), this.matteVertexMat);
+      const skyFrame = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(1.48, 0.16, 0.72, 1, 0.03), tintTown(0x372c4d)),
+        this.matteVertexMat
+      );
       skyFrame.position.set(0, 1.45, 0.14);
       const skyGlass = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.05, 0.58), valleyLavenderMat);
       skyGlass.position.set(0, 1.54, 0.14);
 
-      // Double-sided glowing lavender boutique marquee along North parapet
-      const signFrame = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(2.06, 0.26, 0.12), 0x372c4d), this.matteVertexMat);
+      const signFrame = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.06, 0.26, 0.12), tintTown(0x372c4d)),
+        this.matteVertexMat
+      );
       signFrame.position.set(0, 1.52, -0.66);
       const signFront = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.05), valleyLavenderMat);
       signFront.position.set(0, 1.52, -0.71);
       const signBack = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.18, 0.05), valleyLavenderMat);
       signBack.position.set(0, 1.52, -0.61);
 
-      // North Main-Street storefront + West Cross-Street showroom bay + South boutique windows!
       const nWinL = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.5, 0.06), valleyLavenderMat);
       nWinL.position.set(-0.74, 0.55, -0.78);
       const nWinR = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.5, 0.06), valleyLavenderMat);
       nWinR.position.set(0.74, 0.55, -0.78);
       const nDoor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.74, 0.06), valleyWarmAmberMat);
       nDoor.position.set(0, 0.41, -0.78);
-
       const wShowroom = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.54, 0.84), valleyLavenderMat);
       wShowroom.position.set(-1.3, 0.56, 0);
       const sWinL = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.44, 0.06), valleyLavenderMat);
@@ -2273,7 +3455,6 @@ export class HilltopEnvironment {
       const sWinR = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.44, 0.06), valleyWarmAmberMat);
       sWinR.position.set(0.62, 0.58, 0.78);
 
-      // Snow caps flanking the glowing skylight
       const snowL = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 1.48), this.snowMat);
       snowL.position.set(-1.02, 1.41, 0);
       snowL.userData.noMerge = true;
@@ -2283,61 +3464,47 @@ export class HilltopEnvironment {
       pendingSnowMeshes.push(snowL, snowR);
 
       g.add(body, parapet, skyFrame, skyGlass, signFrame, signFront, signBack, nWinL, nWinR, nDoor, wShowroom, sWinL, sWinR, snowL, snowR);
-      worldGroup.add(g);
+      townGroup.add(g);
     }
 
-    // 8. Glowing Miniature South-East Open-Air Night-Market Plaza (x ∈ [+1.95, +7.65], z ∈ [+12.64, +14.76])!
+    // 8. Miniature South-East Open-Air Night-Market Plaza (lx = +3.95, lz = +1.38)
     {
-      const plazaX = 4.8;
-      const plazaZ = vz(12.9);
+      const plazaX = 3.95;
+      const plazaZ = 1.38;
       const pg = new THREE.Group();
-      pg.position.set(plazaX, valleyY, plazaZ);
+      pg.position.set(plazaX, 0.01, plazaZ);
+      pg.scale.setScalar(bScale);
 
-      // Warm sandstone & cobble plaza deck
-      const deck = new THREE.Mesh(paintGeometry(optimizeRoundedBox(5.7, 0.12, 2.12, 1, 0.03), 0xa89b91), this.matteVertexMat);
+      const deck = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(3.18, 0.12, 1.88, 1, 0.03), tintTown(0xa89b91)),
+        this.matteVertexMat
+      );
       deck.position.y = 0.06;
-      const court = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(5.36, 0.022, 1.78), 0xc7bab0), this.matteVertexMat);
+      const court = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(2.92, 0.022, 1.62), tintTown(0xc7bab0)),
+        this.matteVertexMat
+      );
       court.position.y = 0.124;
       pg.add(deck, court);
 
-      // Corner decorative planters with tiny stylized sunny meadow bushes
-      const planterGeo = paintGeometry(new THREE.BoxGeometry(0.28, 0.14, 0.28), 0x86909c);
-      const bushGeo = paintGeometry(new THREE.DodecahedronGeometry(0.14, 0), 0x58a662);
-      for (const [bx, bz] of [
-        [-2.58, -0.82],
-        [2.58, -0.82],
-        [-2.58, 0.82],
-        [2.58, 0.82],
-      ]) {
-        const planter = new THREE.Mesh(planterGeo, this.matteVertexMat);
-        planter.position.set(bx, 0.18, bz);
-        const bush = new THREE.Mesh(bushGeo, this.matteVertexMat);
-        bush.position.set(bx, 0.3, bz);
-        pg.add(planter, bush);
-      }
-
-      // Reusable tiny market stall builder (zero PointLights, snow-capped awnings!)
-      const stallPoleGeo = paintGeometry(new THREE.CylinderGeometry(0.022, 0.026, 0.94, 5), 0x3c2922);
-      const buildMarketStall = (
-        lx: number,
-        lz: number,
-        baseHex: number,
-        awningHex: number,
-        signMat: THREE.Material
-      ) => {
+      const stallPoleGeo = paintGeometry(new THREE.CylinderGeometry(0.022, 0.026, 0.94, 5), tintTown(0x3c2922));
+      const buildMarketStall = (lx: number, lz: number, baseHex: number, awningHex: number, signMat: THREE.Material) => {
         const sg = new THREE.Group();
         sg.position.set(lx, 0.13, lz);
 
-        const counter = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.16, 0.42, 0.68, 1, 0.03), baseHex), this.matteVertexMat);
+        const counter = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(0.96, 0.42, 0.62, 1, 0.03), tintTown(baseHex)),
+          this.matteVertexMat
+        );
         counter.position.y = 0.21;
-        const glowGoods = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.22, 0.46), valleyWarmAmberMat);
-        glowGoods.position.set(0, 0.44, 0.04);
+        const glowGoods = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.2, 0.42), valleyWarmAmberMat);
+        glowGoods.position.set(0, 0.44, 0.03);
 
         for (const [px, pz] of [
-          [-0.52, -0.28],
-          [0.52, -0.28],
-          [-0.52, 0.28],
-          [0.52, 0.28],
+          [-0.42, -0.24],
+          [0.42, -0.24],
+          [-0.42, 0.24],
+          [0.42, 0.24],
         ]) {
           const pole = new THREE.Mesh(stallPoleGeo, this.matteVertexMat);
           pole.position.set(px, 0.47, pz);
@@ -2347,35 +3514,30 @@ export class HilltopEnvironment {
         const roofPivot = new THREE.Group();
         roofPivot.position.set(0, 0.96, 0);
         roofPivot.rotation.x = 0.14;
-        const awning = new THREE.Mesh(paintGeometry(optimizeRoundedBox(1.32, 0.08, 0.88, 1, 0.02), awningHex), this.matteVertexMat);
-        const awningSnow = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.06, 0.82), this.snowMat);
+        const awning = new THREE.Mesh(
+          paintGeometry(optimizeRoundedBox(1.12, 0.08, 0.8, 1, 0.02), tintTown(awningHex)),
+          this.matteVertexMat
+        );
+        const awningSnow = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, 0.74), this.snowMat);
         awningSnow.position.y = 0.065;
         awningSnow.userData.noMerge = true;
         pendingSnowMeshes.push(awningSnow);
         roofPivot.add(awning, awningSnow);
 
-        // Glowing stall marquee header visible from both sides
-        const header = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.13, 0.06), signMat);
-        header.position.set(0, 0.84, 0.38);
-        const headerN = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.13, 0.06), signMat);
-        headerN.position.set(0, 0.84, -0.38);
-
-        sg.add(counter, glowGoods, roofPivot, header, headerN);
+        const header = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.06), signMat);
+        header.position.set(0, 0.84, 0.34);
+        sg.add(counter, glowGoods, roofPivot, header);
         pg.add(sg);
       };
 
-      // West Stall: Hotpot & Snack Cart (crimson-coral awning & crimson neon fascia)
-      buildMarketStall(-1.72, -0.18, 0x5c382c, 0xd6483a, valleyCrimsonMat);
-      // East Stall: Emergency Supply & Goods Stall (sky-cyan awning & cyan neon fascia)
-      buildMarketStall(1.72, -0.18, 0x2f4659, 0x3ba4c7, valleyCyanMat);
+      buildMarketStall(-0.88, -0.2, 0x5c382c, 0xd6483a, valleyCrimsonMat);
+      buildMarketStall(0.88, -0.2, 0x2f4659, 0x3ba4c7, valleyCyanMat);
 
-      // Center Cozy Night-Market Bistro Tables + Tiny Glowing Food Cart
-      const tableTopGeo = paintGeometry(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 7), 0x8f6645);
-      const tableLegGeo = paintGeometry(new THREE.CylinderGeometry(0.035, 0.05, 0.24, 5), 0x3b2c25);
-      const tableLampGeo = new THREE.SphereGeometry(0.056, 6, 5);
+      const tableTopGeo = paintGeometry(new THREE.CylinderGeometry(0.22, 0.22, 0.05, 7), tintTown(0x8f6645));
+      const tableLegGeo = paintGeometry(new THREE.CylinderGeometry(0.032, 0.045, 0.24, 5), tintTown(0x3b2c25));
+      const tableLampGeo = new THREE.SphereGeometry(0.055, 6, 5);
       for (const [tx, tz] of [
-        [-0.38, 0.28],
-        [0.44, -0.24],
+        [-0.36, 0.42],
         [0.36, 0.42],
       ]) {
         const leg = new THREE.Mesh(tableLegGeo, this.matteVertexMat);
@@ -2387,41 +3549,29 @@ export class HilltopEnvironment {
         pg.add(leg, top, lamp);
       }
 
-      // Tiny glowing orange street-snack kiosk cart on center-north edge
-      const cartBody = new THREE.Mesh(paintGeometry(optimizeRoundedBox(0.62, 0.34, 0.38, 1, 0.03), 0x6e3a2e), this.matteVertexMat);
-      cartBody.position.set(-0.34, 0.3, -0.44);
-      const cartGlow = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.4), valleyOrangeMarqueeMat);
-      cartGlow.position.set(-0.34, 0.46, -0.44);
-      pg.add(cartBody, cartGlow);
-
-      // 4 Tall Wooden Lantern Posts at the 4 corners of the Night-Market Plaza
-      const plazaPostGeo = paintGeometry(new THREE.CylinderGeometry(0.032, 0.044, 1.44, 6), 0x362822);
-      const cNW = new THREE.Vector3(plazaX - 2.62, valleyY + 1.48, plazaZ - 0.86);
-      const cNE = new THREE.Vector3(plazaX + 2.62, valleyY + 1.48, plazaZ - 0.86);
-      const cSW = new THREE.Vector3(plazaX - 2.62, valleyY + 1.48, plazaZ + 0.86);
-      const cSE = new THREE.Vector3(plazaX + 2.62, valleyY + 1.48, plazaZ + 0.86);
-
+      const plazaPostGeo = paintGeometry(new THREE.CylinderGeometry(0.032, 0.044, 1.4, 6), tintTown(0x362822));
       for (const [px, pz] of [
-        [-2.62, -0.86],
-        [2.62, -0.86],
-        [-2.62, 0.86],
-        [2.62, 0.86],
+        [-1.44, -0.78],
+        [1.44, -0.78],
+        [-1.44, 0.78],
+        [1.44, 0.78],
       ]) {
         const post = new THREE.Mesh(plazaPostGeo, this.matteVertexMat);
-        post.position.set(px, 0.78, pz);
+        post.position.set(px, 0.74, pz);
         pg.add(post);
       }
+      townGroup.add(pg);
 
-      worldGroup.add(pg);
-
-      // Festive Warm Lantern Bead Strings criss-crossing overhead & framing the Night-Market Plaza!
-      addLanternString(cNW, cNE, 6, 0.16, 0);
-      addLanternString(cSW, cSE, 6, 0.16, 2);
-      addLanternString(cNW, cSE, 6, 0.22, 1);
-      addLanternString(cNE, cSW, 6, 0.22, 0);
+      // Criss-crossing festive overhead lantern bead strings framing the plaza
+      const cNW = new THREE.Vector3(plazaX - 1.44 * bScale, 1.42 * bScale, plazaZ - 0.78 * bScale);
+      const cNE = new THREE.Vector3(plazaX + 1.44 * bScale, 1.42 * bScale, plazaZ - 0.78 * bScale);
+      const cSW = new THREE.Vector3(plazaX - 1.44 * bScale, 1.42 * bScale, plazaZ + 0.78 * bScale);
+      const cSE = new THREE.Vector3(plazaX + 1.44 * bScale, 1.42 * bScale, plazaZ + 0.78 * bScale);
+      addTownLanternString(cNW, cSE, 5, 0.12, 0);
+      addTownLanternString(cNE, cSW, 5, 0.12, 1);
     }
 
-    // 9. Cozy Valley Town Edge Houses (East Corner Café & West Switchback Gatehouse Cottage)
+    // 9. Two Cozy Valley Cottages (North edge overlooking the winding river & distant hills!) + Pylon 4 Loading Shed
     const buildCozyHouse = (opts: {
       x: number;
       z: number;
@@ -2436,20 +3586,30 @@ export class HilltopEnvironment {
       const g = new THREE.Group();
       g.position.set(opts.x, landmarkBaseY, opts.z);
       g.rotation.y = opts.rotY ?? 0;
+      g.scale.setScalar(bScale);
 
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(opts.w, opts.h, opts.d, 1, 0.05), opts.wallHex), this.matteVertexMat);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(opts.w, opts.h, opts.d, 1, 0.05), tintTown(opts.wallHex)),
+        this.matteVertexMat
+      );
       body.position.y = opts.h * 0.5;
       g.add(body);
 
       const roofRadius = Math.max(opts.w, opts.d) * 0.76;
       const roofH = 0.66;
-      const roof = new THREE.Mesh(paintGeometry(new THREE.ConeGeometry(roofRadius, roofH, 4), opts.roofHex), this.matteVertexMat);
+      const roof = new THREE.Mesh(
+        paintGeometry(new THREE.ConeGeometry(roofRadius, roofH, 4), tintTown(opts.roofHex)),
+        this.matteVertexMat
+      );
       roof.position.y = opts.h + roofH * 0.45;
       roof.rotation.y = Math.PI * 0.25;
       roof.scale.set(opts.w / Math.max(opts.w, opts.d), 1, opts.d / Math.max(opts.w, opts.d));
       g.add(roof);
 
-      const chim = new THREE.Mesh(paintGeometry(new THREE.BoxGeometry(0.2, 0.36, 0.2), opts.roofHex), this.matteVertexMat);
+      const chim = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(0.2, 0.36, 0.2), tintTown(opts.roofHex)),
+        this.matteVertexMat
+      );
       chim.position.set(opts.w * 0.24, opts.h + 0.42, -opts.d * 0.16);
       g.add(chim);
 
@@ -2462,53 +3622,70 @@ export class HilltopEnvironment {
       g.add(roofSnow);
 
       const frontZ = opts.d * 0.5 + 0.02;
-      const winCols = opts.w > 1.8 ? [-0.52, 0, 0.52] : [-0.38, 0.38];
-      const winRows = opts.h > 1.4 ? [0.55, 1.18] : [0.58];
       const winGeo = new THREE.BoxGeometry(0.32, 0.34, 0.05);
-      for (const wy of winRows) {
-        for (const wx of winCols) {
-          const win = new THREE.Mesh(winGeo, valleyWarmAmberMat);
-          win.position.set(wx, wy, frontZ);
-          g.add(win);
-        }
+      for (const wx of [-0.42, 0.42]) {
+        const win = new THREE.Mesh(winGeo, valleyWarmAmberMat);
+        win.position.set(wx, 0.58, frontZ);
+        g.add(win);
       }
-      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.36, 0.42), valleyWarmAmberMat);
-      sideWin.position.set(-opts.w * 0.5 - 0.02, 0.75, 0);
-      g.add(sideWin);
-
       if (opts.hasCafeCanopy) {
         const canopy = new THREE.Mesh(new THREE.BoxGeometry(opts.w * 0.86, 0.08, 0.42), miniAwningMat);
         canopy.position.set(0, 0.92, frontZ + 0.16);
         canopy.rotation.x = 0.26;
         g.add(canopy);
       }
-
-      worldGroup.add(g);
+      townGroup.add(g);
     };
 
-    buildCozyHouse({ x: 6.5, z: vz(8.7), w: 2.24, h: 1.42, d: 1.72, wallHex: 0xa8d4c8, roofHex: 0xd9735b, hasCafeCanopy: true });
-    buildCozyHouse({ x: -12.45, z: vz(12.6), w: 1.66, h: 1.16, d: 1.28, wallHex: 0xf4e8d2, roofHex: 0x738ca6, rotY: Math.PI });
+    buildCozyHouse({ x: -2.05, z: -2.92, w: 2.15, h: 1.38, d: 1.66, wallHex: 0xa8d4c8, roofHex: 0xd9735b, hasCafeCanopy: true });
+    buildCozyHouse({ x: 2.35, z: -2.92, w: 1.72, h: 1.18, d: 1.34, wallHex: 0xf4e8d2, roofHex: 0x738ca6, rotY: 0.12 });
 
-    // --- D. 11 Tiny Valley Streetlamps flanking Main Boulevard, Switchback Mouth & Central Crossroads ---
-    const vNeckGeo = paintGeometry(new THREE.BoxGeometry(0.055, 0.05, 0.24), 0x293340);
+    // Tiny wooden Valley Cableway Loading Shed tucked cleanly west of Pylon 4 (-0.52, +2.57)
+    {
+      const shed = new THREE.Group();
+      shed.position.set(-1.55, landmarkBaseY, 2.58);
+      shed.scale.setScalar(bScale);
+      const deck = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(1.35, 0.14, 0.92, 1, 0.03), tintTown(0x9b724c)),
+        this.matteVertexMat
+      );
+      deck.position.y = 0.07;
+      const roof = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(1.42, 0.09, 0.96, 1, 0.02), tintTown(0xc46d54)),
+        this.matteVertexMat
+      );
+      roof.position.set(0, 0.84, 0);
+      roof.rotation.x = 0.12;
+      const crate1 = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(0.32, 0.26, 0.28), tintTown(0xe8b954)),
+        this.matteVertexMat
+      );
+      crate1.position.set(-0.24, 0.27, 0.05);
+      const crate2 = new THREE.Mesh(
+        paintGeometry(new THREE.BoxGeometry(0.28, 0.22, 0.26), tintTown(0x6bb87a)),
+        this.matteVertexMat
+      );
+      crate2.position.set(0.22, 0.25, -0.04);
+      shed.add(deck, roof, crate1, crate2);
+      townGroup.add(shed);
+    }
+
+    // 10. Tiny Valley Streetlamps & 3 Miniature Parked Cars (0.62x scale!)
+    const vNeckGeo = paintGeometry(new THREE.BoxGeometry(0.055, 0.05, 0.24), tintTown(0x293340));
     const vLampSpecs: [number, number, number][] = [
-      // North sidewalk
-      [-14.4, vz(9.75), 1],
-      [-10.95, vz(9.75), 1],
-      [-7.86, vz(9.75), 1],
-      [-4.62, vz(9.75), 1],
-      [-2.38, vz(9.75), 1],
-      [1.72, vz(9.75), 1],
-      [5.02, vz(9.75), 1],
-      // South sidewalk
-      [-7.86, vz(11.45), -1],
-      [-4.62, vz(11.45), -1],
-      [-2.38, vz(11.45), -1],
-      [7.88, vz(11.45), -1],
+      [-3.85, -0.56, 1],
+      [-2.0, -0.56, 1],
+      [-0.2, -0.56, 1],
+      [1.35, -0.56, 1],
+      [3.15, -0.56, 1],
+      [-2.0, 0.56, -1],
+      [-0.2, 0.56, -1],
+      [3.15, 0.56, -1],
     ];
     for (const [lx, lz, dirZ] of vLampSpecs) {
       const lamp = new THREE.Group();
-      lamp.position.set(lx, valleyY + 0.08, lz);
+      lamp.position.set(lx, 0.06, lz);
+      lamp.scale.setScalar(bScale);
       const post = new THREE.Mesh(lampPoleGeo, this.matteVertexMat);
       post.position.y = 0.52;
       const neck = new THREE.Mesh(vNeckGeo, this.matteVertexMat);
@@ -2516,16 +3693,22 @@ export class HilltopEnvironment {
       const bulb = new THREE.Mesh(lampGlobeGeo, valleyWarmAmberMat);
       bulb.position.set(0, 0.97, dirZ * 0.18);
       lamp.add(post, neck, bulb);
-      worldGroup.add(lamp);
+      townGroup.add(lamp);
     }
 
-    // Three tiny stylized miniature parked cars along the Valley Town boulevard for tilt-shift charm!
     const buildMiniCar = (cx: number, cz: number, bodyHex: number, dirX: number) => {
       const car = new THREE.Group();
-      car.position.set(cx, valleyY + 0.08, cz);
-      const body = new THREE.Mesh(paintGeometry(optimizeRoundedBox(0.86, 0.24, 0.44, 1, 0.05), bodyHex), this.matteVertexMat);
+      car.position.set(cx, 0.055, cz);
+      car.scale.setScalar(bScale);
+      const body = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.86, 0.24, 0.44, 1, 0.05), tintTown(bodyHex)),
+        this.matteVertexMat
+      );
       body.position.y = 0.16;
-      const cabin = new THREE.Mesh(paintGeometry(optimizeRoundedBox(0.48, 0.2, 0.38, 1, 0.05), 0x263547), this.matteVertexMat);
+      const cabin = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.48, 0.2, 0.38, 1, 0.05), tintTown(0x263547)),
+        this.matteVertexMat
+      );
       cabin.position.set(-dirX * 0.05, 0.34, 0);
       const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.07, 0.09), valleyWarmAmberMat);
       hlL.position.set(dirX * 0.43, 0.17, -0.12);
@@ -2536,34 +3719,465 @@ export class HilltopEnvironment {
       const tlR = tlL.clone();
       tlR.position.z = 0.12;
       car.add(body, cabin, hlL, hlR, tlL, tlR);
-      worldGroup.add(car);
+      townGroup.add(car);
     };
-    buildMiniCar(-7.2, vz(10.9), 0xd45b4e, 1);
-    buildMiniCar(-0.9, vz(10.9), 0xe8c77b, 1);
-    buildMiniCar(3.6, vz(10.28), 0x4b89b8, -1);
+    buildMiniCar(-2.15, 0.18, 0xd45b4e, 1);
+    buildMiniCar(1.65, 0.18, 0xe8c77b, 1);
+    buildMiniCar(3.4, -0.18, 0x4b89b8, -1);
 
-    // Distant Valley Town & switchback road sit far below summit (y = -4.2); keep receiveShadow without casting 200+ tiny shadows
+    worldGroup.add(townGroup);
+
+    // Winding Distant Valley Continuation Road curling north out of Valley Town into the pastel hills!
+    {
+      const farRoadCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-40.5, -13.66, -17.6),
+        new THREE.Vector3(-42.0, -13.66, -21.2),
+        new THREE.Vector3(-41.2, -13.66, -25.2),
+        new THREE.Vector3(-37.8, -13.66, -28.8),
+        new THREE.Vector3(-35.2, -13.66, -33.6),
+      ]);
+      const farSegs = 22;
+      const fPts = farRoadCurve.getSpacedPoints(farSegs);
+      for (let i = 0; i < farSegs; i++) {
+        const t = i / farSegs;
+        const p0 = fPts[i];
+        const p1 = fPts[i + 1];
+        const mid = new THREE.Vector3().addVectors(p0, p1).multiplyScalar(0.5);
+        const segVec = new THREE.Vector3().subVectors(p1, p0);
+        const yaw = Math.atan2(segVec.x, segVec.z);
+        const w = THREE.MathUtils.lerp(0.84, 0.46, t);
+        const aerial = 0.28 + t * 0.18;
+        const slab = new THREE.Mesh(
+          paintGeometry(new THREE.BoxGeometry(w, 0.05, segVec.length() + 0.14), applyAerialTint(0x646e7a, aerial)),
+          this.matteVertexMat
+        );
+        slab.position.set(mid.x, -13.66, mid.z);
+        slab.rotation.y = yaw;
+        worldGroup.add(slab);
+
+        if (i % 2 === 0) {
+          const dash = new THREE.Mesh(
+            paintGeometry(new THREE.BoxGeometry(0.055, 0.012, segVec.length() * 0.52), applyAerialTint(0xf2c64b, aerial)),
+            this.matteVertexMat
+          );
+          dash.position.set(mid.x, -13.628, mid.z);
+          dash.rotation.y = yaw;
+          worldGroup.add(dash);
+        }
+      }
+    }
+
+    // --- D. Far Pastel Rolling Mountain Ridges (x ∈ [-68, -16], z ∈ [-44, -18] + soft horizon silhouettes!) ---
+    const hillSpecs: [number, number, number, number, number, number, number, number][] = [
+      // [x, baseY, z, rx, ry, rz, baseHex, aerialAmt]
+      // Mid-distance warm sage-green valley foothills
+      [-51.5, -13.8, -19.5, 11.5, 6.2, 8.8, 0x82be76, 0.32],
+      [-56.0, -13.8, -11.5, 10.5, 5.4, 9.2, 0x86c27a, 0.3],
+      [-45.5, -13.8, -26.5, 12.2, 7.6, 9.5, 0x7cb87e, 0.36],
+      [-32.0, -13.8, -27.5, 11.4, 7.8, 8.6, 0x84bc82, 0.36],
+      [-21.5, -13.8, -26.5, 10.8, 9.2, 8.4, 0x94ba82, 0.32],
+      // Far horizon soft pastel-green & teal mountain silhouettes receding into sky mist (full panoramic wrap behind SafeHouse too!)
+      [-62.5, -13.8, -29.5, 15.5, 12.4, 12.0, 0x78b498, 0.44],
+      [-52.0, -13.8, -36.5, 16.8, 15.6, 12.8, 0x72b09c, 0.48],
+      [-37.5, -13.8, -39.5, 17.5, 14.2, 13.0, 0x6ea8a4, 0.52],
+      [-23.5, -13.8, -37.5, 16.0, 14.8, 12.5, 0x74aca0, 0.5],
+      [-8.0, -13.8, -35.5, 15.5, 13.4, 12.0, 0x7ab09a, 0.48],
+      [6.5, -13.8, -33.5, 16.5, 13.8, 12.2, 0x7cb498, 0.48],
+      [19.5, -13.8, -30.5, 15.5, 12.6, 11.8, 0x7eb69c, 0.5],
+      [30.0, -13.8, -26.5, 14.5, 11.4, 11.2, 0x82b8a0, 0.52],
+      // Soft sage foothills bridging gently behind the north & east summit cliff rims
+      [11.5, -13.8, -22.5, 13.0, 9.0, 9.2, 0x88bc88, 0.36],
+      [-2.5, -13.8, -23.5, 12.8, 8.6, 9.0, 0x86ba86, 0.36],
+    ];
+    for (const [hx, hy, hz, rx, ry, rz, hex, aerial] of hillSpecs) {
+      const hill = new THREE.Mesh(
+        paintGeometry(new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), applyAerialTint(hex, aerial)),
+        this.matteVertexMat
+      );
+      hill.position.set(hx, hy, hz);
+      hill.scale.set(rx, ry, rz);
+      worldGroup.add(hill);
+    }
+
+    // Tiny aerial-tinted hill pines perched cleanly on mid-distance foothills (~0.20x scale!)
+    const hillTrunkGeo = paintGeometry(new THREE.CylinderGeometry(0.09, 0.14, 0.58, 5), applyAerialTint(0x8c6142, 0.38));
+    const hillCone1Geo = paintGeometry(new THREE.ConeGeometry(0.64, 0.9, 6), applyAerialTint(0x529b5c, 0.38));
+    const hillCone2Geo = paintGeometry(new THREE.ConeGeometry(0.46, 0.78, 6), applyAerialTint(0x68b46e, 0.38));
+    const hillPines: [number, number, number, number][] = [
+      [-48.5, -9.8, -19.2, 0.22],
+      [-51.8, -8.4, -18.5, 0.21],
+      [-53.6, -10.2, -13.2, 0.22],
+      [-45.2, -8.2, -24.8, 0.2],
+      [-41.5, -9.8, -26.2, 0.2],
+      [-33.8, -8.4, -25.6, 0.2],
+      [-29.5, -7.8, -26.8, 0.21],
+      [-48.0, -9.4, -29.0, 0.19],
+    ];
+    for (const [px, py, pz, sc] of hillPines) {
+      const t = new THREE.Group();
+      t.position.set(px, py, pz);
+      t.scale.setScalar(sc);
+      const tr = new THREE.Mesh(hillTrunkGeo, this.matteVertexMat);
+      tr.position.y = 0.29;
+      const c1 = new THREE.Mesh(hillCone1Geo, this.matteVertexMat);
+      c1.position.y = 0.82;
+      const c2 = new THREE.Mesh(hillCone2Geo, this.matteVertexMat);
+      c2.position.y = 1.32;
+      t.add(tr, c1, c2);
+      worldGroup.add(t);
+    }
+
+    // Distant Valley Town, switchback road & far hills receive shadows softly with ZERO shadow-pass bloat!
     setShadowFlags(worldGroup, false, true);
 
-    // --- E. Valley Basin Translucent Mist Sheets (y = -3.65, synced to weather modes!) ---
-    this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(29.0, 9.6), this.valleyMistMat);
+    // --- E. Permanent Subtle Canyon Waterfall & Valley Basin Mist Sheets (synced to all 7 weather modes!) ---
+    this.valleyMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(34.0, 22.0), this.valleyMistMat);
     this.valleyMistMesh.rotation.x = -Math.PI * 0.5;
-    this.valleyMistMesh.position.set(-4.2, -3.65, vz(10.85));
-    this.valleyMistMesh.visible = false;
+    this.valleyMistMesh.position.set(-39.6, -12.35, -13.8);
+    this.valleyMistMesh.visible = true;
     this.valleyMistMesh.castShadow = false;
     this.valleyMistMesh.receiveShadow = false;
     this.valleyMistMesh.userData.noMerge = true;
 
-    this.valleyMistUpperMesh = new THREE.Mesh(new THREE.PlaneGeometry(25.0, 8.0), this.valleyMistUpperMat);
+    this.valleyMistUpperMesh = new THREE.Mesh(new THREE.PlaneGeometry(24.0, 15.0), this.valleyMistUpperMat);
     this.valleyMistUpperMesh.rotation.x = -Math.PI * 0.5;
-    this.valleyMistUpperMesh.position.set(this.valleyMistUpperBaseX, -3.28, this.valleyMistUpperBaseZ);
-    this.valleyMistUpperMesh.visible = false;
+    this.valleyMistUpperMesh.position.set(this.valleyMistUpperBaseX, -11.35, this.valleyMistUpperBaseZ);
+    this.valleyMistUpperMesh.visible = true;
     this.valleyMistUpperMesh.castShadow = false;
     this.valleyMistUpperMesh.receiveShadow = false;
     this.valleyMistUpperMesh.userData.noMerge = true;
 
-    worldGroup.add(this.valleyMistMesh, this.valleyMistUpperMesh);
+    this.waterfallMistMesh = new THREE.Mesh(new THREE.PlaneGeometry(12.5, 9.5), this.valleyMistUpperMat);
+    this.waterfallMistMesh.rotation.x = -Math.PI * 0.5;
+    this.waterfallMistMesh.position.set(this.waterfallMistBaseX, -8.35, this.waterfallMistBaseZ);
+    this.waterfallMistMesh.visible = true;
+    this.waterfallMistMesh.castShadow = false;
+    this.waterfallMistMesh.receiveShadow = false;
+    this.waterfallMistMesh.userData.noMerge = true;
+
+    worldGroup.add(this.valleyMistMesh, this.valleyMistUpperMesh, this.waterfallMistMesh);
     parent.add(worldGroup);
+  }
+
+  // ============================================================================
+  // 6. 4-PYLON (5-TOWER) FORCED-PERSPECTIVE SUPPLY CABLEWAY + ANIMATED BASKET
+  // ============================================================================
+  private buildSupplyCableway(parent: THREE.Group, pendingSnowMeshes: THREE.Mesh[]): void {
+    const cableGroup = new THREE.Group();
+    cableGroup.name = 'SupplyCableway';
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+
+    // 5 diminishing matte-clay lattice pylons along the diagonal canyon corridor
+    const pylonDefs = [
+      { pos: new THREE.Vector3(-19.2, -0.05, -5.8), scale: 1.0, aerial: 0.0 }, // Top hilltop anchor
+      { pos: new THREE.Vector3(-22.8, -0.55, -2.6), scale: 0.84, aerial: 0.04 }, // West cliff lip
+      { pos: new THREE.Vector3(-29.2, -6.2, -6.2), scale: 0.56, aerial: 0.14 }, // Mid-canyon rock spur
+      { pos: new THREE.Vector3(-35.2, -11.2, -9.2), scale: 0.36, aerial: 0.22 }, // Lower stream bank
+      { pos: new THREE.Vector3(-39.5, -13.5, -11.4), scale: 0.26, aerial: 0.28 }, // Valley town terminal
+    ];
+
+    // Primary diagonal cableway axis from West Cliff Lip (P1) down to Valley Town Terminal (P4)
+    const canyonDir = new THREE.Vector3()
+      .subVectors(pylonDefs[4].pos, pylonDefs[1].pos)
+      .setY(0)
+      .normalize();
+    const canyonLat = new THREE.Vector3().crossVectors(canyonDir, upVec).normalize(); // +lat = NE (back), -lat = SW (front)
+
+    const backWireAnchors: THREE.Vector3[] = [];
+    const frontWireAnchors: THREE.Vector3[] = [];
+
+    const addStrut = (
+      target: THREE.Group,
+      a: THREE.Vector3,
+      b: THREE.Vector3,
+      r: number,
+      colorHex: number
+    ) => {
+      const dir = new THREE.Vector3().subVectors(b, a);
+      const len = dir.length();
+      if (len < 0.005) return;
+      const mesh = new THREE.Mesh(
+        paintGeometry(new THREE.CylinderGeometry(r, r, len, 5), colorHex),
+        this.metalVertexMat
+      );
+      mesh.position.copy(a).addScaledVector(dir, 0.5);
+      mesh.quaternion.setFromUnitVectors(upVec, dir.normalize());
+      target.add(mesh);
+    };
+
+    const corners: [number, number][] = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+
+    pylonDefs.forEach((def, idx) => {
+      const pGroup = new THREE.Group();
+      pGroup.position.copy(def.pos);
+      pGroup.scale.setScalar(def.scale);
+
+      // Compute clean pylon lateral axis so crossarms stay perpendicular to cableway without wire crossing!
+      let latDir = canyonLat.clone();
+      if (idx === 0) {
+        const d0 = new THREE.Vector3().subVectors(pylonDefs[1].pos, pylonDefs[0].pos).setY(0).normalize();
+        latDir = new THREE.Vector3().crossVectors(d0, upVec).normalize();
+        if (latDir.dot(canyonLat) < 0) latDir.negate();
+      }
+      const pYaw = Math.atan2(latDir.x, latDir.z); // Local +Z maps to latDir (crossarm axis!)
+      pGroup.rotation.y = pYaw;
+
+      const steelDark = applyAerialTint(0x3a4654, def.aerial);
+      const steelMid = applyAerialTint(0x526070, def.aerial);
+      const padConcrete = applyAerialTint(0xd4cbbd, def.aerial);
+
+      // Concrete anchor pad + blizzard snow cap
+      const pad = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(1.12, 0.22, 1.12, 1, 0.04), padConcrete),
+        this.matteVertexMat
+      );
+      pad.position.y = 0.08;
+      pGroup.add(pad);
+
+      const padSnow = new THREE.Mesh(optimizeRoundedBox(1.06, 0.07, 1.06, 1, 0.025), this.snowMat);
+      padSnow.position.y = 0.21;
+      padSnow.userData.noMerge = true;
+      pendingSnowMeshes.push(padSnow);
+      pGroup.add(padSnow);
+
+      // 4 tapered truss legs & 3 tiers of X-bracing struts
+      const totalH = 4.65;
+      const crossarmY = 3.92;
+      const baseHalf = 0.42;
+      const topHalf = 0.14;
+
+      for (const [cx, cz] of corners) {
+        addStrut(
+          pGroup,
+          new THREE.Vector3(cx * baseHalf, 0.14, cz * baseHalf),
+          new THREE.Vector3(cx * topHalf, totalH, cz * topHalf),
+          0.036,
+          steelDark
+        );
+      }
+
+      const tierYs = [0.24, 1.48, 2.72, crossarmY];
+      for (let t = 0; t < tierYs.length; t++) {
+        const y = tierYs[t];
+        const half = THREE.MathUtils.lerp(baseHalf, topHalf, y / totalH);
+        const ring = corners.map(([cx, cz]) => new THREE.Vector3(cx * half, y, cz * half));
+        for (let c = 0; c < 4; c++) {
+          addStrut(pGroup, ring[c], ring[(c + 1) % 4], 0.022, steelMid);
+        }
+        if (t < tierYs.length - 1) {
+          const yN = tierYs[t + 1];
+          const halfN = THREE.MathUtils.lerp(baseHalf, topHalf, yN / totalH);
+          const nextRing = corners.map(([cx, cz]) => new THREE.Vector3(cx * halfN, yN, cz * halfN));
+          for (let c = 0; c < 4; c++) {
+            const ni = (c + 1) % 4;
+            addStrut(pGroup, ring[c], nextRing[ni], 0.016, steelMid);
+            addStrut(pGroup, ring[ni], nextRing[c], 0.016, steelMid);
+          }
+        }
+      }
+
+      // Peaked lattice pinnacle crown + crossarm girder spanning local Z (±0.68m)
+      const apex = new THREE.Vector3(0, totalH + 0.56, 0);
+      for (const [cx, cz] of corners) {
+        addStrut(pGroup, new THREE.Vector3(cx * topHalf, totalH, cz * topHalf), apex, 0.024, steelDark);
+      }
+
+      const armHalfSpan = 0.68;
+      const crossarm = new THREE.Mesh(
+        paintGeometry(optimizeRoundedBox(0.16, 0.14, armHalfSpan * 2 + 0.18, 1, 0.02), steelDark),
+        this.metalVertexMat
+      );
+      crossarm.position.set(0, crossarmY, 0);
+      pGroup.add(crossarm);
+
+      // Twin angled support braces under crossarm + ceramic pulley sheaves at ±armHalfSpan
+      for (const sz of [-1, 1]) {
+        addStrut(
+          pGroup,
+          new THREE.Vector3(0, crossarmY - 0.56, sz * 0.18),
+          new THREE.Vector3(0, crossarmY - 0.04, sz * (armHalfSpan - 0.06)),
+          0.02,
+          steelMid
+        );
+        const sheave = new THREE.Mesh(
+          paintGeometry(new THREE.CylinderGeometry(0.085, 0.085, 0.09, 8), applyAerialTint(0xd8cbb6, def.aerial)),
+          this.matteVertexMat
+        );
+        sheave.rotation.x = Math.PI * 0.5;
+        sheave.position.set(0, crossarmY - 0.11, sz * armHalfSpan);
+        pGroup.add(sheave);
+      }
+
+      cableGroup.add(pGroup);
+
+      // Compute exact world-space wire attachment points at +latDir (back) & -latDir (front/basket carrier!)
+      const armWorldY = def.pos.y + (crossarmY - 0.12) * def.scale;
+      const armOffset = armHalfSpan * def.scale;
+      backWireAnchors.push(
+        new THREE.Vector3(
+          def.pos.x + latDir.x * armOffset,
+          armWorldY,
+          def.pos.z + latDir.z * armOffset
+        )
+      );
+      frontWireAnchors.push(
+        new THREE.Vector3(
+          def.pos.x - latDir.x * armOffset,
+          armWorldY,
+          def.pos.z - latDir.z * armOffset
+        )
+      );
+    });
+
+    // Helper: builds a smoothly sagged catenary point sequence across consecutive pylon anchors
+    const sampleCatenarySpans = (anchors: THREE.Vector3[], startSpan = 0): THREE.Vector3[] => {
+      const pts: THREE.Vector3[] = [];
+      for (let s = startSpan; s < anchors.length - 1; s++) {
+        const a = anchors[s];
+        const b = anchors[s + 1];
+        const dist = a.distanceTo(b);
+        const sag = dist * 0.046;
+        const sub = 6;
+        for (let k = s === startSpan ? 0 : 1; k <= sub; k++) {
+          const u = k / sub;
+          const p = new THREE.Vector3().lerpVectors(a, b, u);
+          p.y -= sag * 4 * u * (1 - u);
+          pts.push(p);
+        }
+      }
+      return pts;
+    };
+
+    // Twin dark-steel catenary cables connecting all 5 pylons (P0 -> P1 -> P2 -> P3 -> P4)
+    for (const anchors of [backWireAnchors, frontWireAnchors]) {
+      for (let s = 0; s < anchors.length - 1; s++) {
+        const spanPts = sampleCatenarySpans([anchors[s], anchors[s + 1]], 0);
+        const spanCurve = new THREE.CatmullRomCurve3(spanPts);
+        const radius = THREE.MathUtils.lerp(0.03, 0.016, s / 3);
+        const aerial = s * 0.06;
+        const tube = new THREE.Mesh(
+          paintGeometry(new THREE.TubeGeometry(spanCurve, 14, radius, 5, false), applyAerialTint(0x28323e, aerial)),
+          this.metalVertexMat
+        );
+        cableGroup.add(tube);
+      }
+    }
+
+    // Build exact carrier path along the dramatic open canyon plunge (P1 -> P2 -> P3 -> P4) for the animated Supply Basket!
+    const carrierPts = sampleCatenarySpans(frontWireAnchors, 1);
+    this.cableCarCurve = new THREE.CatmullRomCurve3(carrierPts);
+
+    // --- Animated Matte-Clay Supply Cable Car Basket (userData.noMerge = true, internally batched!) ---
+    const basket = new THREE.Group();
+    basket.name = 'SupplyCableCarBasket';
+
+    // Pulley trolley carriage hugging the cable at local y = 0
+    const carriageBar = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.09, 0.09, 0.44, 1, 0.02), 0x35414f),
+      this.metalVertexMat
+    );
+    carriageBar.position.set(0, 0.02, 0);
+    basket.add(carriageBar);
+
+    for (const wz of [-0.14, 0.14]) {
+      const wheel = new THREE.Mesh(
+        paintGeometry(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 8), 0xc49c68),
+        this.metalVertexMat
+      );
+      wheel.rotation.z = Math.PI * 0.5;
+      wheel.position.set(0, 0.04, wz);
+      basket.add(wheel);
+    }
+
+    // Angled A-frame steel hanger rods descending cleanly to the wooden gondola rim
+    for (const [sx, sz] of [
+      [-0.24, -0.2],
+      [0.24, -0.2],
+      [-0.24, 0.2],
+      [0.24, 0.2],
+    ]) {
+      addStrut(basket, new THREE.Vector3(0, -0.02, 0), new THREE.Vector3(sx, -0.62, sz), 0.018, 0x3d4a59);
+    }
+
+    // Slatted matte-clay wooden supply gondola basket + darker corner frame trims
+    const hull = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.58, 0.36, 0.72, 1, 0.04), 0xb57f4e),
+      this.matteVertexMat
+    );
+    hull.position.set(0, -0.78, 0);
+    const rim = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.64, 0.075, 0.78, 1, 0.025), 0x7a5130),
+      this.matteVertexMat
+    );
+    rim.position.set(0, -0.6, 0);
+    const baseTrim = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.62, 0.065, 0.76, 1, 0.02), 0x7a5130),
+      this.matteVertexMat
+    );
+    baseTrim.position.set(0, -0.95, 0);
+    basket.add(hull, rim, baseTrim);
+
+    // Cozy colorful cargo crates & fresh supply bundles stacked inside the basket!
+    const crateYellow = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.24, 0.24, 0.26, 1, 0.03), 0xf0c24b),
+      this.matteVertexMat
+    );
+    crateYellow.position.set(-0.11, -0.54, -0.14);
+    crateYellow.rotation.y = 0.14;
+    const crateCoral = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.24, 0.22, 0.24, 1, 0.03), 0xdc6b54),
+      this.matteVertexMat
+    );
+    crateCoral.position.set(0.11, -0.55, 0.14);
+    crateCoral.rotation.y = -0.18;
+    const crateMint = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.22, 0.19, 0.22, 1, 0.03), 0x6ab872),
+      this.matteVertexMat
+    );
+    crateMint.position.set(-0.08, -0.56, 0.16);
+    const parcelCream = new THREE.Mesh(
+      paintGeometry(optimizeRoundedBox(0.2, 0.17, 0.22, 1, 0.03), 0xf4ebd6),
+      this.matteVertexMat
+    );
+    parcelCream.position.set(0.1, -0.57, -0.13);
+    const basketLamp = new THREE.Mesh(new THREE.SphereGeometry(0.052, 6, 5), this.roadLampMat);
+    basketLamp.position.set(0, -0.34, 0);
+    basket.add(crateYellow, crateCoral, crateMint, parcelCream, basketLamp);
+
+    // Batch all static parts inside the cable car basket into ~2 draw calls, then protect from terrain merge!
+    setShadowFlags(basket, false, true);
+    mergeStaticSubtree(basket);
+    basket.userData.noMerge = true;
+    this.cableCarGroup = basket;
+
+    // Initialize position/scale prominently in mid-upper canyon so even frame 1 looks dramatic!
+    this.updateCableCarPose(0);
+
+    setShadowFlags(cableGroup, false, true);
+    cableGroup.add(basket);
+    parent.add(cableGroup);
+  }
+
+  private updateCableCarPose(timeSec: number): void {
+    if (!this.cableCarGroup || !this.cableCarCurve) return;
+    // Smooth back-and-forth glide starting in the scenic mid-upper chasm (t ≈ 0.26 at timeSec = 0)
+    const t = THREE.MathUtils.clamp(0.5 - 0.5 * Math.cos(timeSec * 0.16 + 1.07), 0.03, 0.97);
+    this.cableCarCurve.getPointAt(t, this.cableCarPosTmp);
+    this.cableCarCurve.getTangentAt(t, this.cableCarTanTmp);
+    this.cableCarGroup.position.copy(this.cableCarPosTmp);
+    this.cableCarGroup.rotation.set(
+      Math.sin(timeSec * 1.45) * 0.024,
+      Math.atan2(this.cableCarTanTmp.x, this.cableCarTanTmp.z),
+      Math.sin(timeSec * 1.9) * 0.048
+    );
+    // Forced-perspective dynamic scaling: 0.92 at summit -> 0.30 at valley floor!
+    this.cableCarGroup.scale.setScalar(THREE.MathUtils.lerp(0.92, 0.3, t));
   }
 
   // ============================================================================
@@ -2700,56 +4314,74 @@ export class HilltopEnvironment {
       this.searchlightInnerMat.visible = false;
     }
 
-    // 5. Valley Basin Translucent Mist Sheet
-    let mistVisible = false;
-    let mistHex = 0x9ec796;
-    let mistOpacity = 0;
+    // 5. Permanent Subtle Canyon Waterfall & Valley Basin Mist Sheets + Water Weather Tint!
+    let mistVisible = true;
+    let mistHex = 0xe4f3fc;
+    let mistOpacity = 0.16;
 
     switch (mode) {
       case 'acid_rain':
-        mistVisible = true;
         mistHex = 0x9ec796;
-        mistOpacity = 0.16;
+        mistOpacity = 0.24;
+        this.waterVertexMat.color.setHex(0xb8dfc8);
+        this.waterVertexMat.emissive.setHex(0x2d6852);
+        this.waterVertexMat.emissiveIntensity = 0.18;
         break;
       case 'blizzard':
-        mistVisible = true;
         mistHex = 0xe4f5ff;
-        mistOpacity = 0.18;
+        mistOpacity = 0.26;
+        this.waterVertexMat.color.setHex(0xd6f0fa);
+        this.waterVertexMat.emissive.setHex(0x3a7c94);
+        this.waterVertexMat.emissiveIntensity = 0.18;
         break;
       case 'blood_moon':
-        mistVisible = true;
         mistHex = 0xc96875;
-        mistOpacity = 0.16;
+        mistOpacity = 0.22;
+        this.waterVertexMat.color.setHex(0xd4b2c4);
+        this.waterVertexMat.emissive.setHex(0x5a2844);
+        this.waterVertexMat.emissiveIntensity = 0.16;
         break;
       case 'drought':
-        mistVisible = true;
         mistHex = 0xe8c796;
-        mistOpacity = 0.13;
+        mistOpacity = 0.19;
+        this.waterVertexMat.color.setHex(0xdfebd8);
+        this.waterVertexMat.emissive.setHex(0x286268);
+        this.waterVertexMat.emissiveIntensity = 0.14;
         break;
       case 'blackout':
-        mistVisible = true;
         mistHex = 0x32435e;
-        mistOpacity = 0.12;
+        mistOpacity = 0.2;
+        this.waterVertexMat.color.setHex(0x7c9cb0);
+        this.waterVertexMat.emissive.setHex(0x102838);
+        this.waterVertexMat.emissiveIntensity = 0.12;
         break;
       case 'rain_calm':
-        mistVisible = true;
         mistHex = 0xa8c2d6;
-        mistOpacity = 0.1;
+        mistOpacity = 0.2;
+        this.waterVertexMat.color.setHex(0xc8e4ec);
+        this.waterVertexMat.emissive.setHex(0x1f5866);
+        this.waterVertexMat.emissiveIntensity = 0.16;
         break;
       case 'clear_pre':
       default:
-        mistVisible = false;
-        mistOpacity = 0;
+        // Gentle morning canyon & valley haze visible even in clear_pre to amplify elevation separation!
+        mistVisible = true;
+        mistHex = 0xe4f3fc;
+        mistOpacity = 0.16;
+        this.waterVertexMat.color.setHex(0xffffff);
+        this.waterVertexMat.emissive.setHex(0x226872);
+        this.waterVertexMat.emissiveIntensity = 0.16;
         break;
     }
 
     this.baseMistOpacity = mistOpacity;
     this.valleyMistMesh.visible = mistVisible;
     this.valleyMistUpperMesh.visible = mistVisible;
+    this.waterfallMistMesh.visible = mistVisible;
     this.valleyMistMat.color.setHex(mistHex);
     this.valleyMistMat.opacity = mistOpacity;
     this.valleyMistUpperMat.color.setHex(mistHex);
-    this.valleyMistUpperMat.opacity = mistOpacity * 0.55;
+    this.valleyMistUpperMat.opacity = mistOpacity * 0.62;
   }
 
   // ============================================================================
@@ -2852,13 +4484,23 @@ export class HilltopEnvironment {
       }
     }
 
-    // 5. Gently breathe & drift valley basin translucent mist sheet
+    // 4b. Glide Supply Cable Car Basket back & forth along diagonal canyon cableway with forced-perspective scaling!
+    this.updateCableCarPose(this.elapsed);
+
+    // 4c. Gently flow canyon waterfalls & winding turquoise valley river downstream (0 extra draw calls!)
+    if (this.waterTex) {
+      this.waterTex.offset.y = (this.waterTex.offset.y + step * 0.42) % 1;
+    }
+
+    // 5. Gently breathe & drift permanent valley basin & canyon waterfall translucent mist sheets
     if (this.valleyMistMesh.visible) {
-      const breath = 0.88 + 0.16 * Math.sin(this.elapsed * 1.15);
+      const breath = 0.88 + 0.14 * Math.sin(this.elapsed * 1.15);
       this.valleyMistMat.opacity = this.baseMistOpacity * breath;
-      this.valleyMistUpperMat.opacity = this.baseMistOpacity * 0.55 * (0.88 + 0.16 * Math.cos(this.elapsed * 0.9));
-      this.valleyMistUpperMesh.position.x = this.valleyMistUpperBaseX + Math.sin(this.elapsed * 0.32) * 0.45;
-      this.valleyMistUpperMesh.position.z = this.valleyMistUpperBaseZ + Math.cos(this.elapsed * 0.26) * 0.22;
+      this.valleyMistUpperMat.opacity = this.baseMistOpacity * 0.62 * (0.88 + 0.14 * Math.cos(this.elapsed * 0.9));
+      this.valleyMistUpperMesh.position.x = this.valleyMistUpperBaseX + Math.sin(this.elapsed * 0.32) * 0.55;
+      this.valleyMistUpperMesh.position.z = this.valleyMistUpperBaseZ + Math.cos(this.elapsed * 0.26) * 0.28;
+      this.waterfallMistMesh.position.x = this.waterfallMistBaseX + Math.cos(this.elapsed * 0.38) * 0.32;
+      this.waterfallMistMesh.position.z = this.waterfallMistBaseZ + Math.sin(this.elapsed * 0.3) * 0.22;
     }
 
     // 6. Update & auto-clean electric fence zap spark shards
@@ -2886,6 +4528,8 @@ export class HilltopEnvironment {
     this.zapCoreGeo.dispose();
     this.zapSparkMat.dispose();
     disposeSceneChildren(this.group);
+    this.cableCarGroup = null;
+    this.cableCarCurve = null;
     this.gateInteractiveMeshes.length = 0;
     this.valleyLightMats.length = 0;
     this.miniAcFans.length = 0;

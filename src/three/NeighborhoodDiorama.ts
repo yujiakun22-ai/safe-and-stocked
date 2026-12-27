@@ -289,6 +289,12 @@ export class NeighborhoodDiorama {
   private hilltopSearchlightPivot: THREE.Group | null = null;
   private hilltopSearchlightConeMat: THREE.MeshBasicMaterial | null = null;
   private hilltopFencePulses: { mesh: THREE.Mesh; t: number }[] = [];
+  private cableCarGroup: THREE.Group | null = null;
+  private cableCarCurve: THREE.CatmullRomCurve3 | null = null;
+  private ridgeMistMeshes: THREE.Mesh[] = [];
+  private ridgeMistMats: THREE.MeshBasicMaterial[] = [];
+  private hilltopFenceHalfX = 2.25;
+  private hilltopFenceHalfZ = 2.08;
   private lastHilltopWeatherMode: WeatherVisualMode | null = null;
   private weatherCtrl: WeatherController | null = null;
 
@@ -377,6 +383,12 @@ export class NeighborhoodDiorama {
     this.hilltopSearchlightPivot = null;
     this.hilltopSearchlightConeMat = null;
     this.hilltopFencePulses = [];
+    this.cableCarGroup = null;
+    this.cableCarCurve = null;
+    this.ridgeMistMeshes = [];
+    this.ridgeMistMats = [];
+    this.hilltopFenceHalfX = 2.25;
+    this.hilltopFenceHalfZ = 2.08;
     this.lastHilltopWeatherMode = null;
     this.activeAlarm = null;
     this.attackCooldown = 0;
@@ -418,6 +430,12 @@ export class NeighborhoodDiorama {
     this.hilltopSearchlightPivot = vista.hilltopSearchlightPivot;
     this.hilltopSearchlightConeMat = vista.hilltopSearchlightConeMat;
     this.hilltopFencePulses = vista.hilltopFencePulses;
+    this.cableCarGroup = vista.cableCarGroup;
+    this.cableCarCurve = vista.cableCarCurve;
+    this.ridgeMistMeshes = vista.ridgeMistMeshes;
+    this.ridgeMistMats = vista.ridgeMistMats;
+    this.hilltopFenceHalfX = vista.hilltopFenceHalfX;
+    this.hilltopFenceHalfZ = vista.hilltopFenceHalfZ;
 
     this.buildStreetLampsArchwaysAndPlazaProps(staticStreetGroup);
     mergeStaticSubtree(staticStreetGroup, { convertToLambert: true });
@@ -4064,6 +4082,45 @@ export class NeighborhoodDiorama {
       this.hilltopSearchlightConeMat.color.setHex(isBloodMoon ? 0xeb7f73 : 0xffe7a8);
       this.hilltopSearchlightConeMat.opacity = isBlackout ? 0.14 : isBloodMoon ? 0.11 : 0.08;
     }
+
+    if (this.ridgeMistMats.length > 0) {
+      let mistHex = 0xdceefa;
+      let mistOpacity = 0.14;
+      switch (mode) {
+        case 'clear_pre':
+          mistHex = 0xdceefa;
+          mistOpacity = 0.14;
+          break;
+        case 'blizzard':
+          mistHex = 0xe4f5ff;
+          mistOpacity = 0.24;
+          break;
+        case 'blackout':
+          mistHex = 0x2e405c;
+          mistOpacity = 0.18;
+          break;
+        case 'blood_moon':
+          mistHex = 0xc96875;
+          mistOpacity = 0.2;
+          break;
+        case 'acid_rain':
+          mistHex = 0x9ec796;
+          mistOpacity = 0.22;
+          break;
+        case 'drought':
+          mistHex = 0xe8c796;
+          mistOpacity = 0.16;
+          break;
+        case 'rain_calm':
+          mistHex = 0xa8c2d6;
+          mistOpacity = 0.16;
+          break;
+      }
+      for (const m of this.ridgeMistMats) {
+        m.color.setHex(mistHex);
+        m.opacity = mistOpacity;
+      }
+    }
   }
 
   private updateShopCutawaysAndAmbient(dt: number, nowSec: number): void {
@@ -4234,8 +4291,8 @@ export class NeighborhoodDiorama {
       this.hilltopSearchlightPivot.rotation.y = Math.sin(nowSec * 0.62) * 0.52;
     }
     if (this.hilltopFencePulses.length > 0) {
-      const fx = 2.25;
-      const fz = 2.08;
+      const fx = this.hilltopFenceHalfX;
+      const fz = this.hilltopFenceHalfZ;
       for (const p of this.hilltopFencePulses) {
         p.t = (p.t + dt * 0.24) % 1;
         const u = p.t * 4;
@@ -4249,6 +4306,25 @@ export class NeighborhoodDiorama {
           p.mesh.position.set(-fx, 0.78, THREE.MathUtils.lerp(fz, -fz, u - 3));
         }
       }
+    }
+    if (this.cableCarGroup && this.cableCarCurve) {
+      const t = 0.5 - 0.5 * Math.cos(nowSec * 0.16);
+      this.cableCarCurve.getPointAt(t, this.scratchVecA);
+      this.cableCarCurve.getTangentAt(t, this.scratchVecB);
+      this.cableCarGroup.position.copy(this.scratchVecA);
+      this.cableCarGroup.rotation.order = 'YXZ';
+      this.cableCarGroup.rotation.y = Math.atan2(this.scratchVecB.x, this.scratchVecB.z);
+      this.cableCarGroup.rotation.z = Math.sin(nowSec * 1.65) * 0.065;
+      this.cableCarGroup.rotation.x = Math.cos(nowSec * 1.15) * 0.03;
+      this.cableCarGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.45, t));
+    }
+    for (let i = 0; i < this.ridgeMistMeshes.length; i++) {
+      const mesh = this.ridgeMistMeshes[i];
+      const baseX = typeof mesh.userData.baseX === 'number' ? mesh.userData.baseX : mesh.position.x;
+      const baseZ = typeof mesh.userData.baseZ === 'number' ? mesh.userData.baseZ : mesh.position.z;
+      const phase = i * 2.1;
+      mesh.position.x = baseX + Math.sin(nowSec * 0.18 + phase) * 1.15;
+      mesh.position.z = baseZ + Math.cos(nowSec * 0.14 + phase) * 0.75;
     }
   }
 
@@ -4954,5 +5030,11 @@ export class NeighborhoodDiorama {
     this.hilltopSearchlightPivot = null;
     this.hilltopSearchlightConeMat = null;
     this.hilltopFencePulses.length = 0;
+    this.cableCarGroup = null;
+    this.cableCarCurve = null;
+    this.ridgeMistMeshes.length = 0;
+    this.ridgeMistMats.length = 0;
+    this.hilltopFenceHalfX = 2.25;
+    this.hilltopFenceHalfZ = 2.08;
   }
 }

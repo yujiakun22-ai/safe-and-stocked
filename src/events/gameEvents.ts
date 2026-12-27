@@ -1,5 +1,5 @@
 import type { DecorationId } from '../data/decorations';
-import type { DisasterId, DisasterSettlement } from '../data/disasters';
+import type { DisasterId, DisasterSettlement, WeatherVisualMode } from '../data/disasters';
 import type { DistrictLocationId } from '../data/locations';
 import type { RoomId, SafeHouseFloor, SafeHouseZone } from '../data/rooms';
 import type { GamePhase, SceneKey } from '../state/gameStore';
@@ -24,6 +24,14 @@ export interface CombatHudState {
 }
 
 export type GraphicsQuality = 'low' | 'balanced' | 'ultra';
+
+export interface SceneTransitionPayload {
+  to: SceneKey;
+  label: string;
+  direction?: 'downhill' | 'uphill';
+  durationMs?: number;
+  weather?: WeatherVisualMode;
+}
 
 export interface PerfStats {
   fps: number;
@@ -57,7 +65,7 @@ type EventMap = {
   'decor-changed': { slotId: string; decorId: DecorationId | null };
   'district-location-changed': DistrictLocationId;
   'focus-district-shop': DistrictLocationId | 'overview';
-  'scene-transition': { to: SceneKey; label: string };
+  'scene-transition': SceneTransitionPayload;
   'open-weather-modal': void;
   'disaster-settled': DisasterSettlement;
   'modal-lock-change': boolean;

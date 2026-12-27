@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { sfx } from '../audio/sfx';
 import { DECOR_SLOTS, DECOR_SLOT_MAP } from '../data/decorations';
 import { HOME_GATE_POS, SHOP_MAP, type DistrictLocationId, type ShopId } from '../data/locations';
 import { isOutdoorRoom, ROOM_MAP, type RoomId, type SafeHouseFloor, type SafeHouseZone } from '../data/rooms';
@@ -85,9 +86,29 @@ interface CachedWorldLabel {
   y: number;
 }
 
-const HOME_OVERVIEW_LOOK = new THREE.Vector3(-0.3, -0.35, 1.95);
+interface TransitionFlightState {
+  target: ActiveScene;
+  direction: 'downhill' | 'uphill';
+  startedAt: number;
+  elapsed: number;
+  phase1Dur: number;
+  phase2Dur: number;
+  committed: boolean;
+  startPos: THREE.Vector3;
+  startLook: THREE.Vector3;
+  outPos: THREE.Vector3;
+  outLook: THREE.Vector3;
+  inStartPos: THREE.Vector3;
+  inStartLook: THREE.Vector3;
+  endPos: THREE.Vector3;
+  endLook: THREE.Vector3;
+}
+
+const BASE_CAMERA_FOV = 28;
+const FLIGHT_PEAK_FOV = 34;
+const HOME_OVERVIEW_LOOK = new THREE.Vector3(-15.5, -4.8, -4.2);
 const BASEMENT_OVERVIEW_LOOK = new THREE.Vector3(0.0, 0.7, 0.1);
-const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(3.2, 1.0, 3.4);
+const DISTRICT_OVERVIEW_LOOK = new THREE.Vector3(-2.2, 5.6, 0.4);
 const ZERO_VEC = new THREE.Vector3(0, 0, 0);
 const UP_VEC = new THREE.Vector3(0, 1, 0);
 
@@ -130,7 +151,7 @@ export class DioramaEngine {
   private district: NeighborhoodDiorama;
   private activeScene: ActiveScene = 'SafeHouseScene';
   private isTransitioning = false;
-  private transitionTimer: number | null = null;
+  private transitionFlight: TransitionFlightState | null = null;
 
   // Glasses-free 3D parallax + room/shop-aware follow camera + overview + wheel zoom + drag pan rig
   private cameraMode: CameraMode = 'follow';
@@ -171,6 +192,8 @@ export class DioramaEngine {
   private readonly scratchRight = new THREE.Vector3();
   private readonly scratchMove = new THREE.Vector3();
   private readonly scratchFollowLook = new THREE.Vector3();
+  private readonly scratchRestPos = new THREE.Vector3();
+  private readonly scratchFlightLook = new THREE.Vector3();
   private readonly activeLabelIds = new Set<string>();
 
   private keysDown = new Set<string>();
@@ -209,7 +232,7 @@ export class DioramaEngine {
     container.prepend(this.renderer.domElement);
 
     // 2. Low-FOV isometric perspective camera for genuine glasses-free 3D depth!
-    this.camera = new THREE.PerspectiveCamera(28, w / h, 0.5, 280);
+    this.camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV, w / h, 0.5, 380);
 
     // 3. Build both glowing 3D dioramas (Multi-Floor Safe House + Seamless Commercial Street)
     this.safeHouse = new SafeHouseDiorama((pos, text, col) => this.spawnFloatingWorldMessage(pos, text, col));
@@ -654,7 +677,7 @@ export class DioramaEngine {
     canvas.addEventListener(
       'wheel',
       (e) => {
-        if (this.isModalLocked) return;
+        if (this.isModalLocked || this.isTransitioning) return;
         e.preventDefault();
         const rawDelta = Math.sign(e.deltaY) * Math.min(0.14, Math.max(0.055, Math.abs(e.deltaY) * 0.001));
         const nextZoom = THREE.MathUtils.clamp(this.targetZoom + rawDelta, 0.42, 1.3);
@@ -699,7 +722,7 @@ export class DioramaEngine {
 
     // Right-Click (button 2) or Middle-Click (button 1) Drag Pan
     canvas.addEventListener('pointerdown', (e) => {
-      if (this.isModalLocked) return;
+      if (this.isModalLocked || this.isTransitioning) return;
       if (e.button === 2 || e.button === 1) {
         e.preventDefault();
         this.isPanning = true;
@@ -1042,11 +1065,9 @@ export class DioramaEngine {
         this.forceShadowUpdate();
       }),
       gameEvents.on('game-reset', () => {
-        if (this.transitionTimer !== null) {
-          window.clearTimeout(this.transitionTimer);
-          this.transitionTimer = null;
-        }
+        this.transitionFlight = null;
         this.isTransitioning = false;
+        this.resetCameraFov();
         this.cameraMode = gameStore.getState().cameraMode;
         this.followZoom = 0.56;
         this.districtFollowZoomOverride = null;
@@ -1166,9 +1187,9 @@ export class DioramaEngine {
 
     const isHome = this.activeScene === 'SafeHouseScene';
     const isGroundHome = isHome && this.safeHouse.getActiveFloor() === 'ground';
-    const minX = isHome ? (isGroundHome ? -21.5 : -14.8) : -20.5;
-    const maxX = isHome ? (isGroundHome ? 21.0 : 12.2) : 26.0;
-    const minZ = isHome ? (isGroundHome ? -8.0 : -7.2) : -9.0;
+    const minX = isHome ? (isGroundHome ? -46.0 : -14.8) : -32.0;
+    const maxX = isHome ? (isGroundHome ? 22.0 : 12.2) : 26.5;
+    const minZ = isHome ? (isGroundHome ? -22.0 : -7.2) : -18.0;
     const maxZ = isHome ? (isGroundHome ? 14.5 : 6.8) : 16.8;
 
     const clampedX = THREE.MathUtils.clamp(this.targetLook.x + this.targetPanOffset.x, minX, maxX);
@@ -1178,31 +1199,77 @@ export class DioramaEngine {
     this.targetPanOffset.y = 0;
   }
 
+  private resetCameraFov(): void {
+    if (this.camera.fov !== BASE_CAMERA_FOV) {
+      this.camera.fov = BASE_CAMERA_FOV;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private switchScene(target: SceneKey, immediate = false): void {
     const normalized = normalizeSceneKey(target);
 
     if (immediate) {
-      this.commitSceneSwitch(normalized);
+      this.transitionFlight = null;
+      this.isTransitioning = false;
+      this.resetCameraFov();
+      this.commitSceneSwitch(normalized, true);
       return;
     }
 
     if (normalized === this.activeScene || this.isTransitioning) return;
 
     this.isTransitioning = true;
-    const label =
-      normalized === 'DistrictScene'
-        ? '驶出山顶防护门 · 沿盘山道下山进镇'
-        : '沿盘山道上山 · 返回山顶安全屋';
-    gameEvents.emit('scene-transition', { to: normalized, label });
+    this.isPanning = false;
+    this.panPointerId = null;
+    this.renderer.domElement.style.cursor = 'default';
 
-    this.transitionTimer = window.setTimeout(() => {
-      this.transitionTimer = null;
-      this.commitSceneSwitch(normalized);
-      this.isTransitioning = false;
-    }, 160);
+    const direction: 'downhill' | 'uphill' = normalized === 'DistrictScene' ? 'downhill' : 'uphill';
+    const label =
+      direction === 'downhill' ? '沿盘山峡谷下山进镇...' : '沿盘山道攀登 · 返回山顶安全屋...';
+    const weather = gameStore.getWeatherVisualMode();
+
+    gameEvents.emit('scene-transition', {
+      to: normalized,
+      label,
+      direction,
+      durationMs: 1180,
+      weather,
+    });
+    sfx.playMountainTravel(direction);
+    this.clearWorldLabels();
+
+    const startPos = this.camera.position.clone();
+    const startLook = this.currentLook.clone().add(this.currentPanOffset);
+    const outPos =
+      direction === 'downhill'
+        ? new THREE.Vector3(-45.5, 4.5, 13.5)
+        : new THREE.Vector3(-15.0, 16.2, 9.0);
+    const outLook =
+      direction === 'downhill'
+        ? new THREE.Vector3(-38.5, -12.8, -11.5)
+        : new THREE.Vector3(-24.8, 11.2, -8.5);
+
+    this.transitionFlight = {
+      target: normalized,
+      direction,
+      startedAt: performance.now(),
+      elapsed: 0,
+      phase1Dur: 0.56,
+      phase2Dur: 0.62,
+      committed: false,
+      startPos,
+      startLook,
+      outPos,
+      outLook,
+      inStartPos: new THREE.Vector3(),
+      inStartLook: new THREE.Vector3(),
+      endPos: new THREE.Vector3(),
+      endLook: new THREE.Vector3(),
+    };
   }
 
-  private commitSceneSwitch(normalized: ActiveScene): void {
+  private commitSceneSwitch(normalized: ActiveScene, snapCameraPose = true): void {
     const returningFromDistrict = this.activeScene === 'DistrictScene' && normalized === 'SafeHouseScene';
     if (returningFromDistrict) {
       // Auto-recover any uncollected dropped packs so leaving town NEVER permanently loses items!
@@ -1259,9 +1326,111 @@ export class DioramaEngine {
       gameEvents.emit('district-location-changed', this.district.getPlayerFocusState().locationId);
     }
 
-    this.updateCameraRig(1);
     this.handleResize();
+    if (snapCameraPose) {
+      this.updateCameraRig(1);
+    }
     this.forceShadowUpdate();
+  }
+
+  private stepTransitionFlight(now: number, dt: number): boolean {
+    const flight = this.transitionFlight;
+    if (!flight) return false;
+
+    flight.elapsed = Math.max(flight.elapsed + dt, (now - flight.startedAt) / 1000);
+
+    // Midpoint scene swap under full frosted pastel mist cover
+    if (!flight.committed && flight.elapsed >= flight.phase1Dur) {
+      flight.committed = true;
+      this.commitSceneSwitch(flight.target, false);
+
+      if (flight.direction === 'downhill') {
+        flight.inStartPos.set(-24.0, 14.8, -2.5);
+        flight.inStartLook.set(-11.5, 0.9, 3.9);
+      } else {
+        flight.inStartPos.set(-37.5, 5.8, 16.0);
+        flight.inStartLook.set(-16.2, 0.6, 2.0);
+      }
+
+      this.smoothPointer.copy(this.pointerNorm);
+      this.lastCameraRadius = this.computeRigPose(
+        this.currentLook,
+        this.currentPanOffset,
+        this.currentZoom,
+        this.smoothPointer,
+        flight.endPos,
+        flight.endLook
+      );
+    }
+
+    // Keep ambient animations (waterfalls, cable car, weather, chimney smoke) alive during the swoop
+    if (this.activeScene === 'SafeHouseScene') {
+      this.safeHouse.update(dt, {
+        moveX: 0,
+        moveZ: 0,
+        interactPressed: false,
+        stockAllPressed: false,
+        repairDoorPressed: false,
+      });
+    } else {
+      this.district.update(dt, {
+        moveX: 0,
+        moveZ: 0,
+        interactPressed: false,
+        alarmPressed: false,
+        batPressed: false,
+        blockPressed: false,
+      });
+    }
+
+    if (!flight.committed) {
+      // Phase 1: Accelerating dive down canyon or climb toward hilltop peak
+      const p = Math.min(1, flight.elapsed / flight.phase1Dur);
+      const ease = p * p;
+      this.camera.position.lerpVectors(flight.startPos, flight.outPos, ease);
+      this.scratchFlightLook.lerpVectors(flight.startLook, flight.outLook, ease);
+      this.camera.lookAt(this.scratchFlightLook);
+
+      const nextFov = THREE.MathUtils.lerp(BASE_CAMERA_FOV, FLIGHT_PEAK_FOV, ease);
+      if (Math.abs(this.camera.fov - nextFov) > 0.001) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return false;
+    }
+
+    // Phase 2: Smooth easeOutCubic arrival swoop into the destination rest pose
+    const p = Math.min(1, (flight.elapsed - flight.phase1Dur) / flight.phase2Dur);
+    this.smoothPointer.lerp(this.pointerNorm, Math.min(1, dt * 5.0));
+    this.lastCameraRadius = this.computeRigPose(
+      this.currentLook,
+      this.currentPanOffset,
+      this.currentZoom,
+      this.smoothPointer,
+      flight.endPos,
+      flight.endLook
+    );
+
+    if (p >= 1) {
+      this.transitionFlight = null;
+      this.isTransitioning = false;
+      this.resetCameraFov();
+      this.updateCameraRig(1);
+      this.forceShadowUpdate();
+      return true;
+    }
+
+    const ease = 1 - Math.pow(1 - p, 3);
+    this.camera.position.lerpVectors(flight.inStartPos, flight.endPos, ease);
+    this.scratchFlightLook.lerpVectors(flight.inStartLook, flight.endLook, ease);
+    this.camera.lookAt(this.scratchFlightLook);
+
+    const nextFov = THREE.MathUtils.lerp(FLIGHT_PEAK_FOV, BASE_CAMERA_FOV, ease);
+    if (Math.abs(this.camera.fov - nextFov) > 0.001) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+    return false;
   }
 
   private raycastActive(): THREE.Intersection[] {
@@ -1297,6 +1466,49 @@ export class DioramaEngine {
     }
   }
 
+  private computeRigPose(
+    lookBase: THREE.Vector3,
+    panOffset: THREE.Vector3,
+    zoom: number,
+    pointer: THREE.Vector2,
+    outPos: THREE.Vector3,
+    outLook: THREE.Vector3
+  ): number {
+    const aspect = Math.max(0.75, this.camera.aspect || 1.38);
+    const isHome = this.activeScene === 'SafeHouseScene';
+    const refAspect = isHome ? 1.46 : 1.52;
+    const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
+
+    const activeFloor = this.safeHouse.getActiveFloor();
+    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full diagonal mountain-to-town vista framing!
+    const followBaseRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.5) : 45.0;
+    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 88.0 : 36.5) : 90.0;
+    const overviewBlend = THREE.MathUtils.smoothstep(zoom, 0.82, 0.98);
+    const effectiveBaseRadius = THREE.MathUtils.lerp(followBaseRadius, overviewBaseRadius, overviewBlend);
+    const overviewRadius = effectiveBaseRadius * aspectScale;
+    const radius = overviewRadius * zoom;
+
+    // Safe House: front-left isometric view revealing exterior street + armored door + 1F/2F/B1 rooms + canyon vista
+    // Commercial Street: subtle front-right 3/4 view revealing east-facing Home Gate facade + 7 storefronts + towering hilltop vista!
+    const baseAzimuth = isHome ? -Math.PI * 0.14 : Math.PI * 0.09;
+    const baseElevation = isHome
+      ? THREE.MathUtils.lerp(0.63, 0.52, overviewBlend)
+      : THREE.MathUtils.lerp(0.66, 0.46, overviewBlend);
+
+    const parallaxDamp = 0.62 + 0.38 * Math.min(1, zoom);
+    const az = baseAzimuth + pointer.x * 0.095 * parallaxDamp;
+    const el = baseElevation - pointer.y * 0.048 * parallaxDamp;
+
+    outLook.copy(lookBase).add(panOffset);
+    const horiz = Math.cos(el) * radius;
+    outPos.set(
+      outLook.x + Math.sin(az) * horiz,
+      outLook.y + Math.sin(el) * radius,
+      outLook.z + Math.cos(az) * horiz
+    );
+    return radius;
+  }
+
   private updateCameraRig(lerpFactor: number): void {
     const t = Math.min(1, lerpFactor);
     this.smoothPointer.lerp(this.pointerNorm, t);
@@ -1304,38 +1516,16 @@ export class DioramaEngine {
     this.currentPanOffset.lerp(this.targetPanOffset, Math.min(1, t * 1.45));
     this.currentZoom = THREE.MathUtils.lerp(this.currentZoom, this.targetZoom, t);
 
-    const aspect = Math.max(0.75, this.camera.aspect || 1.38);
-    const isHome = this.activeScene === 'SafeHouseScene';
-    const refAspect = isHome ? 1.46 : 1.52;
-    const aspectScale = aspect < refAspect ? refAspect / aspect : 1.0;
-
-    const activeFloor = this.safeHouse.getActiveFloor();
-    // Keep Follow-Cam close-up 100% crisp & tight while giving Overview full 36m Hilltop Estate (Front Yard + Fortress + Back Yard + 360° Fence + Valley Town) framing!
-    const followBaseRadius = isHome ? (activeFloor === 'ground' ? 39.0 : 36.5) : 45.0;
-    const overviewBaseRadius = isHome ? (activeFloor === 'ground' ? 65.0 : 36.5) : 68.0;
-    const overviewBlend = THREE.MathUtils.smoothstep(this.currentZoom, 0.82, 0.98);
-    const effectiveBaseRadius = THREE.MathUtils.lerp(followBaseRadius, overviewBaseRadius, overviewBlend);
-    const overviewRadius = effectiveBaseRadius * aspectScale;
-    const radius = overviewRadius * this.currentZoom;
-    this.lastCameraRadius = radius;
-
-    // Safe House: front-left isometric view revealing exterior street + armored door + 1F/2F/B1 rooms
-    // Commercial Street: subtle front-right 3/4 view revealing east-facing Home Gate facade + 7 storefronts + SE night-market plaza!
-    const baseAzimuth = isHome ? -Math.PI * 0.14 : Math.PI * 0.09;
-    const baseElevation = isHome ? 0.63 : 0.66;
-
-    const parallaxDamp = 0.62 + 0.38 * Math.min(1, this.currentZoom);
-    const az = baseAzimuth + this.smoothPointer.x * 0.095 * parallaxDamp;
-    const el = baseElevation - this.smoothPointer.y * 0.048 * parallaxDamp;
-
-    const lookTarget = this.scratchLookTarget.copy(this.currentLook).add(this.currentPanOffset);
-    const horiz = Math.cos(el) * radius;
-    this.camera.position.set(
-      lookTarget.x + Math.sin(az) * horiz,
-      lookTarget.y + Math.sin(el) * radius,
-      lookTarget.z + Math.cos(az) * horiz
+    this.lastCameraRadius = this.computeRigPose(
+      this.currentLook,
+      this.currentPanOffset,
+      this.currentZoom,
+      this.smoothPointer,
+      this.scratchRestPos,
+      this.scratchLookTarget
     );
-    this.camera.lookAt(lookTarget);
+    this.camera.position.copy(this.scratchRestPos);
+    this.camera.lookAt(this.scratchLookTarget);
   }
 
   private computeScreenAlignedMovement(): { moveX: number; moveZ: number } {
@@ -1459,7 +1649,16 @@ export class DioramaEngine {
     const blockPressed = inputAllowed && this.queuedPress.has('space');
     this.queuedPress.clear();
 
-    if (this.activeScene === 'SafeHouseScene') {
+    if (this.transitionFlight) {
+      const flightCompleted = this.stepTransitionFlight(now, dt);
+      if (flightCompleted) {
+        if (this.activeScene === 'SafeHouseScene') {
+          this.syncWorldLabels(this.safeHouse.getWorldLabels());
+        } else {
+          this.syncWorldLabels(this.district.getWorldLabels());
+        }
+      }
+    } else if (this.activeScene === 'SafeHouseScene') {
       this.safeHouse.update(dt, {
         moveX,
         moveZ,
@@ -1595,10 +1794,9 @@ export class DioramaEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    if (this.transitionTimer !== null) {
-      window.clearTimeout(this.transitionTimer);
-      this.transitionTimer = null;
-    }
+    this.transitionFlight = null;
+    this.isTransitioning = false;
+    this.resetCameraFov();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.labelsLayer.removeEventListener('click', this.onLabelLayerClick);

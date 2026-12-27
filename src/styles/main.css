@@ -5095,62 +5095,205 @@ body.modal-open .toast-stack {
   color: #525e6e;
 }
 
-/* ==================== Smooth Door Walk-Out / Walk-In Transition Curtain ==================== */
+/* ==================== Canyon Swoop & Weather-Tinted Pastel Mist Transition ==================== */
 .scene-transition-curtain {
+  --transition-duration: 1180ms;
+  --mist-core: rgba(246, 250, 253, 0.96);
+  --mist-mid: rgba(220, 238, 249, 0.95);
+  --mist-edge: rgba(196, 225, 244, 0.96);
+  --mist-wisp: rgba(255, 253, 247, 0.78);
+  --mist-pill-border: #b6d6ea;
+  --mist-pill-lip: #8eb7d1;
+  --mist-dx-from: -2.2%;
+  --mist-dy-from: 3.2%;
+  --mist-dx-to: 2.2%;
+  --mist-dy-to: -2.6%;
+
   position: fixed;
   inset: 0;
   z-index: 90;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
+  padding: 0 20px 72px;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 48%, rgba(236, 245, 250, 0.94) 0%, rgba(212, 232, 244, 0.98) 100%);
-  opacity: 0;
-  transition: opacity 0.15s ease-out;
-}
-
-.scene-transition-curtain.visible {
-  opacity: 1;
-}
-
-.scene-transition-curtain.fading-out {
-  opacity: 0;
-  transition: opacity 0.22s ease-in;
+  overflow: hidden;
+  background: transparent;
 }
 
 .scene-transition-curtain.hidden {
   display: none;
 }
 
-.transition-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 26px;
-  border-radius: 999px;
-  background: var(--surface-pill);
-  border: 2px solid #dfd7c8;
-  box-shadow:
-    0 4px 0 var(--border-lip),
-    0 14px 36px rgba(42, 49, 60, 0.18);
-  transform: scale(0.94);
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+.scene-transition-curtain[data-direction='uphill'] {
+  --mist-dx-from: 2.2%;
+  --mist-dy-from: -3.2%;
+  --mist-dx-to: -2.2%;
+  --mist-dy-to: 2.6%;
 }
 
-.scene-transition-curtain.visible .transition-card {
-  transform: scale(1);
+.scene-transition-curtain[data-weather='clear_pre'] {
+  --mist-core: rgba(246, 250, 253, 0.96);
+  --mist-mid: rgba(220, 238, 249, 0.95);
+  --mist-edge: rgba(196, 225, 244, 0.96);
+  --mist-wisp: rgba(255, 253, 247, 0.78);
+  --mist-pill-border: #b6d6ea;
+  --mist-pill-lip: #8eb7d1;
+}
+
+.scene-transition-curtain[data-weather='blizzard'] {
+  --mist-core: rgba(247, 252, 255, 0.98);
+  --mist-mid: rgba(219, 240, 252, 0.97);
+  --mist-edge: rgba(188, 223, 245, 0.97);
+  --mist-wisp: rgba(255, 255, 255, 0.88);
+  --mist-pill-border: #9fd0e8;
+  --mist-pill-lip: #74afc9;
+}
+
+.scene-transition-curtain[data-weather='blackout'] {
+  --mist-core: rgba(74, 88, 114, 0.95);
+  --mist-mid: rgba(52, 64, 88, 0.96);
+  --mist-edge: rgba(36, 46, 67, 0.97);
+  --mist-wisp: rgba(132, 152, 186, 0.42);
+  --mist-pill-border: #8397b3;
+  --mist-pill-lip: #5f7390;
+}
+
+.scene-transition-curtain[data-weather='blood_moon'] {
+  --mist-core: rgba(154, 96, 108, 0.94);
+  --mist-mid: rgba(118, 68, 82, 0.95);
+  --mist-edge: rgba(84, 46, 60, 0.97);
+  --mist-wisp: rgba(235, 178, 182, 0.48);
+  --mist-pill-border: #d98e96;
+  --mist-pill-lip: #b36670;
+}
+
+.scene-transition-curtain[data-weather='acid_rain'] {
+  --mist-core: rgba(218, 236, 220, 0.96);
+  --mist-mid: rgba(184, 214, 188, 0.96);
+  --mist-edge: rgba(152, 190, 160, 0.97);
+  --mist-wisp: rgba(236, 248, 232, 0.72);
+  --mist-pill-border: #96c29d;
+  --mist-pill-lip: #709e78;
+}
+
+.scene-transition-curtain[data-weather='drought'] {
+  --mist-core: rgba(250, 239, 219, 0.96);
+  --mist-mid: rgba(242, 216, 179, 0.96);
+  --mist-edge: rgba(228, 192, 146, 0.97);
+  --mist-wisp: rgba(255, 248, 232, 0.74);
+  --mist-pill-border: #dfb37c;
+  --mist-pill-lip: #bd8c52;
+}
+
+.scene-transition-curtain[data-weather='rain_calm'] {
+  --mist-core: rgba(212, 226, 240, 0.96);
+  --mist-mid: rgba(176, 198, 220, 0.96);
+  --mist-edge: rgba(142, 168, 196, 0.97);
+  --mist-wisp: rgba(236, 244, 252, 0.68);
+  --mist-pill-border: #97b5d4;
+  --mist-pill-lip: #6f91b5;
+}
+
+.scene-transition-curtain::before {
+  content: '';
+  position: absolute;
+  inset: -8%;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 72% 62% at 32% 44%, var(--mist-wisp) 0%, transparent 68%),
+    radial-gradient(ellipse 68% 58% at 72% 58%, var(--mist-wisp) 0%, transparent 70%),
+    radial-gradient(circle at 50% 48%, var(--mist-core) 0%, var(--mist-mid) 56%, var(--mist-edge) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  will-change: opacity, transform;
+}
+
+.scene-transition-curtain.is-active::before {
+  animation: canyonMistVeil var(--transition-duration) cubic-bezier(0.32, 0, 0.24, 1) both;
+}
+
+@keyframes canyonMistVeil {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--mist-dx-from), var(--mist-dy-from), 0) scale(1.06);
+  }
+  26% {
+    opacity: 0;
+    transform: translate3d(var(--mist-dx-from), var(--mist-dy-from), 0) scale(1.04);
+  }
+  38% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) scale(1.01);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) scale(1);
+  }
+  84% {
+    opacity: 0.34;
+    transform: translate3d(var(--mist-dx-to), var(--mist-dy-to), 0) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--mist-dx-to), var(--mist-dy-to), 0) scale(1.04);
+  }
+}
+
+.transition-card {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: var(--surface-pill);
+  border: 2px solid var(--mist-pill-border);
+  box-shadow:
+    0 4px 0 var(--mist-pill-lip),
+    0 12px 28px rgba(42, 49, 60, 0.18);
+  opacity: 0;
+  transform: translateY(14px) scale(0.95);
+  will-change: opacity, transform;
+}
+
+.scene-transition-curtain.is-active .transition-card {
+  animation: transitionPillFloat var(--transition-duration) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes transitionPillFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  14% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
 }
 
 .transition-icon {
-  font-size: 22px;
+  font-size: 19px;
   line-height: 1;
 }
 
 .transition-label {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: var(--text-main);
+  white-space: nowrap;
 }
 
 /* ==================== Compact 1280×720 & 1440×900 Viewport Tuning ==================== */
@@ -5417,6 +5560,23 @@ body.modal-open .toast-stack {
   .perf-overlay {
     bottom: 54px;
     left: 10px;
+  }
+
+  .scene-transition-curtain {
+    padding: 0 16px 64px;
+  }
+
+  .transition-card {
+    padding: 8px 18px;
+    gap: 8px;
+  }
+
+  .transition-icon {
+    font-size: 17px;
+  }
+
+  .transition-label {
+    font-size: 13px;
   }
 }
 

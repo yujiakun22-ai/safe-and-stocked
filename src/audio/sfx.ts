@@ -1611,6 +1611,76 @@ class CozyAudioEngine {
       overtone.stop(start + tail + 0.025);
     });
   }
+
+  public playMountainTravel(direction: 'downhill' | 'uphill'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const out = this.getOutput(ctx);
+    const now = ctx.currentTime;
+
+    // 1. Soft alpine canyon wind swell (~1.05s bandpass sweep across valley elevation change)
+    const windDur = 1.05;
+    const windNoise = ctx.createBufferSource();
+    windNoise.buffer = this.getNoiseBuffer(ctx);
+    windNoise.loop = true;
+
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.Q.setValueAtTime(2.2, now);
+    windFilter.frequency.setValueAtTime(direction === 'downhill' ? 980 : 380, now);
+    windFilter.frequency.exponentialRampToValueAtTime(direction === 'downhill' ? 360 : 1080, now + windDur);
+
+    const windGain = ctx.createGain();
+    windGain.gain.setValueAtTime(0.0008, now);
+    windGain.gain.linearRampToValueAtTime(0.075, now + 0.44);
+    windGain.gain.linearRampToValueAtTime(0.052, now + 0.72);
+    windGain.gain.exponentialRampToValueAtTime(0.0008, now + windDur);
+
+    windNoise.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(out);
+    windNoise.start(now, Math.random() * 0.25);
+    windNoise.stop(now + windDur + 0.04);
+
+    // 2. Subtle cozy Nintendo wooden-chime / cableway bell accent (descending downhill, ascending uphill)
+    const chimeFilter = ctx.createBiquadFilter();
+    chimeFilter.type = 'lowpass';
+    chimeFilter.frequency.setValueAtTime(2600, now);
+    chimeFilter.connect(out);
+
+    const notes = direction === 'downhill' ? [783.99, 659.25, 523.25] : [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const start = now + 0.09 + idx * 0.135;
+      const isLast = idx === notes.length - 1;
+      const tail = isLast ? 0.46 : 0.3;
+
+      const bodyOsc = ctx.createOscillator();
+      const bellOsc = ctx.createOscillator();
+      const bellGain = ctx.createGain();
+      const noteGain = ctx.createGain();
+
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(freq, start);
+
+      bellOsc.type = 'sine';
+      bellOsc.frequency.setValueAtTime(freq * 2, start);
+      bellGain.gain.setValueAtTime(0.22, start);
+
+      noteGain.gain.setValueAtTime(0.0008, start);
+      noteGain.gain.linearRampToValueAtTime(isLast ? 0.068 : 0.056, start + 0.014);
+      noteGain.gain.exponentialRampToValueAtTime(0.0008, start + tail);
+
+      bodyOsc.connect(noteGain);
+      bellOsc.connect(bellGain);
+      bellGain.connect(noteGain);
+      noteGain.connect(chimeFilter);
+
+      bodyOsc.start(start);
+      bellOsc.start(start);
+      bodyOsc.stop(start + tail + 0.03);
+      bellOsc.stop(start + tail + 0.03);
+    });
+  }
 }
 
 export const sfx = new CozyAudioEngine();
